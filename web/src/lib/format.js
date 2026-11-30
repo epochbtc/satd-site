@@ -35,6 +35,30 @@ export function duration(secs) {
 	return minutes > 0 ? counted(minutes, 'minute', 'minutes') : 'less than a minute';
 }
 
+/**
+ * `n` as a share of `total`, to a tenth of a percent, rounded half up:
+ * `42.9%`. A share too small to show as a tenth is `<0.1%`, not zero.
+ * @param {number} n
+ * @param {number} total
+ */
+export function percent(n, total) {
+	if (n === 0 || total === 0) return '0%';
+	const tenths = Math.floor((n * 2000 + total) / (2 * total));
+	return tenths === 0 ? '<0.1%' : `${Math.floor(tenths / 10)}.${tenths % 10}%`;
+}
+
+/**
+ * `n`'s share of `total` as an SVG length for a bar: as `percent`, but a
+ * share under a tenth of a percent is `0.1%`, so a count that is there is
+ * drawn, and every value is a length.
+ * @param {number} n
+ * @param {number} total
+ */
+export function bar(n, total) {
+	const p = percent(n, total);
+	return p === '<0.1%' ? '0.1%' : p;
+}
+
 /** A Unix time as `HH:MM UTC`. @param {number} unix */
 export function clock(unix) {
 	const d = new Date(unix * 1000);

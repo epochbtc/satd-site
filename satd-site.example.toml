@@ -15,6 +15,10 @@ trusted_proxies = ["127.0.0.1", "::1"]
 [site]
 # operator = "Your name or group"
 # contact = "an address or URL where node operators can reach you"
+# The addresses the node's crawl dials from (its own, -crawlbind's, or with
+# -crawlproxy the proxy host's), shown on the survey's method page so other
+# operators can tell the crawler in their logs. The node does not report them.
+# crawler_addresses = ["192.0.2.1", "2001:db8::1"]
 
 [limits]
 # A client is an IPv4 address or an IPv6 /64. `burst` requests at once,

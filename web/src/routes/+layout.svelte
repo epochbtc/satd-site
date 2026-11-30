@@ -18,7 +18,15 @@
 
 <div class="page">
 	<header class="masthead">
-		<a class="wordmark" href={href(net, '')}>satd</a>
+		<div class="sections">
+			<a class="wordmark" href={href(net, '')}>satd</a>
+			<nav aria-label="Sections">
+				<a
+					href={href(net, '/network')}
+					aria-current={within.startsWith('/network') ? 'page' : undefined}>Network</a
+				>
+			</nav>
+		</div>
 		<!-- Every network is in the page; the gateway's data-served on <html>
 		     shows the ones it serves. -->
 		<nav class="networks" aria-label="Network">
@@ -55,6 +63,22 @@
 		justify-content: space-between;
 		gap: 1rem;
 		padding: 1.5rem 0 3rem;
+	}
+	.sections {
+		display: flex;
+		align-items: baseline;
+		gap: 1.25rem;
+	}
+	.sections nav a {
+		color: var(--ink-soft);
+		text-decoration: none;
+	}
+	.sections nav a[aria-current='page'] {
+		color: var(--ink);
+		text-decoration: underline;
+		text-decoration-color: var(--copper);
+		text-decoration-thickness: 2px;
+		text-underline-offset: 0.35em;
 	}
 	.wordmark {
 		font-size: var(--step-1);

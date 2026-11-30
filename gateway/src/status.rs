@@ -11,7 +11,12 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::crawl::Crawl;
 use crate::node::{Method, NodeClient, NodeError};
+
+/// `getcrawlinfo` is asked at most this often: its counts move by the
+/// minute, and the node walks its whole book to answer.
+pub const CRAWL_POLL_SECS: u64 = 60;
 
 /// The node's status as served. Every field is copied out of the node's
 /// answer by name: nothing else the node says is passed on. In particular
@@ -41,6 +46,10 @@ pub struct Snapshot {
     /// The node did not answer the latest poll: `node` is from `fetched_at`.
     pub stale: bool,
     pub node: NodeStatus,
+    /// The crawl's counts, served by `/api/v1/{network}/network` and not
+    /// by `/status`.
+    #[serde(skip)]
+    pub crawl: Crawl,
 }
 
 fn field<'a>(value: &'a Value, method: Method, name: &str) -> Result<&'a Value, NodeError> {
@@ -129,12 +138,13 @@ impl StatusCache {
             .clone()
     }
 
-    pub fn store(&self, node: NodeStatus) {
+    pub fn store(&self, node: NodeStatus, crawl: Crawl) {
         let snapshot = Snapshot {
             network: self.network.clone(),
             fetched_at: unix_now(),
             stale: false,
             node,
+            crawl,
         };
         *self
             .inner
@@ -160,9 +170,21 @@ impl StatusCache {
     /// One poll: ask the node, store or mark stale. Returns the error, if
     /// any, for the caller to log.
     pub async fn refresh(&self, client: &NodeClient) -> Result<(), NodeError> {
-        match NodeStatus::fetch(client).await {
-            Ok(node) => {
-                self.store(node);
+        let polled = async {
+            let node = NodeStatus::fetch(client).await?;
+            let now = unix_now();
+            // The crawl's counts are kept between their own polls.
+            let crawl = match self.get() {
+                Some(last) if now.saturating_sub(last.crawl.fetched_at) < CRAWL_POLL_SECS => {
+                    last.crawl.clone()
+                }
+                _ => Crawl::fetch(client, now).await?,
+            };
+            Ok::<_, NodeError>((node, crawl))
+        };
+        match polled.await {
+            Ok((node, crawl)) => {
+                self.store(node, crawl);
                 Ok(())
             }
             Err(e) => {
@@ -243,13 +265,19 @@ mod tests {
             cache.get().is_none(),
             "nothing to mark before a first answer"
         );
-        cache.store(NodeStatus::project(&chain(), &network(), &json!(1)).unwrap());
+        cache.store(
+            NodeStatus::project(&chain(), &network(), &json!(1)).unwrap(),
+            Crawl::unsupported(0),
+        );
         assert!(!cache.get().unwrap().stale);
         cache.mark_stale();
         let snapshot = cache.get().unwrap();
         assert!(snapshot.stale);
         assert_eq!(snapshot.node.height, 101);
-        cache.store(NodeStatus::project(&chain(), &network(), &json!(2)).unwrap());
+        cache.store(
+            NodeStatus::project(&chain(), &network(), &json!(2)).unwrap(),
+            Crawl::unsupported(0),
+        );
         assert!(!cache.get().unwrap().stale);
     }
 }

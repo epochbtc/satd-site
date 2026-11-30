@@ -6,6 +6,7 @@
 //! | `GET /readyz` | 200 when every network has a fresh snapshot, else 503 |
 //! | `GET /api/v1/networks` | the networks served |
 //! | `GET /api/v1/{network}/status` | that network's node status snapshot |
+//! | `GET /api/v1/{network}/network` | that network's crawl counts ([`crate::crawl`]) |
 //! | `GET /`, `/about`, `/signet`, `/signet/about`, ... | a page of the built frontend, filled in from the cache ([`crate::page`]) |
 //! | `GET /_app/...` and other files | the built frontend's scripts, styles and images |
 //!
@@ -176,6 +177,33 @@ async fn status(State(state): State<Arc<AppState>>, Path(network): Path<String>)
     }
 }
 
+/// The crawl's counts. `stale` is the snapshot's: the node did not answer
+/// the latest poll, and the counts are from `crawl.fetched_at`.
+async fn crawl(State(state): State<Arc<AppState>>, Path(network): Path<String>) -> Response {
+    let Some(cache) = state.network(&network) else {
+        return api_error(StatusCode::NOT_FOUND, "no such network");
+    };
+    match cache.get() {
+        Some(snapshot) => {
+            let mut response = Json(json!({
+                "network": snapshot.network,
+                "stale": snapshot.stale,
+                "crawl": snapshot.crawl,
+            }))
+            .into_response();
+            response.headers_mut().insert(
+                CACHE_CONTROL,
+                HeaderValue::from_static("public, max-age=30"),
+            );
+            response
+        }
+        None => api_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "the node has not been reached yet",
+        ),
+    }
+}
+
 async fn api_not_found() -> Response {
     api_error(StatusCode::NOT_FOUND, "no such endpoint")
 }
@@ -207,13 +235,12 @@ fn render(
     status: StatusCode,
 ) -> Response {
     let snapshot = state.network(network).and_then(|c| c.get());
-    let embedded = Embedded {
+    let embedded = Embedded::new(
         network,
-        networks: state.networks.iter().map(|n| n.network()).collect(),
-        site: &state.site,
-        methods: page::methods(),
-        status: snapshot.as_deref(),
-    };
+        state.networks.iter().map(|n| n.network()).collect(),
+        &state.site,
+        snapshot.as_deref(),
+    );
     html_response(status, template.render(&Values::new(&embedded)))
 }
 
@@ -354,6 +381,7 @@ pub fn router(state: Arc<AppState>) -> Router {
     let api = Router::new()
         .route("/networks", get(networks))
         .route("/{network}/status", get(status))
+        .route("/{network}/network", get(crawl))
         .fallback(api_not_found)
         .layer(middleware::from_fn_with_state(state.clone(), rate_limit));
 

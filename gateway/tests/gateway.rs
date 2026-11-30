@@ -3,7 +3,7 @@
 //! credentials it is shown.
 
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -19,6 +19,8 @@ use serde_json::{Value, json};
 #[derive(Default)]
 struct FakeNode {
     down: AtomicBool,
+    /// 0: a satd with a running crawl; 1: a node without `getcrawlinfo`.
+    crawl: AtomicU8,
     height: AtomicU64,
     calls: Mutex<Vec<String>>,
     authorizations: Mutex<Vec<String>>,
@@ -50,6 +52,7 @@ async fn rpc(
             "connections": 10, "connections_in": 2, "connections_out": 8,
             "localaddresses": [{"address": "203.0.113.7", "port": 8333, "score": 1}]}),
         "uptime" => json!(1234),
+        "getcrawlinfo" if node.crawl.load(Ordering::SeqCst) == 0 => crawl_info(),
         _ => {
             return (
                 StatusCode::NOT_FOUND,
@@ -59,6 +62,42 @@ async fn rpc(
         }
     };
     Json(json!({"result": result, "error": null, "id": 0})).into_response()
+}
+
+/// `getcrawlinfo` as the manual shows it, with what the gateway must not
+/// pass on: a family it does not name, the proxy, the book, countries.
+fn crawl_info() -> Value {
+    json!({
+        "enabled": true, "state": "running", "held_by": [], "stopped_by": null,
+        "started": true, "peersurvey_superseded": false,
+        "limits": {"concurrency": 32, "tor_concurrency": 8, "rate": 10,
+                   "liveness": 7200, "max_age": 432000, "probes": true,
+                   "networks": ["ipv4", "ipv6", "onion"], "bind": true},
+        "proxy": {"set": true, "failures": 77},
+        "book": {"entries": 61234, "max_entries": 250000,
+                 "learned": {"ipv4": 41000}, "ever_reached": {"ipv4": 14000}},
+        "reachable": {"total": 21000, "ipv4": 12500, "ipv6": 2600, "onion": 5900},
+        "transport": {"v2_and_v1": {"count": 9000, "share": 0.4286},
+                      "v1_only": {"count": 1500, "share": 0.0714},
+                      "v1_v2_untried": {"count": 10000, "share": 0.4762},
+                      "v2_only": {"count": 40, "share": 0.0019},
+                      "v2_unconfirmed": {"count": 460, "share": 0.0219},
+                      "v2_advertised": {"count": 9400, "share": 0.4476}},
+        "families": {"core": {"count": 19810, "share": 0.9433},
+                     "satd": {"count": 300, "share": 0.0143},
+                     "knotsnext": {"count": 50, "share": 0.0024},
+                     "unknown": {"count": 100, "share": 0.0048}},
+        "claimed": {"core": {"count": 350, "share": 0.0167},
+                    "btcd": {"count": 10, "share": 0.0005}},
+        "fake": {"core": {"count": 140, "share": 0.0067}},
+        "closed_early": {"count": 240, "share": 0.0114},
+        "mismatches": 12,
+        "retries": {"pending": 60, "exhausted": 14},
+        "countries": {"ZZ": {"count": 4100, "share": 0.1952}},
+        "sessions": {"reached": 50213, "unreached": 140022,
+                     "in_flight": {"clearnet": 31, "tor": 8}},
+        "totals": {"totalbytessent": 81234567, "totalbytesrecv": 912345678}
+    })
 }
 
 async fn fake_node() -> (Arc<FakeNode>, SocketAddr) {
@@ -135,10 +174,98 @@ async fn status_is_served_from_the_snapshot_with_named_fields_only() {
     assert!(!calls.is_empty());
     for call in &calls {
         assert!(
-            ["getblockchaininfo", "getnetworkinfo", "uptime"].contains(&call.as_str()),
+            [
+                "getblockchaininfo",
+                "getnetworkinfo",
+                "uptime",
+                "getcrawlinfo"
+            ]
+            .contains(&call.as_str()),
             "unexpected node call {call}"
         );
     }
+}
+
+#[tokio::test]
+async fn the_crawl_is_served_with_named_counts_only() {
+    let (_node, node_addr) = fake_node().await;
+    let gw = satd_site::start(&config(node_addr)).await.unwrap();
+
+    let body = wait_for(gw.addr, "/api/v1/regtest/network", |s, _| s == 200).await;
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["network"], "regtest");
+    assert_eq!(v["stale"], false);
+    let c = &v["crawl"];
+    assert_eq!(c["state"], "running");
+    assert_eq!(c["liveness_secs"], 7200);
+    assert_eq!(c["reachable"]["total"], 21000);
+    assert_eq!(c["transport"]["v2_only"], 40);
+    assert_eq!(c["families"]["core"], 19810);
+    assert_eq!(c["families"]["other"], 50);
+    assert_eq!(c["families"]["claimed"], 360);
+    assert_eq!(c["families"]["closed_early"], 240);
+    for absent in [
+        "knotsnext",
+        "proxy",
+        "77",
+        "book",
+        "61234",
+        "countries",
+        "ZZ",
+        "sessions",
+        "totalbytes",
+        "retries",
+        "share",
+        "bind",
+    ] {
+        assert!(!body.contains(absent), "{absent} in {body}");
+    }
+    // The node status is served apart, without the crawl.
+    let (_, _, status) = get(gw.addr, "/api/v1/regtest/status").await;
+    assert!(!status.contains("reachable"), "{status}");
+    assert_eq!(get(gw.addr, "/api/v1/nonet/network").await.0, 404);
+}
+
+#[tokio::test]
+async fn a_node_without_the_crawl_is_served_as_such() {
+    let (node, node_addr) = fake_node().await;
+    node.crawl.store(1, Ordering::SeqCst);
+    let gw = satd_site::start(&config(node_addr)).await.unwrap();
+    let body = wait_for(gw.addr, "/api/v1/regtest/network", |s, _| s == 200).await;
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["stale"], false, "{body}");
+    assert_eq!(v["crawl"]["state"], "unsupported");
+    assert_eq!(v["crawl"]["reachable"]["total"], 0);
+    // The rest of the site is unaffected.
+    assert_eq!(get(gw.addr, "/readyz").await.0, 200);
+    assert_eq!(get(gw.addr, "/api/v1/regtest/status").await.0, 200);
+}
+
+#[tokio::test]
+async fn the_crawl_is_asked_once_a_minute_not_every_poll() {
+    let (node, node_addr) = fake_node().await;
+    // Polled every second.
+    let gw = satd_site::start(&config(node_addr)).await.unwrap();
+    wait_for(gw.addr, "/api/v1/regtest/network", |s, _| s == 200).await;
+    let uptimes = || {
+        node.calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|c| *c == "uptime")
+            .count()
+    };
+    while uptimes() < 3 {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let crawls = node
+        .calls
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|c| *c == "getcrawlinfo")
+        .count();
+    assert_eq!(crawls, 1);
 }
 
 #[tokio::test]
@@ -369,7 +496,7 @@ async fn a_page_is_sent_with_its_markers_filled_from_the_cache() {
     );
     assert!(body.contains("by Example &lt;Ops&gt;"), "{body}");
     assert!(
-        body.contains("methods getblockchaininfo, getnetworkinfo, uptime"),
+        body.contains("methods getblockchaininfo, getnetworkinfo, uptime, getcrawlinfo"),
         "{body}"
     );
     assert!(!body.contains("__SATD_"), "{body}");
@@ -537,7 +664,13 @@ async fn the_built_frontend_is_filled_in_on_every_page() {
     config.check_files().unwrap();
     let gw = satd_site::start(&config).await.unwrap();
     wait_for(gw.addr, "/api/v1/regtest/status", |s, _| s == 200).await;
-    for path in ["/regtest", "/regtest/about", "/nope"] {
+    for path in [
+        "/regtest",
+        "/regtest/about",
+        "/regtest/network",
+        "/regtest/network/method",
+        "/nope",
+    ] {
         let (status, _, body) = get(gw.addr, path).await;
         assert_eq!(status, if path == "/nope" { 404 } else { 200 }, "{path}");
         assert!(!body.contains("__SATD_"), "{path}: {body}");
@@ -547,4 +680,14 @@ async fn the_built_frontend_is_filled_in_on_every_page() {
     let (_, _, home) = get(gw.addr, "/regtest").await;
     assert!(home.contains(r#">150</span>"#), "{home}");
     assert!(home.contains("10 peers"), "{home}");
+    // The survey's numbers are in the page itself, for a visitor with
+    // script off.
+    let (_, _, network) = get(gw.addr, "/regtest/network").await;
+    assert!(network.contains(r#"data-crawl="counting""#), "{network}");
+    assert!(network.contains("21,000"), "{network}");
+    // v2 and v1: 9,000 of 21,000.
+    assert!(network.contains("42.9%"), "{network}");
+    assert!(!network.contains("knotsnext"), "{network}");
+    let (_, _, method) = get(gw.addr, "/regtest/network/method").await;
+    assert!(method.contains("/satd:0.8.0(crawler)/"), "{method}");
 }
