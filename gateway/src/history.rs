@@ -13,6 +13,10 @@
 //! Retention is the node's own (D18): every export of the last 7 days, then
 //! the first of each UTC day, and nothing older than 90 days. The series
 //! has one point per kept export, so it thins out the same way.
+//!
+//! The kept exports are also the survey's archive: [`History::archive`]
+//! lists them and [`History::snapshot`] reads one back, checked again on
+//! the way out, so what is served is only ever what the check passes.
 
 use std::path::{Path, PathBuf};
 use std::sync::RwLock;
@@ -21,7 +25,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-use crate::breakdown::Breakdown;
+use crate::breakdown::{Breakdown, user_agent_name};
 use crate::crawl::{FAMILIES, Families, Reachable, Transport};
 use crate::node::{ExportClient, NodeError};
 
@@ -75,6 +79,38 @@ pub struct Point {
     pub transport: Transport,
     pub families: Families,
     pub mismatches: u64,
+    /// The export's `latest_height`. Missing from points kept before it
+    /// was recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latest_height: Option<u64>,
+}
+
+/// One kept export, as the archive lists it.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct ArchiveEntry {
+    /// The export's timestamp, Unix seconds: its name in the archive.
+    pub timestamp: u64,
+    pub total_nodes: u64,
+    pub latest_height: Option<u64>,
+    /// The kept file's size, gzip-compressed, in bytes.
+    pub size_bytes: u64,
+}
+
+/// What an operator should do about a node's refusal of the export, when
+/// the refusal says: the token's permission, or a node without the method.
+pub fn export_hint(e: &NodeError) -> Option<&'static str> {
+    match e {
+        // satd's capability refusal.
+        NodeError::Rpc { code: -32004, .. } | NodeError::Http(403) => Some(
+            "the export token lacks the permission: give it crawl:export \
+             (satd 0.8.0 and later), or rpc:write on an older satd",
+        ),
+        NodeError::Rpc { code: -32601, .. } => {
+            Some("the node has no dumpcrawlsnapshot: it needs satd 0.8.0 or later with -crawl=1")
+        }
+        NodeError::Http(401) => Some("the node does not accept the export token"),
+        _ => None,
+    }
 }
 
 fn refuse(why: &'static str) -> Refused {
@@ -167,9 +203,16 @@ fn project_node(node: &Value) -> Result<Value, Refused> {
         Some(p @ ("default" | "other")) => p,
         _ => return Err(refuse("a node's port is not default or other")),
     };
+    // A user agent is kept as its name and version: the comment, which an
+    // operator fills with text of their own, is dropped, as the pages drop
+    // it (`crate::breakdown::user_agent_name`).
+    let user_agent = match opt_str(&fields[1])? {
+        Value::String(ua) => Value::String(user_agent_name(&ua)),
+        other => other,
+    };
     Ok(json!([
         opt_u64(&fields[0])?,
-        opt_str(&fields[1])?,
+        user_agent,
         null,
         opt_u64(&fields[3])?,
         opt_u64(&fields[4])?,
@@ -278,6 +321,7 @@ pub fn check(export: &Value) -> Result<(Value, Point), Refused> {
 pub fn aggregate(projected: &Value, t: u64) -> Point {
     let mut p = Point {
         t,
+        latest_height: projected["latest_height"].as_u64(),
         ..Point::default()
     };
     let nodes = projected["nodes"].as_object().into_iter().flatten();
@@ -377,6 +421,8 @@ pub struct History {
     ready: std::sync::atomic::AtomicBool,
     /// The latest kept export's breakdown, also `breakdown.json`.
     breakdown: RwLock<Option<Breakdown>>,
+    /// Each kept export file's size, by its timestamp.
+    sizes: RwLock<std::collections::BTreeMap<u64, u64>>,
 }
 
 fn io(path: &Path) -> impl FnOnce(std::io::Error) -> HistoryError + '_ {
@@ -414,6 +460,7 @@ impl History {
             points: RwLock::new(Vec::new()),
             ready: std::sync::atomic::AtomicBool::new(false),
             breakdown: RwLock::new(None),
+            sizes: RwLock::new(std::collections::BTreeMap::new()),
         })
     }
 
@@ -517,6 +564,18 @@ impl History {
         for t in times.iter().filter(|t| !points.iter().any(|p| p.t == **t)) {
             remove_if_there(&exports.join(format!("{t}.json.gz")))?;
         }
+        let sizes = points
+            .iter()
+            .map(|p| {
+                let size = std::fs::metadata(exports.join(format!("{}.json.gz", p.t)))
+                    .map_or(0, |m| m.len());
+                (p.t, size)
+            })
+            .collect();
+        *self
+            .sizes
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = sizes;
         *self
             .points
             .write()
@@ -636,6 +695,7 @@ impl History {
             .points
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let t = point.t;
         let mut next = points.clone();
         next.push(point);
         let times: Vec<u64> = next.iter().map(|p| p.t).collect();
@@ -656,12 +716,66 @@ impl History {
             .breakdown
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(breakdown);
+        {
+            let mut sizes = self
+                .sizes
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            sizes.insert(t, bytes.len() as u64);
+            sizes.retain(|t, _| keep.contains(t));
+        }
         *points = next;
         drop(points);
         for t in times.iter().filter(|t| !keep.contains(t)) {
             remove_if_there(&self.export_path(*t))?;
         }
         Ok(Ingested::Kept)
+    }
+
+    /// The kept exports, newest first; empty until the history is kept.
+    pub fn archive(&self) -> Vec<ArchiveEntry> {
+        if !self.is_kept() {
+            return Vec::new();
+        }
+        let sizes = self
+            .sizes
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.points()
+            .iter()
+            .rev()
+            .map(|p| ArchiveEntry {
+                timestamp: p.t,
+                total_nodes: p.reachable.total,
+                latest_height: p.latest_height,
+                size_bytes: sizes.get(&p.t).copied().unwrap_or(0),
+            })
+            .collect()
+    }
+
+    /// The kept export named `t`, read back and checked again: `None` when
+    /// no kept export has that name. Blocking: run it off the async
+    /// workers.
+    pub fn snapshot(&self, t: u64) -> Result<Option<Value>, HistoryError> {
+        if !self.is_kept() || !self.points().iter().any(|p| p.t == t) {
+            return Ok(None);
+        }
+        let path = self.export_path(t);
+        let file = match std::fs::File::open(&path) {
+            Ok(file) => file,
+            // Pruned since the list was read.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(io(&path)(e)),
+        };
+        let export: Value =
+            serde_json::from_reader(flate2::read::GzDecoder::new(file)).map_err(|source| {
+                HistoryError::Json {
+                    path: path.clone(),
+                    source,
+                }
+            })?;
+        let (projected, _) = check(&export)?;
+        Ok(Some(projected))
     }
 
     fn write_series(&self, points: &[Point]) -> Result<(), HistoryError> {
@@ -739,7 +853,19 @@ impl History {
                     "crawl export no newer than the last kept; skipped"
                 ),
                 Ok(Err(e)) => {
-                    tracing::warn!(network = %self.network, error = %e, "crawl export not kept")
+                    let hint = match &e {
+                        Fetch::Node(e) => export_hint(e),
+                        Fetch::History(_) => None,
+                    };
+                    match hint {
+                        Some(hint) => tracing::warn!(
+                            network = %self.network, error = %e, hint,
+                            "crawl export not kept"
+                        ),
+                        None => tracing::warn!(
+                            network = %self.network, error = %e, "crawl export not kept"
+                        ),
+                    }
                 }
                 Err(e) => {
                     tracing::warn!(network = %self.network, error = %e, "crawl export task failed")

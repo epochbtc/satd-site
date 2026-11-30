@@ -28,6 +28,11 @@ trusted_proxies = ["127.0.0.1", "::1"]
 # A client is an IPv4 address or an IPv6 /64. `burst` requests at once,
 # refilled at `per_minute`. Over it: 429 with Retry-After.
 page = { per_minute = 60, burst = 30 }
+# Snapshot downloads from the survey's archive (a megabyte or more each on
+# mainnet): charged here as well as to `page`, per client and, with
+# `download_global`, for all clients together.
+download = { per_minute = 2, burst = 6 }
+download_global = { per_minute = 60, burst = 60 }
 idle_secs = 600
 max_clients = 100000
 
@@ -42,10 +47,12 @@ rpc_cookie_file = "~/.bitcoin/.cookie"
 poll_secs = 5
 # How often to ask for the crawl's counts (satd 0.8 with -crawl=1).
 crawl_poll_secs = 60
-# The network pages' history comes from the crawl's hourly keyed export
-# (dumpcrawlsnapshot, never the raw form). satd gives it only to a token with
-# rpc:write, so give it a token of its own: the gateway uses it for that one
-# call and nothing else. Without it, the pages show the counts now only.
+# The network pages' history and archive come from the crawl's hourly keyed
+# export (dumpcrawlsnapshot, never the raw form). Give the gateway a token of
+# its own for it, with only the crawl:export permission (satd 0.8.0 and
+# later) and a rate_limit in the node's auth file; an older satd needs
+# rpc:write. The gateway uses it for that one call and nothing else.
+# Without it, the pages show the counts now only.
 # crawl_export_token_file = "/etc/satd-site/main-export.token"
 # crawl_export_secs = 3600
 

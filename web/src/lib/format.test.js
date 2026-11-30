@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { count, counted, duration, clock, datetime, percent, bar } from './format.js';
+import { count, counted, duration, clock, datetime, percent, bar, size, rate } from './format.js';
 
 const vectors = JSON.parse(readFileSync(new URL('./format-vectors.json', import.meta.url), 'utf8'));
 
@@ -11,7 +11,8 @@ const formatters = {
 	peers: (n) => counted(n, 'peer', 'peers'),
 	duration,
 	clock,
-	datetime
+	datetime,
+	size
 };
 
 test('percent matches the shared vectors', () => {
@@ -21,8 +22,14 @@ test('percent matches the shared vectors', () => {
 	}
 });
 
+test('rate matches the shared vectors', () => {
+	for (const [perMinute, burst, want] of vectors.rate) {
+		assert.equal(rate(perMinute, burst), want, `rate(${perMinute}, ${burst})`);
+	}
+});
+
 for (const [name, cases] of Object.entries(vectors)) {
-	if (name === 'percent') continue;
+	if (name === 'percent' || name === 'rate') continue;
 	test(`${name} matches the shared vectors`, () => {
 		for (const [input, want] of cases) {
 			assert.equal(formatters[name](input), want, `${name}(${input})`);

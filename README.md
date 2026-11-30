@@ -43,7 +43,9 @@ the built pages once, at startup: restart it after every frontend build.
 | `GET /api/v1/{network}/network` | the crawl's counts: reachable nodes, transport, implementations |
 | `GET /api/v1/{network}/network/history` | the same counts for each kept hourly export, oldest first |
 | `GET /api/v1/{network}/network/breakdown` | the latest kept export's breakdown: implementations by confidence, claims, user agents, transport per network, autonomous systems |
-| `GET /`, `/about`, `/network`, `/network/software`, `/network/transport`, `/network/networks`, `/network/method` | mainnet's pages; `/signet`, `/signet/network` and so on for the others |
+| `GET /api/v1/{network}/network/snapshots` | the kept exports, newest first, as Bitnodes lists its snapshots |
+| `GET /api/v1/{network}/network/snapshots/{timestamp}` | one kept export, in Bitnodes' snapshot shape; gzip-encoded when the client accepts it |
+| `GET /`, `/about`, `/network`, `/network/software`, `/network/transport`, `/network/networks`, `/network/method`, `/network/archive`, `/network/api` | mainnet's pages; `/signet`, `/signet/network` and so on for the others |
 
 The network pages need a satd node of 0.8 or later running its crawl
 (`-crawl=1`); the gateway asks it for `getcrawlinfo` once a minute. A node
@@ -66,11 +68,17 @@ the last 7 days, then the first of each UTC day, back to 90 days.
   node is listed by anything but a node ID or an onion, or if any node has
   a hostname or location field: a raw export is never kept or served. What
   it keeps is copied field by field.
-- **Its own token.** satd gives the export only to a token with
-  `rpc:write`, which could also stop the node. So that token is a
-  credential of its own, used for that one call by a client that can make
-  no other; the status poll keeps its read-only one. Keep the token file
-  readable by the gateway alone.
+- **Its own token.** On satd 0.8.0 and later, give the token the
+  `crawl:export` permission and nothing else: it takes the keyed export
+  only, and cannot stop the node, change its peers, read the crawl's
+  addresses or ask for the raw export. Give it a `rate_limit` in the
+  node's auth file too (`"1/s"` is far above an hourly gateway's need),
+  since each export builds the whole reachable set. A satd before 0.8.0
+  gives the export only to `rpc:write`, which could also stop the node.
+  Either way the token is a credential of its own, used for that one call
+  by a client that can make no other; the status poll keeps its read-only
+  one. Keep the token file readable by the gateway alone. When the node
+  refuses the token, the gateway's log says what the token lacks.
 - **The breakdown.** From the newest kept export the gateway also counts
   what `getcrawlinfo` does not give: each implementation by confidence,
   what nodes claim against what they do, user agents, the transport per
@@ -79,6 +87,13 @@ the last 7 days, then the first of each UTC day, back to 90 days.
   the export's minimum count is folded into "other", as the export folds an
   autonomous system. `/network/software`, `/network/transport` and
   `/network/networks` show it.
+- **The archive.** Every kept export can be downloaded, in the shape
+  Bitnodes publishes its snapshots in, so a tool that reads those reads
+  these: `/network/archive` lists them and `/network/api` lists every
+  endpoint. A download is read back and checked again before it is sent,
+  so only an export that passes the check is ever served, and it is
+  charged to a stricter limit of its own (`[limits] download`), with a
+  ceiling for all clients together (`download_global`).
 - **Without it**, `/network` shows the counts now and no history, and the
   detail pages show what `getcrawlinfo` gives and say the rest needs the
   export.

@@ -31,6 +31,11 @@ import { keepAnswer, nextAsk } from './history.js';
  * @property {import('./crawl.js').Crawl | null} crawl
  * @property {boolean} history  whether the gateway keeps the crawl's history
  * @property {import('./breakdown.js').Breakdown | null} breakdown  the latest kept export's
+ * @property {import('./archive.js').ArchiveEntry[]} [archive]  the kept exports, on the archive page only
+ * @property {Limits | null} [limits]  the request limits in force
+ *
+ * @typedef {{ per_minute: number, burst: number }} Bucket
+ * @typedef {{ page: Bucket, download: Bucket, download_global: Bucket }} Limits
  */
 
 /**
@@ -83,7 +88,15 @@ export const site = $state({
 	 * The latest kept export's breakdown, per network.
 	 * @type {Record<string, import('./breakdown.js').Breakdown | null>}
 	 */
-	breakdown: embedded ? { [embedded.network]: embedded.breakdown } : {}
+	breakdown: embedded ? { [embedded.network]: embedded.breakdown } : {},
+	/**
+	 * The kept exports, newest first, per network: on the archive page,
+	 * seeded from the page the gateway served.
+	 * @type {Record<string, import('./archive.js').ArchiveEntry[]>}
+	 */
+	archive: embedded?.archive ? { [embedded.network]: embedded.archive } : {},
+	/** @type {Limits | null} */
+	limits: embedded?.limits ?? null
 });
 
 /**
@@ -194,6 +207,24 @@ export function followBreakdown(network) {
 		(answer) => {
 			site.history.kept[network] = answer.kept === true;
 			site.breakdown[network] = answer.breakdown ?? null;
+		}
+	);
+}
+
+/**
+ * Keep one network's list of kept exports current while the page is
+ * visible, the first time at once, on the history's schedule: it gains an
+ * export each hour. Returns a function that stops it.
+ * @param {string} network
+ */
+export function followArchive(network) {
+	return poller(
+		`/api/v1/${network}/network/snapshots`,
+		() => nextAsk(site.history, network),
+		undefined,
+		(answer) => {
+			site.history.kept[network] = answer.kept === true;
+			site.archive[network] = Array.isArray(answer.results) ? answer.results : [];
 		}
 	);
 }

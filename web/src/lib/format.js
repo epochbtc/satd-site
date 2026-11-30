@@ -59,6 +59,35 @@ export function bar(n, total) {
 	return p === '<0.1%' ? '0.1%' : p;
 }
 
+/**
+ * A size in bytes, in decimal units to a tenth, rounded half up: `512 B`,
+ * `1.2 kB`, `3.4 MB`, `1.0 GB`.
+ * @param {number} bytes
+ */
+export function size(bytes) {
+	if (bytes < 1000) return `${bytes} B`;
+	/** @param {number} unit */
+	const tenths = (unit) => Math.floor((bytes * 20 + unit) / (2 * unit));
+	for (const [unit, name] of /** @type {const} */ ([
+		[1e3, 'kB'],
+		[1e6, 'MB']
+	])) {
+		const t = tenths(unit);
+		if (t < 10000) return `${Math.floor(t / 10)}.${t % 10} ${name}`;
+	}
+	const t = tenths(1e9);
+	return `${Math.floor(t / 10)}.${t % 10} GB`;
+}
+
+/**
+ * A token bucket in words: `60 a minute, 30 at once`.
+ * @param {number} perMinute
+ * @param {number} burst
+ */
+export function rate(perMinute, burst) {
+	return `${count(perMinute)} a minute, ${count(burst)} at once`;
+}
+
 /** A Unix time as `HH:MM UTC`. @param {number} unix */
 export function clock(unix) {
 	const d = new Date(unix * 1000);

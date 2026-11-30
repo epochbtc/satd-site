@@ -126,11 +126,17 @@ impl NetworkConfig {
 
 /// Requests a client may make. Each class is a token bucket: `burst`
 /// requests at once, refilled at `per_minute`.
-#[derive(Debug, Clone, Copy, Deserialize)]
+#[derive(Debug, Clone, Copy, Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Limits {
     #[serde(default = "default_page")]
     pub page: Bucket,
+    /// Snapshot downloads, per client, charged as well as `page`.
+    #[serde(default = "default_download")]
+    pub download: Bucket,
+    /// Snapshot downloads by every client together: one bucket.
+    #[serde(default = "default_download_global")]
+    pub download_global: Bucket,
     /// Buckets idle this long are dropped, in seconds.
     #[serde(default = "default_idle_secs")]
     pub idle_secs: u64,
@@ -141,7 +147,7 @@ pub struct Limits {
     pub max_clients: usize,
 }
 
-#[derive(Debug, Clone, Copy, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Copy, Deserialize, serde::Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Bucket {
     pub per_minute: u32,
@@ -152,6 +158,8 @@ impl Default for Limits {
     fn default() -> Self {
         Self {
             page: default_page(),
+            download: default_download(),
+            download_global: default_download_global(),
             idle_secs: default_idle_secs(),
             max_clients: default_max_clients(),
         }
@@ -174,6 +182,21 @@ fn default_page() -> Bucket {
     Bucket {
         per_minute: 60,
         burst: 30,
+    }
+}
+/// A mainnet export is a megabyte or more: a few in a row, then one each
+/// half minute.
+fn default_download() -> Bucket {
+    Bucket {
+        per_minute: 2,
+        burst: 6,
+    }
+}
+/// One a second for every client together, on average.
+fn default_download_global() -> Bucket {
+    Bucket {
+        per_minute: 60,
+        burst: 60,
     }
 }
 fn default_idle_secs() -> u64 {
@@ -342,15 +365,25 @@ impl Config {
         if addresses.iter().collect::<BTreeSet<_>>().len() != addresses.len() {
             return invalid("site.crawler_addresses: an address is given twice".into());
         }
-        let page = self.limits.page;
-        if page.per_minute == 0 || page.burst == 0 {
-            return invalid("limits.page: per_minute and burst must be at least 1".into());
+        let l = &self.limits;
+        for (name, b) in [
+            ("page", l.page),
+            ("download", l.download),
+            ("download_global", l.download_global),
+        ] {
+            if b.per_minute == 0 || b.burst == 0 {
+                return invalid(format!(
+                    "limits.{name}: per_minute and burst must be at least 1"
+                ));
+            }
         }
         // A bucket dropped as idle comes back full. If that could happen
         // before an emptied bucket has refilled by itself, going quiet would
         // be a way to get the burst back early, and at zero every sweep
-        // would empty the table.
-        let refill_secs = (u64::from(page.burst) * 60).div_ceil(u64::from(page.per_minute));
+        // would empty the table. The shared download bucket is never
+        // dropped.
+        let refill = |b: Bucket| (u64::from(b.burst) * 60).div_ceil(u64::from(b.per_minute));
+        let refill_secs = refill(l.page).max(refill(l.download));
         if self.limits.idle_secs < refill_secs.max(1) {
             return invalid(format!(
                 "limits.idle_secs must be at least {} (the time an empty bucket takes to refill)",
@@ -427,15 +460,31 @@ mod tests {
         let zero = format!("[limits]\nidle_secs = 0\n{net}");
         assert!(parse(&zero).unwrap_err().to_string().contains("idle_secs"));
         // 30 tokens at 60 a minute refill in 30 s.
-        let short = format!("[limits]\nidle_secs = 29\n{net}");
+        let fast = "download = { per_minute = 60, burst = 30 }\n";
+        let short = format!("[limits]\n{fast}idle_secs = 29\n{net}");
         assert!(
             parse(&short)
                 .unwrap_err()
                 .to_string()
                 .contains("at least 30")
         );
-        let exact = format!("[limits]\nidle_secs = 30\n{net}");
+        let exact = format!("[limits]\n{fast}idle_secs = 30\n{net}");
         parse(&exact).unwrap();
+        // The download bucket counts too: 6 at 2 a minute refill in 180 s.
+        let slow = format!("[limits]\nidle_secs = 179\n{net}");
+        assert!(
+            parse(&slow)
+                .unwrap_err()
+                .to_string()
+                .contains("at least 180")
+        );
+        parse(&format!("[limits]\nidle_secs = 180\n{net}")).unwrap();
+        // Every bucket needs a rate and a burst.
+        for name in ["page", "download", "download_global"] {
+            let zero = format!("[limits]\n{name} = {{ per_minute = 0, burst = 1 }}\n{net}");
+            let e = parse(&zero).unwrap_err().to_string();
+            assert!(e.contains(&format!("limits.{name}:")), "{e}");
+        }
     }
 
     #[test]

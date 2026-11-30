@@ -12,6 +12,7 @@
 	const ua = $derived(crawlerUserAgent(site.status[net]?.node.user_agent));
 	const addresses = $derived(site.crawlerAddresses.length ? 'yes' : 'no');
 	const contact = $derived(site.contact ? 'yes' : 'no');
+	const prefix = $derived(net === 'main' ? '' : `/${net}`);
 </script>
 
 <svelte:head>
@@ -70,13 +71,18 @@
 	<section class="flow" aria-labelledby="published">
 		<h2 id="published">What is published, and what is not</h2>
 		<p class="prose">
-			Only counts. The crawler’s list of addresses stays on its node, behind the node’s
-			authentication; this site is never given it. No page or API here shows a node’s IP address,
-			city or coordinates, and there is no map of nodes.
+			Counts, and an hourly snapshot that lists each reachable node by an ID, never by its address.
+			The crawler’s list of addresses stays on its node, behind the node’s authentication; this site
+			is never given it. No page or API here shows a node’s IP address, city or coordinates, and
+			there is no map of nodes.
 		</p>
 		<p class="prose">
 			The site asks its node for <code>getcrawlinfo</code>, which carries counts only, and passes on
-			only the counts it names.
+			only the counts it names. Each hour it also takes the node’s keyed export, in which a clearnet
+			node is the first 16 bytes of an HMAC of its address under a key only the node holds, so the ID
+			cannot be turned back into the address, and an onion service is listed by its onion address,
+			which its operator publishes to be dialled. An export that lists anything else is refused
+			whole. Each kept export is in the <a href="{prefix}/network/archive">archive</a>.
 		</p>
 	</section>
 
