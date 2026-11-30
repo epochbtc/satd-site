@@ -1,0 +1,49 @@
+{
+	"cases": [
+		{
+			"network": "main",
+			"kept": true,
+			"entries": [],
+			"rows": "",
+			"slots": {
+				"ar_state": "empty",
+				"ar_count": "0"
+			}
+		},
+		{
+			"network": "signet",
+			"kept": true,
+			"entries": [
+				{
+					"timestamp": 1795046399,
+					"total_nodes": 21000,
+					"latest_height": 925113,
+					"size_bytes": 1234567
+				},
+				{
+					"timestamp": 1795000000,
+					"total_nodes": 3,
+					"latest_height": null,
+					"size_bytes": 999
+				}
+			],
+			"rows": "<tr><th scope=\"row\"><time datetime=\"2026-11-18T23:59Z\">2026-11-18 23:59 UTC</time></th><td class=\"num\">21,000</td><td class=\"num\">925,113</td><td class=\"num\">1.2 MB</td><td><a href=\"/api/v1/signet/network/snapshots/1795046399\" download=\"signet-1795046399.json\" rel=\"external\">JSON</a></td></tr><tr><th scope=\"row\"><time datetime=\"2026-11-18T11:06Z\">2026-11-18 11:06 UTC</time></th><td class=\"num\">3</td><td class=\"num\">—</td><td class=\"num\">999 B</td><td><a href=\"/api/v1/signet/network/snapshots/1795000000\" download=\"signet-1795000000.json\" rel=\"external\">JSON</a></td></tr>",
+			"slots": {
+				"ar_state": "ready",
+				"ar_count": "2",
+				"ar_newest": "2026-11-18 23:59 UTC",
+				"ar_oldest": "2026-11-18 11:06 UTC"
+			}
+		},
+		{
+			"network": "regtest",
+			"kept": false,
+			"entries": [],
+			"rows": "",
+			"slots": {
+				"ar_state": "none",
+				"ar_count": "0"
+			}
+		}
+	]
+}

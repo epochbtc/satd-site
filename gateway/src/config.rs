@@ -126,11 +126,17 @@ impl NetworkConfig {
 
 /// Requests a client may make. Each class is a token bucket: `burst`
 /// requests at once, refilled at `per_minute`.
-#[derive(Debug, Clone, Copy, Deserialize)]
+#[derive(Debug, Clone, Copy, Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Limits {
     #[serde(default = "default_page")]
     pub page: Bucket,
+    /// Snapshot downloads, per client, charged as well as `page`.
+    #[serde(default = "default_download")]
+    pub download: Bucket,
+    /// Snapshot downloads by every client together: one bucket.
+    #[serde(default = "default_download_global")]
+    pub download_global: Bucket,
     /// Buckets idle this long are dropped, in seconds.
     #[serde(default = "default_idle_secs")]
     pub idle_secs: u64,
@@ -141,17 +147,35 @@ pub struct Limits {
     pub max_clients: usize,
 }
 
-#[derive(Debug, Clone, Copy, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Copy, Deserialize, serde::Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Bucket {
     pub per_minute: u32,
     pub burst: u32,
 }
 
+impl Bucket {
+    /// How long an emptied bucket takes to refill, in seconds.
+    pub fn refill_secs(self) -> u64 {
+        (u64::from(self.burst) * 60).div_ceil(u64::from(self.per_minute.max(1)))
+    }
+}
+
+impl Limits {
+    /// How long a client's download bucket is kept while idle: `idle_secs`,
+    /// or the bucket's refill time if that is longer, so a client cannot
+    /// get its downloads back early by going quiet.
+    pub fn download_idle(&self) -> std::time::Duration {
+        std::time::Duration::from_secs(self.idle_secs.max(self.download.refill_secs()))
+    }
+}
+
 impl Default for Limits {
     fn default() -> Self {
         Self {
             page: default_page(),
+            download: default_download(),
+            download_global: default_download_global(),
             idle_secs: default_idle_secs(),
             max_clients: default_max_clients(),
         }
@@ -174,6 +198,21 @@ fn default_page() -> Bucket {
     Bucket {
         per_minute: 60,
         burst: 30,
+    }
+}
+/// A mainnet export is a megabyte or more: a few in a row, then one each
+/// half minute.
+fn default_download() -> Bucket {
+    Bucket {
+        per_minute: 2,
+        burst: 6,
+    }
+}
+/// One a second for every client together, on average.
+fn default_download_global() -> Bucket {
+    Bucket {
+        per_minute: 60,
+        burst: 60,
     }
 }
 fn default_idle_secs() -> u64 {
@@ -342,15 +381,24 @@ impl Config {
         if addresses.iter().collect::<BTreeSet<_>>().len() != addresses.len() {
             return invalid("site.crawler_addresses: an address is given twice".into());
         }
-        let page = self.limits.page;
-        if page.per_minute == 0 || page.burst == 0 {
-            return invalid("limits.page: per_minute and burst must be at least 1".into());
+        let l = &self.limits;
+        for (name, b) in [
+            ("page", l.page),
+            ("download", l.download),
+            ("download_global", l.download_global),
+        ] {
+            if b.per_minute == 0 || b.burst == 0 {
+                return invalid(format!(
+                    "limits.{name}: per_minute and burst must be at least 1"
+                ));
+            }
         }
         // A bucket dropped as idle comes back full. If that could happen
         // before an emptied bucket has refilled by itself, going quiet would
         // be a way to get the burst back early, and at zero every sweep
-        // would empty the table.
-        let refill_secs = (u64::from(page.burst) * 60).div_ceil(u64::from(page.per_minute));
+        // would empty the table. The download buckets keep their own idle
+        // time (`Limits::download_idle`), so they add nothing here.
+        let refill_secs = l.page.refill_secs();
         if self.limits.idle_secs < refill_secs.max(1) {
             return invalid(format!(
                 "limits.idle_secs must be at least {} (the time an empty bucket takes to refill)",
@@ -427,15 +475,35 @@ mod tests {
         let zero = format!("[limits]\nidle_secs = 0\n{net}");
         assert!(parse(&zero).unwrap_err().to_string().contains("idle_secs"));
         // 30 tokens at 60 a minute refill in 30 s.
-        let short = format!("[limits]\nidle_secs = 29\n{net}");
+        let fast = "download = { per_minute = 60, burst = 30 }\n";
+        let short = format!("[limits]\n{fast}idle_secs = 29\n{net}");
         assert!(
             parse(&short)
                 .unwrap_err()
                 .to_string()
                 .contains("at least 30")
         );
-        let exact = format!("[limits]\nidle_secs = 30\n{net}");
+        let exact = format!("[limits]\n{fast}idle_secs = 30\n{net}");
         parse(&exact).unwrap();
+        // The download bucket does not: a configuration valid before it
+        // stays valid, and the bucket keeps itself as long as its refill.
+        let c = parse(&format!("[limits]\nidle_secs = 30\n{net}")).unwrap();
+        // 6 at 2 a minute refill in 180 s.
+        assert_eq!(
+            c.limits.download_idle(),
+            std::time::Duration::from_secs(180)
+        );
+        let c = parse(&format!("[limits]\nidle_secs = 600\n{net}")).unwrap();
+        assert_eq!(
+            c.limits.download_idle(),
+            std::time::Duration::from_secs(600)
+        );
+        // Every bucket needs a rate and a burst.
+        for name in ["page", "download", "download_global"] {
+            let zero = format!("[limits]\n{name} = {{ per_minute = 0, burst = 1 }}\n{net}");
+            let e = parse(&zero).unwrap_err().to_string();
+            assert!(e.contains(&format!("limits.{name}:")), "{e}");
+        }
     }
 
     #[test]

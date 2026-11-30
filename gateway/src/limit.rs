@@ -109,6 +109,20 @@ impl RateLimiter {
         }
     }
 
+    /// Give back the token a request was charged at `check`, when another
+    /// limit refused it after all. Never past the burst.
+    pub fn refund(&self, key: ClientKey) {
+        let burst = f64::from(self.bucket.burst);
+        if let Some(state) = self
+            .clients
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get_mut(&key)
+        {
+            state.tokens = (state.tokens + 1.0).min(burst);
+        }
+    }
+
     pub fn check(&self, key: ClientKey) -> Decision {
         self.check_at(key, Instant::now())
     }
@@ -163,6 +177,27 @@ mod tests {
         );
         // Another client is not charged for the first one's requests.
         assert_eq!(l.check_at(key(2), t0), Decision::Allowed);
+    }
+
+    #[test]
+    fn a_refund_gives_one_token_back_and_never_past_the_burst() {
+        let l = limiter(1, 2, 10);
+        let t0 = Instant::now();
+        assert_eq!(l.check_at(key(1), t0), Decision::Allowed);
+        assert_eq!(l.check_at(key(1), t0), Decision::Allowed);
+        assert!(matches!(l.check_at(key(1), t0), Decision::Limited { .. }));
+        l.refund(key(1));
+        assert_eq!(l.check_at(key(1), t0), Decision::Allowed);
+        // A full bucket stays at its burst.
+        l.refund(key(2));
+        l.refund(key(1));
+        l.refund(key(1));
+        l.refund(key(1));
+        assert_eq!(l.check_at(key(1), t0), Decision::Allowed);
+        assert_eq!(l.check_at(key(1), t0), Decision::Allowed);
+        assert!(matches!(l.check_at(key(1), t0), Decision::Limited { .. }));
+        // A client never charged has nothing to refund.
+        assert_eq!(l.tracked(), 1);
     }
 
     #[test]

@@ -88,6 +88,15 @@ pub async fn start(config: &Config) -> Result<Running, StartError> {
         networks,
         histories,
         limiter: limit::RateLimiter::new(config.limits.page, idle, config.limits.max_clients),
+        limits: config.limits,
+        downloads: limit::RateLimiter::new(
+            config.limits.download,
+            config.limits.download_idle(),
+            config.limits.max_clients,
+        ),
+        // One bucket for everyone: never idle long enough to be dropped,
+        // since it is never swept.
+        downloads_global: limit::RateLimiter::new(config.limits.download_global, idle, 1),
         trusted_proxies: config.trusted_proxies.clone(),
         site: config.site.clone(),
         frontend,
@@ -97,7 +106,9 @@ pub async fn start(config: &Config) -> Result<Running, StartError> {
         let mut ticker = tokio::time::interval(Duration::from_secs(60));
         loop {
             ticker.tick().await;
-            sweeper.limiter.sweep_at(std::time::Instant::now());
+            let now = std::time::Instant::now();
+            sweeper.limiter.sweep_at(now);
+            sweeper.downloads.sweep_at(now);
         }
     });
 

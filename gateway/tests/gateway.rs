@@ -26,6 +26,9 @@ struct FakeNode {
     /// 0: `dumpcrawlsnapshot` answers keyed; 1: it answers with a node
     /// listed by its clearnet address, as a raw export does.
     export: AtomicU8,
+    /// The address `PLANTED` in every answer that could carry one: the
+    /// node's own addresses, the crawl's proxy and bind.
+    plant: AtomicBool,
     height: AtomicU64,
     calls: Mutex<Vec<String>>,
     /// Each `dumpcrawlsnapshot` call's parameters and credential.
@@ -54,10 +57,17 @@ async fn rpc(
             "chain": "regtest", "blocks": node.height.load(Ordering::SeqCst), "headers": 150,
             "bestblockhash": "ab".repeat(32), "initialblockdownload": false,
             "warnings": ["internal warning text"]}),
-        "getnetworkinfo" => json!({
+        "getnetworkinfo" => {
+            let local = if node.plant.load(Ordering::SeqCst) {
+                PLANTED.split(':').next().unwrap()
+            } else {
+                "203.0.113.7"
+            };
+            json!({
             "subversion": "/satd:0.8.0/", "protocolversion": 70016,
             "connections": 10, "connections_in": 2, "connections_out": 8,
-            "localaddresses": [{"address": "203.0.113.7", "port": 8333, "score": 1}]}),
+            "localaddresses": [{"address": local, "port": 8333, "score": 1}]})
+        }
         "uptime" => json!(1234),
         "dumpcrawlsnapshot" => {
             let auth = headers
@@ -69,6 +79,12 @@ async fn rpc(
                 .unwrap()
                 .push((body["params"].clone(), auth));
             keyed_export(node.export.load(Ordering::SeqCst) == 1)
+        }
+        "getcrawlinfo" if node.plant.load(Ordering::SeqCst) => {
+            let mut info = crawl_info();
+            info["proxy"]["address"] = json!(PLANTED);
+            info["limits"]["bind"] = json!(PLANTED.split(':').next().unwrap());
+            info
         }
         "getcrawlinfo" if node.crawl.load(Ordering::SeqCst) == 0 => crawl_info(),
         "getcrawlinfo" if node.crawl.load(Ordering::SeqCst) == 3 => {
@@ -969,6 +985,8 @@ async fn the_built_frontend_is_filled_in_on_every_page() {
         "/regtest/network/software",
         "/regtest/network/transport",
         "/regtest/network/networks",
+        "/regtest/network/archive",
+        "/regtest/network/api",
         "/nope",
     ] {
         let (status, _, body) = get(gw.addr, path).await;
@@ -1009,6 +1027,30 @@ async fn the_built_frontend_is_filled_in_on_every_page() {
     assert!(networks.contains(r#"data-bd="ready""#), "{networks}");
     let (_, _, transport) = get(gw_kept.addr, "/regtest/network/transport").await;
     assert!(transport.contains(r#"data-bd="ready""#), "{transport}");
+    // The archive's rows are in the page, each linking its export, and the
+    // list is embedded for the app; no other page embeds it.
+    let archive = wait_for(gw_kept.addr, "/regtest/network/archive", |_, b| {
+        b.contains(r#"data-ar="ready""#)
+    })
+    .await;
+    assert!(
+        archive.contains(r#"<a href="/api/v1/regtest/network/snapshots/"#),
+        "{archive}"
+    );
+    assert_eq!(
+        embedded(&archive).await["archive"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(embedded(&software).await.get("archive").is_none());
+    let (_, _, no_archive) = get(gw.addr, "/regtest/network/archive").await;
+    assert!(no_archive.contains(r#"data-ar="none""#), "{no_archive}");
+    // The API page states the limits in force.
+    let (_, _, api) = get(gw.addr, "/regtest/network/api").await;
+    assert!(api.contains("6,000 a minute, 1,000 at once"), "{api}");
+    assert!(api.contains("sat-cli getcrawlinfo"), "{api}");
     // Without the export: the pages say so.
     let (_, _, plain) = get(gw.addr, "/regtest/network/software").await;
     assert!(plain.contains(r#"data-bd="none""#), "{plain}");
@@ -1033,4 +1075,236 @@ async fn the_built_frontend_is_filled_in_on_every_page() {
     assert!(!network.contains("knotsnext"), "{network}");
     let (_, _, method) = get(gw.addr, "/regtest/network/method").await;
     assert!(method.contains("/satd:0.8.0(crawler)/"), "{method}");
+}
+
+/// A download of `path`: its status, headers and body as read, with no
+/// decoding.
+async fn download(addr: SocketAddr, path: &str, gzip: bool) -> (u16, HeaderMap, Vec<u8>) {
+    let mut request = reqwest::Client::new().get(format!("http://{addr}{path}"));
+    if gzip {
+        request = request.header("accept-encoding", "gzip");
+    }
+    let response = request.send().await.unwrap();
+    let status = response.status().as_u16();
+    let headers = response.headers().clone();
+    (status, headers, response.bytes().await.unwrap().to_vec())
+}
+
+fn gunzip(bytes: &[u8]) -> String {
+    let mut out = String::new();
+    std::io::Read::read_to_string(&mut flate2::read::GzDecoder::new(bytes), &mut out).unwrap();
+    out
+}
+
+#[tokio::test]
+async fn the_archive_lists_and_serves_each_kept_export() {
+    let (_node, node_addr) = fake_node().await;
+    let dir = tempfile::tempdir().unwrap();
+    let gw = satd_site::start(&with_history(node_addr, dir.path()))
+        .await
+        .unwrap();
+    let body = wait_for(gw.addr, "/api/v1/regtest/network/snapshots", |_, b| {
+        b.contains("\"count\":1")
+    })
+    .await;
+    let list: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(list["kept"], true);
+    assert!(list["next"].is_null() && list["previous"].is_null());
+    let entry = &list["results"][0];
+    let t = entry["timestamp"].as_u64().unwrap();
+    assert_eq!(entry["total_nodes"], 3);
+    assert_eq!(entry["latest_height"], 150);
+    assert!(entry["size_bytes"].as_u64().unwrap() > 0);
+    let url = entry["url"].as_str().unwrap();
+    assert_eq!(url, format!("/api/v1/regtest/network/snapshots/{t}"));
+
+    // Plain JSON for a client that does not take gzip, in Bitnodes' shape.
+    let (status, headers, plain) = download(gw.addr, url, false).await;
+    assert_eq!(status, 200);
+    assert_eq!(headers["content-type"], "application/json");
+    assert!(!headers.contains_key("content-encoding"));
+    assert_eq!(headers["vary"], "accept-encoding");
+    let export: Value = serde_json::from_slice(&plain).unwrap();
+    assert_eq!(export["timestamp"], t);
+    assert_eq!(export["total_nodes"], 3);
+    assert_eq!(export["satd"]["export"], "keyed");
+    let nodes = export["nodes"].as_object().unwrap();
+    assert_eq!(nodes.len(), 3);
+    for (key, fields) in nodes {
+        assert!(key.len() == 32 || key.ends_with(".onion"), "{key}");
+        assert_eq!(fields.as_array().unwrap().len(), 14, "{key}");
+    }
+    // Gzip-encoded for one that does: the same JSON.
+    let (status, headers, gz) = download(gw.addr, url, true).await;
+    assert_eq!(status, 200);
+    assert_eq!(headers["content-encoding"], "gzip");
+    let unzipped: Value = serde_json::from_str(&gunzip(&gz)).unwrap();
+    assert_eq!(unzipped, export);
+    // A refusal of gzip is honoured.
+    let refused = reqwest::Client::new()
+        .get(format!("http://{}{url}", gw.addr))
+        .header("accept-encoding", "gzip;q=0")
+        .send()
+        .await
+        .unwrap();
+    assert!(!refused.headers().contains_key("content-encoding"));
+
+    // Anything else under the archive is a miss.
+    for miss in [
+        format!("/api/v1/regtest/network/snapshots/{}", t + 1),
+        format!("/api/v1/regtest/network/snapshots/+{t}"),
+        "/api/v1/regtest/network/snapshots/latest".to_owned(),
+        format!("/api/v1/nonet/network/snapshots/{t}"),
+        "/api/v1/nonet/network/snapshots".to_owned(),
+    ] {
+        assert_eq!(get(gw.addr, &miss).await.0, 404, "{miss}");
+    }
+}
+
+#[tokio::test]
+async fn without_an_export_token_the_archive_is_empty() {
+    let (_node, node_addr) = fake_node().await;
+    let gw = satd_site::start(&config(node_addr)).await.unwrap();
+    wait_for(gw.addr, "/api/v1/regtest/status", |s, _| s == 200).await;
+    let (status, _, body) = get(gw.addr, "/api/v1/regtest/network/snapshots").await;
+    assert_eq!(status, 200);
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["kept"], false);
+    assert_eq!(v["count"], 0);
+    assert_eq!(
+        get(gw.addr, "/api/v1/regtest/network/snapshots/1").await.0,
+        404
+    );
+}
+
+#[tokio::test]
+async fn downloads_are_charged_per_client_and_for_everyone() {
+    let (_node, node_addr) = fake_node().await;
+    let dir = tempfile::tempdir().unwrap();
+    for sub in ["a", "b"] {
+        std::fs::create_dir_all(dir.path().join(sub)).unwrap();
+    }
+    // One download per client.
+    let mut per_client = with_history(node_addr, dir.path().join("a").as_path());
+    per_client.limits.download = Bucket {
+        per_minute: 1,
+        burst: 1,
+    };
+    // One for everyone, and plenty per client.
+    let mut shared = with_history(node_addr, dir.path().join("b").as_path());
+    shared.limits.download = Bucket {
+        per_minute: 6000,
+        burst: 1000,
+    };
+    shared.limits.download_global = Bucket {
+        per_minute: 1,
+        burst: 1,
+    };
+    for config in [per_client, shared] {
+        let gw = satd_site::start(&config).await.unwrap();
+        let body = wait_for(gw.addr, "/api/v1/regtest/network/snapshots", |_, b| {
+            b.contains("\"count\":1")
+        })
+        .await;
+        let list: Value = serde_json::from_str(&body).unwrap();
+        let url = list["results"][0]["url"].as_str().unwrap().to_owned();
+        assert_eq!(get(gw.addr, &url).await.0, 200);
+        let (status, headers, _) = get(gw.addr, &url).await;
+        assert_eq!(status, 429);
+        assert!(headers.contains_key("retry-after"));
+        // The list and a miss are not downloads.
+        assert_eq!(
+            get(gw.addr, "/api/v1/regtest/network/snapshots").await.0,
+            200
+        );
+        assert_eq!(
+            get(gw.addr, "/api/v1/regtest/network/snapshots/1").await.0,
+            404
+        );
+    }
+}
+
+/// Every route of the survey, with a clearnet address planted wherever the
+/// node could put one: its own addresses, the crawl's proxy and bind, and a
+/// node listed by its address in the export. The address is in no answer.
+#[tokio::test]
+async fn no_survey_route_carries_a_planted_address() {
+    let (node, node_addr) = fake_node().await;
+    let dir = tempfile::tempdir().unwrap();
+    let mut config = with_history(node_addr, dir.path());
+    config.networks[0].crawl_poll_secs = 1;
+    // Not a value an operator may set: an export a second, so that one is
+    // kept before the planted ones and several planted ones are refused.
+    config.networks[0].crawl_export_secs = 1;
+    if let Some(build) = std::env::var_os("SATD_SITE_WEB_BUILD") {
+        config.static_dir = Some(build.into());
+    }
+    let gw = satd_site::start(&config).await.unwrap();
+    wait_for(gw.addr, "/api/v1/regtest/network/snapshots", |_, b| {
+        b.contains("\"count\":1")
+    })
+    .await;
+    node.plant.store(true, Ordering::SeqCst);
+    node.export.store(1, Ordering::SeqCst);
+    let asked = node.exports.lock().unwrap().len();
+    for _ in 0..200 {
+        if node.exports.lock().unwrap().len() >= asked + 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(node.exports.lock().unwrap().len() >= asked + 2);
+    // The planted crawl answer has been polled too.
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+
+    let address = PLANTED.split(':').next().unwrap();
+    let mut routes: Vec<String> = [
+        "/api/v1/networks",
+        "/api/v1/regtest/status",
+        "/api/v1/regtest/network",
+        "/api/v1/regtest/network/history",
+        "/api/v1/regtest/network/breakdown",
+        "/api/v1/regtest/network/snapshots",
+    ]
+    .iter()
+    .map(|r| (*r).to_owned())
+    .collect();
+    let (_, _, list) = get(gw.addr, "/api/v1/regtest/network/snapshots").await;
+    let list: Value = serde_json::from_str(&list).unwrap();
+    assert_eq!(list["count"], 1, "the planted exports were not kept");
+    for entry in list["results"].as_array().unwrap() {
+        routes.push(entry["url"].as_str().unwrap().to_owned());
+    }
+    if config.static_dir.is_some() {
+        for page in [
+            "",
+            "/about",
+            "/network",
+            "/network/method",
+            "/network/software",
+            "/network/transport",
+            "/network/networks",
+            "/network/archive",
+            "/network/api",
+        ] {
+            routes.push(format!("/regtest{page}"));
+        }
+    }
+    for route in &routes {
+        for gzip in [false, true] {
+            let (status, headers, body) = download(gw.addr, route, gzip).await;
+            assert_eq!(status, 200, "{route}");
+            let text = if headers.get("content-encoding").is_some_and(|e| e == "gzip") {
+                gunzip(&body)
+            } else {
+                String::from_utf8(body).unwrap()
+            };
+            assert!(!text.contains(address), "{route}: {text}");
+        }
+    }
+    // Nor anything the gateway keeps on disk.
+    for entry in std::fs::read_dir(dir.path().join("data/regtest/exports")).unwrap() {
+        let bytes = std::fs::read(entry.unwrap().path()).unwrap();
+        assert!(!gunzip(&bytes).contains(address));
+    }
 }

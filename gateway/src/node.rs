@@ -106,12 +106,12 @@ fn http_client(timeout: Duration) -> Result<reqwest::Client, NodeError> {
 
 /// The client for the crawl's keyed export, and nothing else.
 ///
-/// `dumpcrawlsnapshot` is operator control on satd: until satd has a
-/// capability for the keyed export alone, its token needs `rpc:write`,
-/// which could also stop the node. So that token is a credential of its
-/// own (`crawl_export_token_file`), held only by this client, and this
-/// client has one call: the keyed export, with no parameters. The status
-/// poll keeps its read-only credential.
+/// On satd 0.8.0 and later the keyed export needs only `crawl:export`, a
+/// permission for that call alone; an older satd gives it only to
+/// `rpc:write`, which could also stop the node. Either way the token is a
+/// credential of its own (`crawl_export_token_file`), held only by this
+/// client, and this client has one call: the keyed export, with no
+/// parameters. The status poll keeps its read-only credential.
 #[derive(Debug, Clone)]
 pub struct ExportClient {
     inner: NodeClient,

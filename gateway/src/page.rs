@@ -18,8 +18,9 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use crate::breakdown::{Breakdown, TOP, TOP_MISMATCHES, family_keys};
-use crate::config::SiteConfig;
+use crate::config::{Bucket, Limits, SiteConfig};
 use crate::crawl::{Crawl, CrawlState, HeldBy};
+use crate::history::ArchiveEntry;
 use crate::node::Method;
 use crate::status::Snapshot;
 
@@ -127,7 +128,25 @@ const SLOTS: &[&str] = &[
     "tr_v2_any",
     "tr_v2_any_pct",
     "tr_v2_any_bar",
+    // The archive of kept exports (`crate::history`): `none` when no
+    // history is kept, `empty` before the first export, else `ready`; how
+    // many, the newest and oldest; and the table's rows.
+    "ar_state",
+    "ar_count",
+    "ar_newest",
+    "ar_oldest",
+    ARCHIVE_ROWS,
+    // The request limits in force (`[limits]`), as words.
+    "lim_page",
+    "lim_download",
+    "lim_download_global",
 ];
+
+/// The one marker filled with markup rather than text: the archive's
+/// table rows, which [`archive_rows`] writes, escaping every value. A
+/// page's rows are as many as the exports kept (hundreds), too many for a
+/// fixed set of numbered markers.
+pub const ARCHIVE_ROWS: &str = "archive_rows";
 
 /// Every marker: [`SLOTS`], then the breakdown's ([`breakdown_slots`]),
 /// built once.
@@ -293,12 +312,20 @@ impl Template {
         Ok(Self { parts })
     }
 
+    /// Whether the page carries the marker `name`.
+    pub fn uses(&self, name: &str) -> bool {
+        self.parts
+            .iter()
+            .any(|p| matches!(p, Part::Slot(s) if *s == name))
+    }
+
     pub fn render(&self, values: &Values) -> String {
         let mut out = String::with_capacity(8 * 1024);
         for part in &self.parts {
             match part {
                 Part::Text(t) => out.push_str(t),
                 Part::Slot("data") => out.push_str(&script_json(&values.data)),
+                Part::Slot(ARCHIVE_ROWS) => out.push_str(&values.archive_rows),
                 Part::Slot(name) => {
                     escape_html(values.text.get(name).map_or("", String::as_str), &mut out)
                 }
@@ -423,6 +450,12 @@ pub struct Embedded<'a> {
     pub history: bool,
     /// The latest kept export's breakdown: `/api/v1/{network}/network/breakdown`.
     pub breakdown: Option<Breakdown>,
+    /// The kept exports, newest first: `/api/v1/{network}/network/snapshots`.
+    /// Only on a page that lists them, the archive.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub archive: Option<Vec<ArchiveEntry>>,
+    /// The request limits in force: the API page states them.
+    pub limits: Option<Limits>,
 }
 
 impl<'a> Embedded<'a> {
@@ -441,6 +474,8 @@ impl<'a> Embedded<'a> {
             crawl: status.and_then(Snapshot::crawl_served),
             history: false,
             breakdown: None,
+            archive: None,
+            limits: None,
         }
     }
 }
@@ -450,6 +485,8 @@ impl<'a> Embedded<'a> {
 pub struct Values {
     text: HashMap<&'static str, String>,
     data: String,
+    /// Markup: [`archive_rows`].
+    archive_rows: String,
 }
 
 impl Values {
@@ -517,8 +554,33 @@ impl Values {
                 set("fetched", clock(s.fetched_at));
             }
         }
+        if let Some(l) = &embedded.limits {
+            set("lim_page", rate(l.page));
+            set("lim_download", rate(l.download));
+            set("lim_download_global", rate(l.download_global));
+        }
+        let archive = embedded.archive.as_deref().unwrap_or_default();
+        set(
+            "ar_state",
+            match (embedded.history, archive.is_empty()) {
+                (false, _) => "none",
+                (true, true) => "empty",
+                (true, false) => "ready",
+            }
+            .into(),
+        );
+        set("ar_count", count(archive.len() as u64));
+        if let (Some(newest), Some(oldest)) = (archive.first(), archive.last()) {
+            set("ar_newest", datetime(newest.timestamp));
+            set("ar_oldest", datetime(oldest.timestamp));
+        }
+        let archive_rows = archive_rows(embedded.network, archive);
         let data = serde_json::to_string(embedded).unwrap_or_else(|_| "null".into());
-        Self { text, data }
+        Self {
+            text,
+            data,
+            archive_rows,
+        }
     }
 
     #[cfg(test)]
@@ -688,6 +750,39 @@ fn breakdown_values(b: &Breakdown, set: &mut impl FnMut(&'static str, String)) {
     put("bd_learned_cjdns", reported(b.learned_cjdns));
 }
 
+/// The archive table's rows, newest first: when, nodes, height, size and
+/// a link to the export. The frontend writes the same markup
+/// (`web/src/lib/archive.js`); both are tested against
+/// `web/src/lib/archive-vectors.json`. Every value is escaped.
+pub fn archive_rows(network: &str, entries: &[ArchiveEntry]) -> String {
+    let mut out = String::with_capacity(entries.len() * 240);
+    for e in entries {
+        let when = datetime(e.timestamp);
+        let iso = format!("{}T{}Z", &when[..10], &when[11..16]);
+        let cells = [
+            ("<tr><th scope=\"row\"><time datetime=\"", iso),
+            ("\">", when),
+            ("</time></th><td class=\"num\">", count(e.total_nodes)),
+            (
+                "</td><td class=\"num\">",
+                e.latest_height.map_or_else(|| "—".to_owned(), count),
+            ),
+            ("</td><td class=\"num\">", size(e.size_bytes)),
+            (
+                "</td><td><a href=\"",
+                crate::http::snapshot_path(network, e.timestamp),
+            ),
+            ("\" download=\"", format!("{network}-{}.json", e.timestamp)),
+        ];
+        for (markup, value) in cells {
+            out.push_str(markup);
+            escape_html(&value, &mut out);
+        }
+        out.push_str("\" rel=\"external\">JSON</a></td></tr>");
+    }
+    out
+}
+
 /// Why the crawl is held, as a clause: "the node is still syncing the chain".
 pub fn held_by(reasons: &[HeldBy]) -> String {
     let words: Vec<&str> = reasons
@@ -800,6 +895,33 @@ pub fn bar(n: u64, total: u64) -> String {
     }
 }
 
+/// A size in bytes, in decimal units to a tenth, rounded half up: `512 B`,
+/// `1.2 kB`, `3.4 MB`, `1.0 GB`.
+pub fn size(bytes: u64) -> String {
+    let b = u128::from(bytes);
+    if b < 1000 {
+        return format!("{b} B");
+    }
+    let tenths = |unit: u128| (b * 20 + unit) / (2 * unit);
+    for (unit, name) in [(1_000, "kB"), (1_000_000, "MB")] {
+        let t = tenths(unit);
+        if t < 10_000 {
+            return format!("{}.{} {name}", t / 10, t % 10);
+        }
+    }
+    let t = tenths(1_000_000_000);
+    format!("{}.{} GB", t / 10, t % 10)
+}
+
+/// A token bucket in words: `60 a minute, 30 at once`.
+pub fn rate(b: Bucket) -> String {
+    format!(
+        "{} a minute, {} at once",
+        count(u64::from(b.per_minute)),
+        count(u64::from(b.burst))
+    )
+}
+
 /// A Unix time as `HH:MM UTC`.
 pub fn clock(unix: u64) -> String {
     format!("{:02}:{:02} UTC", unix % 86_400 / 3_600, unix % 3_600 / 60)
@@ -899,11 +1021,83 @@ mod tests {
         for (n, want) in cases("datetime") {
             assert_eq!(datetime(n), want, "datetime({n})");
         }
+        for (n, want) in cases("size") {
+            assert_eq!(size(n), want, "size({n})");
+        }
+        for case in vectors["rate"].as_array().unwrap() {
+            let b = Bucket {
+                per_minute: case[0].as_u64().unwrap() as u32,
+                burst: case[1].as_u64().unwrap() as u32,
+            };
+            assert_eq!(rate(b), case[2], "rate({b:?})");
+        }
         for case in vectors["percent"].as_array().unwrap() {
             let (n, total) = (case[0].as_u64().unwrap(), case[1].as_u64().unwrap());
             assert_eq!(percent(n, total), case[2], "percent({n}, {total})");
             assert_eq!(bar(n, total), case[3], "bar({n}, {total})");
         }
+    }
+
+    #[test]
+    fn archive_values_match_the_frontends_vectors() {
+        let vectors: Value =
+            serde_json::from_str(include_str!("../../web/src/lib/archive-vectors.json")).unwrap();
+        let site = SiteConfig::default();
+        for case in vectors["cases"].as_array().unwrap() {
+            let network = case["network"].as_str().unwrap();
+            let entries: Vec<ArchiveEntry> = case["entries"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|e| ArchiveEntry {
+                    timestamp: e["timestamp"].as_u64().unwrap(),
+                    total_nodes: e["total_nodes"].as_u64().unwrap(),
+                    latest_height: e["latest_height"].as_u64(),
+                    size_bytes: e["size_bytes"].as_u64().unwrap(),
+                })
+                .collect();
+            assert_eq!(archive_rows(network, &entries), case["rows"], "{network}");
+            let mut embedded = Embedded::new(network, vec![network], &site, None);
+            embedded.history = case["kept"].as_bool().unwrap();
+            embedded.archive = Some(entries);
+            let values = Values::new(&embedded);
+            assert_eq!(values.archive_rows, case["rows"], "{network}");
+            for name in ["ar_state", "ar_count", "ar_newest", "ar_oldest"] {
+                assert_eq!(
+                    values.text(name).unwrap_or(""),
+                    case["slots"][name].as_str().unwrap_or(""),
+                    "{network} {name}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_archive_rows_are_markup_only_where_the_page_has_their_marker() {
+        let t = Template::parse(
+            "<tbody>__SATD_archive_rows__</tbody><p>__SATD_ar_count__</p>",
+            &path(),
+        )
+        .unwrap();
+        assert!(t.uses(ARCHIVE_ROWS));
+        let site = SiteConfig::default();
+        let mut embedded = Embedded::new("main", vec!["main"], &site, None);
+        embedded.history = true;
+        embedded.archive = Some(vec![ArchiveEntry {
+            timestamp: 0,
+            total_nodes: 1,
+            latest_height: Some(2),
+            size_bytes: 3,
+        }]);
+        let html = t.render(&Values::new(&embedded));
+        assert!(html.starts_with("<tbody><tr><th scope=\"row\">"), "{html}");
+        assert!(html.ends_with("</tr></tbody><p>1</p>"), "{html}");
+        // A page without the marker does not embed the list.
+        let plain = Template::parse("<p>__SATD_data__</p>", &path()).unwrap();
+        assert!(!plain.uses(ARCHIVE_ROWS));
+        let mut other = Embedded::new("main", vec!["main"], &site, None);
+        other.history = true;
+        assert!(!plain.render(&Values::new(&other)).contains("archive"));
     }
 
     #[test]

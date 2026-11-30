@@ -9,12 +9,16 @@
 //! | `GET /api/v1/{network}/network` | that network's crawl counts ([`crate::crawl`]) |
 //! | `GET /api/v1/{network}/network/history` | the counts of each kept keyed export ([`crate::history`]) |
 //! | `GET /api/v1/{network}/network/breakdown` | the latest kept export's breakdown ([`crate::breakdown`]) |
+//! | `GET /api/v1/{network}/network/snapshots` | the kept exports, newest first, in Bitnodes' list shape |
+//! | `GET /api/v1/{network}/network/snapshots/{timestamp}` | one kept export, checked again as it is read ([`crate::history`]) |
 //! | `GET /`, `/about`, `/signet`, `/signet/about`, ... | a page of the built frontend, filled in from the cache ([`crate::page`]) |
 //! | `GET /_app/...` and other files | the built frontend's scripts, styles and images |
 //!
 //! Every `/api/` request and every page is charged to its client's bucket;
-//! scripts and styles are not, since each page view needs them. No request
-//! reaches the node: handlers read the snapshot cache only.
+//! scripts and styles are not, since each page view needs them. A snapshot
+//! download is charged to a stricter bucket as well, and to one bucket all
+//! clients share. No request reaches the node: handlers read the snapshot
+//! cache and the kept exports only.
 
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
@@ -23,8 +27,8 @@ use axum::Json;
 use axum::Router;
 use axum::extract::{ConnectInfo, Path, Request, State};
 use axum::http::header::{
-    CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE, LOCATION, REFERRER_POLICY, RETRY_AFTER,
-    X_CONTENT_TYPE_OPTIONS, X_FRAME_OPTIONS,
+    ACCEPT_ENCODING, CACHE_CONTROL, CONTENT_ENCODING, CONTENT_SECURITY_POLICY, CONTENT_TYPE,
+    LOCATION, REFERRER_POLICY, RETRY_AFTER, VARY, X_CONTENT_TYPE_OPTIONS, X_FRAME_OPTIONS,
 };
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri};
 use axum::middleware::{self, Next};
@@ -35,7 +39,7 @@ use tower::ServiceExt as _;
 use tower_http::services::ServeDir;
 
 use crate::config::SiteConfig;
-use crate::history::History;
+use crate::history::{History, HistoryError};
 use crate::limit::{ClientKey, Decision, RateLimiter};
 use crate::page::{self, Embedded, Pages, Values};
 use crate::status::StatusCache;
@@ -46,6 +50,12 @@ pub struct AppState {
     /// The networks whose crawl history is kept.
     pub histories: Vec<Arc<History>>,
     pub limiter: RateLimiter,
+    /// The limits in force, as the API page states them.
+    pub limits: crate::config::Limits,
+    /// Snapshot downloads, per client: charged as well as `limiter`.
+    pub downloads: RateLimiter,
+    /// Snapshot downloads by every client together, under one key.
+    pub downloads_global: RateLimiter,
     pub trusted_proxies: Vec<IpAddr>,
     pub site: SiteConfig,
     /// The built frontend, when one is configured.
@@ -104,7 +114,34 @@ pub fn client_addr(peer: IpAddr, headers: &HeaderMap, trusted: &[IpAddr]) -> IpA
 /// Charge one request to its client: `Some` is the 429 to send instead.
 fn over_limit(state: &AppState, peer: SocketAddr, headers: &HeaderMap) -> Option<Response> {
     let addr = client_addr(peer.ip(), headers, &state.trusted_proxies);
-    match state.limiter.check(ClientKey::from(addr)) {
+    limited(state.limiter.check(ClientKey::from(addr)))
+}
+
+/// The key every client's snapshot downloads share.
+const EVERYONE: ClientKey = ClientKey::V4([0; 4]);
+
+/// Charge one snapshot download to its client and to everyone's bucket:
+/// `Some` is the 429 to send instead. The client's own bucket is asked
+/// first, so a client over its own limit spends nothing of everyone's; a
+/// download everyone's bucket refuses gives the client's token back.
+fn over_download_limit(
+    state: &AppState,
+    peer: SocketAddr,
+    headers: &HeaderMap,
+) -> Option<Response> {
+    let client = ClientKey::from(client_addr(peer.ip(), headers, &state.trusted_proxies));
+    if let Some(refused) = limited(state.downloads.check(client)) {
+        return Some(refused);
+    }
+    let refused = limited(state.downloads_global.check(EVERYONE));
+    if refused.is_some() {
+        state.downloads.refund(client);
+    }
+    refused
+}
+
+fn limited(decision: Decision) -> Option<Response> {
+    match decision {
         Decision::Allowed => None,
         Decision::Limited { retry_after } => {
             let secs = retry_after.as_secs_f64().ceil().max(1.0) as u64;
@@ -257,6 +294,141 @@ async fn breakdown(State(state): State<Arc<AppState>>, Path(network): Path<Strin
     response
 }
 
+/// The path a kept export is downloaded at.
+pub fn snapshot_path(network: &str, timestamp: u64) -> String {
+    format!("/api/v1/{network}/network/snapshots/{timestamp}")
+}
+
+/// The kept exports, newest first, in the shape Bitnodes lists its
+/// snapshots in (`count`, `next`, `previous`, `results`); there is one
+/// page, so `next` and `previous` are null. `url` is a path on this site.
+async fn snapshots(State(state): State<Arc<AppState>>, Path(network): Path<String>) -> Response {
+    if state.network(&network).is_none() {
+        return api_error(StatusCode::NOT_FOUND, "no such network");
+    }
+    let history = state.history(&network);
+    let entries = history.map(|h| h.archive()).unwrap_or_default();
+    let results: Vec<_> = entries
+        .iter()
+        .map(|e| {
+            json!({
+                "url": snapshot_path(&network, e.timestamp),
+                "timestamp": e.timestamp,
+                "total_nodes": e.total_nodes,
+                "latest_height": e.latest_height,
+                "size_bytes": e.size_bytes,
+            })
+        })
+        .collect();
+    let mut response = Json(json!({
+        "network": network,
+        "kept": history.is_some_and(|h| h.is_kept()),
+        "count": results.len(),
+        "next": null,
+        "previous": null,
+        "results": results,
+    }))
+    .into_response();
+    response.headers_mut().insert(
+        CACHE_CONTROL,
+        HeaderValue::from_static("public, max-age=300"),
+    );
+    response
+}
+
+/// Whether the client takes a gzip-encoded body.
+fn accepts_gzip(headers: &HeaderMap) -> bool {
+    headers
+        .get_all(ACCEPT_ENCODING)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(','))
+        .any(|coding| {
+            let mut parts = coding.split(';').map(str::trim);
+            let name = parts.next().unwrap_or("");
+            let refused = parts.any(|p| {
+                p.strip_prefix("q=")
+                    .and_then(|q| q.parse::<f32>().ok())
+                    .is_some_and(|q| q <= 0.0)
+            });
+            (name.eq_ignore_ascii_case("gzip") || name == "*") && !refused
+        })
+}
+
+/// One kept export, in Bitnodes' snapshot shape. It is read back and
+/// checked again before it is sent, so nothing the check refuses is ever
+/// served, whatever is on disk.
+async fn snapshot(
+    State(state): State<Arc<AppState>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    Path((network, timestamp)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> Response {
+    if state.network(&network).is_none() {
+        return api_error(StatusCode::NOT_FOUND, "no such network");
+    }
+    // A name is the export's timestamp in decimal digits, nothing else.
+    let timestamp = match timestamp.parse::<u64>() {
+        Ok(t) if !timestamp.is_empty() && timestamp.bytes().all(|b| b.is_ascii_digit()) => t,
+        _ => return api_error(StatusCode::NOT_FOUND, "no such snapshot"),
+    };
+    let Some(history) = state.history(&network).cloned() else {
+        return api_error(StatusCode::NOT_FOUND, "no such snapshot");
+    };
+    if !history.archive().iter().any(|e| e.timestamp == timestamp) {
+        return api_error(StatusCode::NOT_FOUND, "no such snapshot");
+    }
+    // Only a request for a kept export is charged here: a miss costs the
+    // page bucket alone.
+    if let Some(limited) = over_download_limit(&state, peer, &headers) {
+        return limited;
+    }
+    let gzip = accepts_gzip(&headers);
+    let body = tokio::task::spawn_blocking(move || -> Result<Option<Vec<u8>>, HistoryError> {
+        let Some(export) = history.snapshot(timestamp)? else {
+            return Ok(None);
+        };
+        let json = serde_json::to_vec(&export).unwrap_or_default();
+        if !gzip {
+            return Ok(Some(json));
+        }
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        std::io::Write::write_all(&mut gz, &json)
+            .and_then(|()| gz.finish())
+            .map(Some)
+            .map_err(|source| HistoryError::Io {
+                path: std::path::PathBuf::from("gzip"),
+                source,
+            })
+    })
+    .await;
+    let body = match body {
+        Ok(Ok(Some(body))) => body,
+        Ok(Ok(None)) => return api_error(StatusCode::NOT_FOUND, "no such snapshot"),
+        Ok(Err(e)) => {
+            tracing::warn!(network = %network, error = %e, "kept export not served");
+            return api_error(StatusCode::INTERNAL_SERVER_ERROR, "snapshot unreadable");
+        }
+        Err(e) => {
+            tracing::warn!(network = %network, error = %e, "kept export task failed");
+            return api_error(StatusCode::INTERNAL_SERVER_ERROR, "snapshot unreadable");
+        }
+    };
+    let mut response = body.into_response();
+    let h = response.headers_mut();
+    h.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+    if gzip {
+        h.insert(CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+    }
+    h.insert(VARY, HeaderValue::from_static("accept-encoding"));
+    // A kept export never changes; it is only ever removed.
+    h.insert(
+        CACHE_CONTROL,
+        HeaderValue::from_static("public, max-age=86400, immutable"),
+    );
+    response
+}
+
 async fn api_not_found() -> Response {
     api_error(StatusCode::NOT_FOUND, "no such endpoint")
 }
@@ -296,6 +468,16 @@ fn render(
     );
     embedded.history = state.history(network).is_some_and(|h| h.is_kept());
     embedded.breakdown = state.history(network).and_then(|h| h.breakdown());
+    embedded.limits = Some(state.limits);
+    // Only the archive lists the kept exports.
+    if template.uses(page::ARCHIVE_ROWS) {
+        embedded.archive = Some(
+            state
+                .history(network)
+                .map(|h| h.archive())
+                .unwrap_or_default(),
+        );
+    }
     html_response(status, template.render(&Values::new(&embedded)))
 }
 
@@ -439,6 +621,8 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/{network}/network", get(crawl))
         .route("/{network}/network/history", get(history))
         .route("/{network}/network/breakdown", get(breakdown))
+        .route("/{network}/network/snapshots", get(snapshots))
+        .route("/{network}/network/snapshots/{timestamp}", get(snapshot))
         .fallback(api_not_found)
         .layer(middleware::from_fn_with_state(state.clone(), rate_limit));
 

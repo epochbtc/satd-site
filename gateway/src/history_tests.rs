@@ -417,3 +417,133 @@ fn a_breakdown_that_cannot_be_written_does_not_fail_the_ingest() {
             .unwrap();
     assert_eq!(series, h.points());
 }
+
+#[test]
+fn a_user_agents_comment_is_not_kept() {
+    let mut export = keyed(1_790_006_400);
+    export["nodes"][ID_A][1] = json!("/Satoshi:28.1.0(alice's node)/Knots:20250305/");
+    let (projected, _) = check(&export).unwrap();
+    assert_eq!(
+        projected["nodes"][ID_A][1],
+        "/Satoshi:28.1.0/Knots:20250305/"
+    );
+    assert!(!projected.to_string().contains("alice"));
+}
+
+#[test]
+fn the_archive_lists_kept_exports_newest_first_with_their_sizes() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = History::open(dir.path(), "main").unwrap();
+    let now = unix_now();
+    let (a, b) = (now - 7200, now - 3600);
+    h.ingest(&keyed(a), now).unwrap();
+    h.ingest(&keyed(b), now).unwrap();
+    let list = h.archive();
+    assert_eq!(list.iter().map(|e| e.timestamp).collect::<Vec<_>>(), [b, a]);
+    for e in &list {
+        assert_eq!(e.total_nodes, 4);
+        assert_eq!(e.latest_height, Some(900_002));
+        let file = dir
+            .path()
+            .join(format!("main/exports/{}.json.gz", e.timestamp));
+        assert_eq!(e.size_bytes, std::fs::metadata(file).unwrap().len());
+    }
+    // The sizes are read again on reopening.
+    let again = History::open(dir.path(), "main").unwrap();
+    assert_eq!(again.archive(), list);
+    // A history not yet read lists nothing.
+    let unread = History::new(dir.path(), "main").unwrap();
+    assert!(unread.archive().is_empty());
+}
+
+#[test]
+fn a_snapshot_is_read_back_checked_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = History::open(dir.path(), "main").unwrap();
+    let now = unix_now();
+    let t = now - 60;
+    h.ingest(&keyed(t), now).unwrap();
+    let served = h.snapshot(t).unwrap().unwrap();
+    assert_eq!(served["timestamp"], t);
+    assert_eq!(served["nodes"].as_object().unwrap().len(), 4);
+    // A name that is not kept is not served.
+    assert!(h.snapshot(t + 1).unwrap().is_none());
+    // A file changed on disk to list a node by its address is refused on
+    // the way out, not served.
+    let mut planted = keyed(t);
+    planted["nodes"]["203.0.113.7:8333"] = planted["nodes"][ID_A].clone();
+    let path = dir.path().join(format!("main/exports/{t}.json.gz"));
+    let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    serde_json::to_writer(&mut gz, &planted).unwrap();
+    std::fs::write(&path, gz.finish().unwrap()).unwrap();
+    let e = h.snapshot(t).unwrap_err();
+    assert!(matches!(e, HistoryError::Refused(_)), "{e}");
+    assert!(!e.to_string().contains("203.0.113.7"), "{e}");
+}
+
+#[test]
+fn a_refused_export_says_what_the_token_lacks() {
+    let denied = NodeError::Rpc {
+        code: -32004,
+        message: "method dumpcrawlsnapshot requires crawl:export".into(),
+    };
+    assert!(export_hint(&denied).unwrap().contains("crawl:export"));
+    let missing = NodeError::Rpc {
+        code: -32601,
+        message: "Method not found".into(),
+    };
+    assert!(export_hint(&missing).unwrap().contains("0.8.0"));
+    assert!(export_hint(&NodeError::Http(401)).is_some());
+    assert!(export_hint(&NodeError::Transport("refused".into())).is_none());
+}
+
+/// The archive never holds one lock while it waits for another: a list
+/// asked for while an ingest holds the points leaves the sizes free for
+/// that ingest to take.
+#[test]
+fn the_archive_does_not_hold_the_sizes_while_waiting_for_the_points() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = std::sync::Arc::new(History::open(dir.path(), "main").unwrap());
+    let now = unix_now();
+    h.ingest(&keyed(now - 60), now).unwrap();
+    let points = h.points.write().unwrap();
+    let lister = {
+        let h = h.clone();
+        std::thread::spawn(move || h.archive().len())
+    };
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    // What an ingest takes next, with the points still held.
+    assert!(
+        h.sizes.try_write().is_ok(),
+        "the archive holds the sizes while it waits for the points"
+    );
+    drop(points);
+    assert_eq!(lister.join().unwrap(), 1);
+}
+
+/// A new export's size is recorded before its point, so an archive listed
+/// while an ingest is under way never shows the point at size 0.
+#[test]
+fn a_new_exports_size_is_known_before_its_point_is_listed() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = std::sync::Arc::new(History::open(dir.path(), "main").unwrap());
+    let now = unix_now();
+    h.ingest(&keyed(now - 120), now).unwrap();
+    // Holding the breakdown stops the ingest after it has taken the points
+    // and before it has let them go.
+    let held = h.breakdown.write().unwrap();
+    let t = now - 60;
+    let ingest = {
+        let h = h.clone();
+        std::thread::spawn(move || h.ingest(&keyed(t), now).unwrap())
+    };
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    // The ingest waits with the points held; the size is already there.
+    assert!(
+        h.sizes.read().unwrap().get(&t).is_some_and(|s| *s > 0),
+        "the size is recorded after the point"
+    );
+    drop(held);
+    assert_eq!(ingest.join().unwrap(), Ingested::Kept);
+    assert!(h.archive().iter().all(|e| e.size_bytes > 0));
+}
