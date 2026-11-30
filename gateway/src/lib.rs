@@ -89,7 +89,11 @@ pub async fn start(config: &Config) -> Result<Running, StartError> {
         histories,
         limiter: limit::RateLimiter::new(config.limits.page, idle, config.limits.max_clients),
         limits: config.limits,
-        downloads: limit::RateLimiter::new(config.limits.download, idle, config.limits.max_clients),
+        downloads: limit::RateLimiter::new(
+            config.limits.download,
+            config.limits.download_idle(),
+            config.limits.max_clients,
+        ),
         // One bucket for everyone: never idle long enough to be dropped,
         // since it is never swept.
         downloads_global: limit::RateLimiter::new(config.limits.download_global, idle, 1),
