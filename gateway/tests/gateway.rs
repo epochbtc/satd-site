@@ -20,7 +20,8 @@ use serde_json::{Value, json};
 struct FakeNode {
     down: AtomicBool,
     /// 0: a satd with a running crawl; 1: a node without `getcrawlinfo`;
-    /// 2: `getcrawlinfo` fails while the rest answers.
+    /// 2: `getcrawlinfo` fails while the rest answers; 3: it answers after
+    /// three seconds.
     crawl: AtomicU8,
     height: AtomicU64,
     calls: Mutex<Vec<String>>,
@@ -54,6 +55,10 @@ async fn rpc(
             "localaddresses": [{"address": "203.0.113.7", "port": 8333, "score": 1}]}),
         "uptime" => json!(1234),
         "getcrawlinfo" if node.crawl.load(Ordering::SeqCst) == 0 => crawl_info(),
+        "getcrawlinfo" if node.crawl.load(Ordering::SeqCst) == 3 => {
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            crawl_info()
+        }
         "getcrawlinfo" if node.crawl.load(Ordering::SeqCst) == 2 => {
             return Json(
                 json!({"result": null, "error": {"code": -1, "message": "crawl busy"}, "id": 0}),
@@ -278,6 +283,23 @@ async fn a_failing_crawl_keeps_its_last_counts_and_leaves_the_node_fresh() {
     node.crawl.store(0, Ordering::SeqCst);
     wait_for(gw.addr, "/api/v1/regtest/network", |_, b| {
         b.contains("\"stale\":false")
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_slow_crawl_does_not_hold_back_the_nodes_status() {
+    let (node, node_addr) = fake_node().await;
+    node.crawl.store(3, Ordering::SeqCst);
+    let gw = satd_site::start(&config(node_addr)).await.unwrap();
+    // The status is served while getcrawlinfo is still answering.
+    wait_for(gw.addr, "/api/v1/regtest/status", |s, _| s == 200).await;
+    let (_, _, body) = get(gw.addr, "/api/v1/regtest/network").await;
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert!(v["crawl"].is_null(), "the crawl answered first: {body}");
+    assert_eq!(get(gw.addr, "/readyz").await.0, 200);
+    wait_for(gw.addr, "/api/v1/regtest/network", |_, b| {
+        b.contains("\"state\":\"running\"")
     })
     .await;
 }

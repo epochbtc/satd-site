@@ -193,12 +193,29 @@ impl StatusCache {
         }
     }
 
+    /// The crawl's latest ask, set into the stored snapshot: the node's
+    /// status there is not touched.
+    fn store_crawl(&self, crawl: Option<Crawl>, asked_at: u64) {
+        let mut guard = self
+            .inner
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(current) = guard.as_ref() {
+            let mut snapshot = (**current).clone();
+            snapshot.crawl = crawl;
+            snapshot.crawl_asked_at = asked_at;
+            *guard = Some(Arc::new(snapshot));
+        }
+    }
+
     /// One poll: ask the node, store or mark stale. Returns the error, if
     /// any, for the caller to log.
     ///
-    /// The crawl is asked at most every `crawl_every` seconds and fails on its
+    /// The node's status is stored as soon as it answers. The crawl is
+    /// asked after it, at most every `crawl_every` seconds, and fails on its
     /// own: when the node answers its status but not `getcrawlinfo`, the
-    /// status is stored fresh and the last counts are kept, marked stale.
+    /// last counts are kept, marked stale. A slow `getcrawlinfo` (the node
+    /// walks its whole book) holds back nothing but the crawl.
     pub async fn refresh(&self, client: &NodeClient) -> Result<(), NodeError> {
         let node = match NodeStatus::fetch(client).await {
             Ok(node) => node,
@@ -209,33 +226,34 @@ impl StatusCache {
         };
         let now = unix_now();
         let last = self.get();
-        let (crawl, asked_at) = match &last {
-            Some(l) if now.saturating_sub(l.crawl_asked_at) < self.crawl_every => {
-                (l.crawl.clone(), l.crawl_asked_at)
+        let (kept, asked_at) = last
+            .as_ref()
+            .map_or((None, 0), |l| (l.crawl.clone(), l.crawl_asked_at));
+        self.store(node, kept.clone(), asked_at);
+        if last.is_some() && now.saturating_sub(asked_at) < self.crawl_every {
+            return Ok(());
+        }
+        let crawl = match Crawl::fetch(client, now).await {
+            Ok(crawl) => {
+                if self.crawl_failing.swap(false, Ordering::Relaxed) {
+                    tracing::info!(network = %self.network, "getcrawlinfo answering again");
+                }
+                Some(crawl)
             }
-            _ => match Crawl::fetch(client, now).await {
-                Ok(crawl) => {
-                    if self.crawl_failing.swap(false, Ordering::Relaxed) {
-                        tracing::info!(network = %self.network, "getcrawlinfo answering again");
-                    }
-                    (Some(crawl), now)
+            Err(e) => {
+                if !self.crawl_failing.swap(true, Ordering::Relaxed) {
+                    tracing::warn!(
+                        network = %self.network, error = %e,
+                        "getcrawlinfo failed; the last counts are kept, marked stale"
+                    );
                 }
-                Err(e) => {
-                    if !self.crawl_failing.swap(true, Ordering::Relaxed) {
-                        tracing::warn!(
-                            network = %self.network, error = %e,
-                            "getcrawlinfo failed; the last counts are kept, marked stale"
-                        );
-                    }
-                    let kept = last.as_ref().and_then(|l| l.crawl.clone()).map(|mut c| {
-                        c.stale = true;
-                        c
-                    });
-                    (kept, now)
-                }
-            },
+                kept.map(|mut c| {
+                    c.stale = true;
+                    c
+                })
+            }
         };
-        self.store(node, crawl, asked_at);
+        self.store_crawl(crawl, now);
         Ok(())
     }
 
