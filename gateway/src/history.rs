@@ -690,12 +690,19 @@ impl History {
         })?;
         let bytes = gz.finish().map_err(io(&path))?;
         write_atomic(&path, &bytes)?;
+        // The new file's size is recorded before its point is, so an
+        // archive listed in between never shows the point without its
+        // size. Taken and released before the points' lock: no lock is
+        // taken while another is held (see `archive`).
+        self.sizes
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(point.t, bytes.len() as u64);
 
         let mut points = self
             .points
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let t = point.t;
         let mut next = points.clone();
         next.push(point);
         let times: Vec<u64> = next.iter().map(|p| p.t).collect();
@@ -718,16 +725,12 @@ impl History {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(breakdown);
         *points = next;
         drop(points);
-        // Not under the points' lock: no lock is taken while another is
-        // held (see `archive`).
-        {
-            let mut sizes = self
-                .sizes
-                .write()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            sizes.insert(t, bytes.len() as u64);
-            sizes.retain(|t, _| keep.contains(t));
-        }
+        // Sizes of exports no longer kept; one left a moment longer is
+        // never listed, since the archive lists the points.
+        self.sizes
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .retain(|t, _| keep.contains(t));
         for t in times.iter().filter(|t| !keep.contains(t)) {
             remove_if_there(&self.export_path(*t))?;
         }

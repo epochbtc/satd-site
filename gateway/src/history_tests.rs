@@ -520,3 +520,30 @@ fn the_archive_does_not_hold_the_sizes_while_waiting_for_the_points() {
     drop(points);
     assert_eq!(lister.join().unwrap(), 1);
 }
+
+/// A new export's size is recorded before its point, so an archive listed
+/// while an ingest is under way never shows the point at size 0.
+#[test]
+fn a_new_exports_size_is_known_before_its_point_is_listed() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = std::sync::Arc::new(History::open(dir.path(), "main").unwrap());
+    let now = unix_now();
+    h.ingest(&keyed(now - 120), now).unwrap();
+    // Holding the breakdown stops the ingest after it has taken the points
+    // and before it has let them go.
+    let held = h.breakdown.write().unwrap();
+    let t = now - 60;
+    let ingest = {
+        let h = h.clone();
+        std::thread::spawn(move || h.ingest(&keyed(t), now).unwrap())
+    };
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    // The ingest waits with the points held; the size is already there.
+    assert!(
+        h.sizes.read().unwrap().get(&t).is_some_and(|s| *s > 0),
+        "the size is recorded after the point"
+    );
+    drop(held);
+    assert_eq!(ingest.join().unwrap(), Ingested::Kept);
+    assert!(h.archive().iter().all(|e| e.size_bytes > 0));
+}
