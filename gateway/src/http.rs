@@ -7,6 +7,7 @@
 //! | `GET /api/v1/networks` | the networks served |
 //! | `GET /api/v1/{network}/status` | that network's node status snapshot |
 //! | `GET /api/v1/{network}/network` | that network's crawl counts ([`crate::crawl`]) |
+//! | `GET /api/v1/{network}/network/history` | the counts of each kept keyed export ([`crate::history`]) |
 //! | `GET /`, `/about`, `/signet`, `/signet/about`, ... | a page of the built frontend, filled in from the cache ([`crate::page`]) |
 //! | `GET /_app/...` and other files | the built frontend's scripts, styles and images |
 //!
@@ -33,6 +34,7 @@ use tower::ServiceExt as _;
 use tower_http::services::ServeDir;
 
 use crate::config::SiteConfig;
+use crate::history::History;
 use crate::limit::{ClientKey, Decision, RateLimiter};
 use crate::page::{self, Embedded, Pages, Values};
 use crate::status::StatusCache;
@@ -40,6 +42,8 @@ use crate::status::StatusCache;
 #[derive(Debug)]
 pub struct AppState {
     pub networks: Vec<Arc<StatusCache>>,
+    /// The networks whose crawl history is kept.
+    pub histories: Vec<Arc<History>>,
     pub limiter: RateLimiter,
     pub trusted_proxies: Vec<IpAddr>,
     pub site: SiteConfig,
@@ -56,6 +60,10 @@ pub struct Frontend {
 impl AppState {
     fn network(&self, name: &str) -> Option<&Arc<StatusCache>> {
         self.networks.iter().find(|n| n.network() == name)
+    }
+
+    fn history(&self, name: &str) -> Option<&Arc<History>> {
+        self.histories.iter().find(|h| h.network() == name)
     }
 }
 
@@ -203,6 +211,30 @@ async fn crawl(State(state): State<Arc<AppState>>, Path(network): Path<String>) 
     }
 }
 
+/// The counts of each kept export, oldest first. `kept` is false when this
+/// gateway keeps no history for the network (no export token).
+async fn history(State(state): State<Arc<AppState>>, Path(network): Path<String>) -> Response {
+    if state.network(&network).is_none() {
+        return api_error(StatusCode::NOT_FOUND, "no such network");
+    }
+    let (kept, points) = match state.history(&network) {
+        Some(h) => (true, h.points()),
+        None => (false, Vec::new()),
+    };
+    let mut response = Json(json!({
+        "network": network,
+        "kept": kept,
+        "points": points,
+    }))
+    .into_response();
+    // A new point comes once an hour.
+    response.headers_mut().insert(
+        CACHE_CONTROL,
+        HeaderValue::from_static("public, max-age=300"),
+    );
+    response
+}
+
 async fn api_not_found() -> Response {
     api_error(StatusCode::NOT_FOUND, "no such endpoint")
 }
@@ -234,12 +266,13 @@ fn render(
     status: StatusCode,
 ) -> Response {
     let snapshot = state.network(network).and_then(|c| c.get());
-    let embedded = Embedded::new(
+    let mut embedded = Embedded::new(
         network,
         state.networks.iter().map(|n| n.network()).collect(),
         &state.site,
         snapshot.as_deref(),
     );
+    embedded.history = state.history(network).is_some();
     html_response(status, template.render(&Values::new(&embedded)))
 }
 
@@ -381,6 +414,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/networks", get(networks))
         .route("/{network}/status", get(status))
         .route("/{network}/network", get(crawl))
+        .route("/{network}/network/history", get(history))
         .fallback(api_not_found)
         .layer(middleware::from_fn_with_state(state.clone(), rate_limit));
 

@@ -36,6 +36,11 @@ pub struct Config {
     /// The built frontend. Without it only the JSON API is served.
     #[serde(default)]
     pub static_dir: Option<PathBuf>,
+    /// Where the gateway keeps what it collects: the crawl's keyed exports
+    /// and the history built from them, one directory per network. Needed
+    /// when any network has a `crawl_export_token_file`.
+    #[serde(default)]
+    pub data_dir: Option<PathBuf>,
     /// Proxies whose `X-Forwarded-For` is believed. A request from any
     /// other peer is limited by its socket address.
     #[serde(default)]
@@ -97,7 +102,21 @@ pub struct NetworkConfig {
     /// node walks its whole crawl book to answer.
     #[serde(default = "default_crawl_poll_secs")]
     pub crawl_poll_secs: u64,
+    /// A bearer token for the crawl's keyed export (`dumpcrawlsnapshot`),
+    /// read at startup. Without it no history is kept. satd gives the
+    /// export only to a token with `rpc:write`, so this token is used for
+    /// that one call and nothing else; the status poll keeps the
+    /// credential above.
+    #[serde(default)]
+    pub crawl_export_token_file: Option<PathBuf>,
+    /// How often the keyed export is taken, in seconds.
+    #[serde(default = "default_crawl_export_secs")]
+    pub crawl_export_secs: u64,
 }
+
+/// The shortest `crawl_export_secs`: the node builds the whole export for
+/// each call.
+pub const CRAWL_EXPORT_SECS_MIN: u64 = 600;
 
 impl NetworkConfig {
     pub fn poll_interval(&self) -> Duration {
@@ -144,6 +163,9 @@ fn default_listen() -> SocketAddr {
 }
 fn default_poll_secs() -> u64 {
     5
+}
+fn default_crawl_export_secs() -> u64 {
+    3600
 }
 fn default_crawl_poll_secs() -> u64 {
     crate::status::CRAWL_POLL_SECS
@@ -225,9 +247,11 @@ impl Config {
             Ok(())
         };
         expand(&mut self.static_dir)?;
+        expand(&mut self.data_dir)?;
         for net in &mut self.networks {
             expand(&mut net.rpc_cookie_file)?;
             expand(&mut net.rpc_token_file)?;
+            expand(&mut net.crawl_export_token_file)?;
         }
         Ok(())
     }
@@ -275,6 +299,18 @@ impl Config {
                 Err(e) => {
                     return invalid(format!("network {:?}: rpc_url: {e}", net.name));
                 }
+            }
+            if net.crawl_export_token_file.is_some() && self.data_dir.is_none() {
+                return invalid(format!(
+                    "network {:?}: crawl_export_token_file needs data_dir, to keep the exports in",
+                    net.name
+                ));
+            }
+            if net.crawl_export_secs < CRAWL_EXPORT_SECS_MIN {
+                return invalid(format!(
+                    "network {:?}: crawl_export_secs must be at least {CRAWL_EXPORT_SECS_MIN}",
+                    net.name
+                ));
             }
             if net.poll_secs == 0 || net.crawl_poll_secs == 0 {
                 return invalid(format!(
@@ -448,6 +484,25 @@ mod tests {
             let text = format!("[[network]]\nname=\"main\"\nrpc_url=\"{good}\"\n");
             parse(&text).unwrap_or_else(|e| panic!("{good}: {e}"));
         }
+    }
+
+    #[test]
+    fn the_export_needs_a_data_dir_and_a_sane_interval() {
+        let net = "[[network]]\nname=\"main\"\nrpc_url=\"http://a\"\ncrawl_export_token_file=\"~/export.token\"\n";
+        let e = parse(net).unwrap_err();
+        assert!(e.to_string().contains("data_dir"), "{e}");
+        let c = parse(&format!("data_dir = \"~/site-data\"\n{net}")).unwrap();
+        assert_eq!(c.data_dir.as_deref(), Some(Path::new("/home/op/site-data")));
+        assert_eq!(
+            c.networks[0].crawl_export_token_file.as_deref(),
+            Some(Path::new("/home/op/export.token"))
+        );
+        assert_eq!(c.networks[0].crawl_export_secs, 3600);
+        let e = parse(&format!(
+            "data_dir = \"/d\"\n{net}crawl_export_secs = 599\n"
+        ))
+        .unwrap_err();
+        assert!(e.to_string().contains("at least 600"), "{e}");
     }
 
     #[test]

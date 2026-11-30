@@ -1,0 +1,496 @@
+//! The crawl's history: the node's keyed export, taken every hour, checked,
+//! kept, and the time series of its counts.
+//!
+//! The export comes from `dumpcrawlsnapshot` with no parameters, the keyed
+//! form ([`crate::node::ExportClient`]). Before anything is kept it is
+//! checked: an export that is not marked keyed, or that has a node listed
+//! by anything but a node ID or an onion address, or a node with a
+//! location field filled in, is refused whole, so a raw export can never be
+//! stored or served whatever the node was asked or answered. What is kept
+//! is a projection: each field copied by name, so whatever a later satd
+//! adds is not kept until this module names it.
+//!
+//! Retention is the node's own (D18): every export of the last 7 days, then
+//! the first of each UTC day, and nothing older than 90 days. The series
+//! has one point per kept export, so it thins out the same way.
+
+use std::path::{Path, PathBuf};
+use std::sync::RwLock;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+
+use crate::crawl::{FAMILIES, Families, Reachable, Transport};
+use crate::node::ExportClient;
+
+/// Every export of this many seconds back is kept...
+pub const KEEP_ALL_SECS: u64 = 7 * 86_400;
+/// ...then one a UTC day, back to this.
+pub const KEEP_DAILY_SECS: u64 = 90 * 86_400;
+
+#[derive(Debug, thiserror::Error)]
+pub enum Refused {
+    /// The reason, never the offending text: it may be an address.
+    #[error("export refused: {0}")]
+    Export(&'static str),
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum HistoryError {
+    #[error(transparent)]
+    Refused(#[from] Refused),
+    #[error("{path}: {source}")]
+    Io {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+    #[error("{path}: {source}")]
+    Json {
+        path: PathBuf,
+        source: serde_json::Error,
+    },
+}
+
+/// One kept export's counts: the same classes as `getcrawlinfo`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Point {
+    /// The export's timestamp, Unix seconds.
+    pub t: u64,
+    pub reachable: Reachable,
+    pub transport: Transport,
+    pub families: Families,
+    pub mismatches: u64,
+}
+
+fn refuse(why: &'static str) -> Refused {
+    Refused::Export(why)
+}
+
+/// A keyed export lists a clearnet node by its ID: the first 16 bytes of an
+/// HMAC, in lower-case hex.
+fn is_node_id(key: &str) -> bool {
+    key.len() == 32 && key.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// An onion is listed by its v3 host, with `:port` when not the network's.
+fn is_onion(key: &str) -> bool {
+    let (host, port) = match key.split_once(':') {
+        Some((h, p)) => (h, Some(p)),
+        None => (key, None),
+    };
+    let Some(name) = host.strip_suffix(".onion") else {
+        return false;
+    };
+    let name_ok = name.len() == 56 && name.bytes().all(|b| matches!(b, b'a'..=b'z' | b'2'..=b'7'));
+    let port_ok =
+        port.is_none_or(|p| !p.is_empty() && p.len() <= 5 && p.bytes().all(|b| b.is_ascii_digit()));
+    name_ok && port_ok
+}
+
+fn opt_u64(v: &Value) -> Result<Value, Refused> {
+    match v {
+        Value::Null => Ok(Value::Null),
+        v if v.is_u64() => Ok(v.clone()),
+        _ => Err(refuse("a node's number is not a count")),
+    }
+}
+
+fn opt_str(v: &Value) -> Result<Value, Refused> {
+    match v {
+        Value::Null | Value::String(_) => Ok(v.clone()),
+        _ => Err(refuse("a node's text is not text")),
+    }
+}
+
+fn opt_bool(v: &Value) -> Result<Value, Refused> {
+    match v {
+        Value::Null | Value::Bool(_) => Ok(v.clone()),
+        _ => Err(refuse("a node's flag is not a flag")),
+    }
+}
+
+/// A node's ASN as a keyed export gives it: `AS<n>`, `other`, or none.
+fn asn(v: &Value) -> Result<Value, Refused> {
+    match v {
+        Value::Null => Ok(Value::Null),
+        Value::String(s)
+            if s == "other"
+                || s.strip_prefix("AS").is_some_and(|n| {
+                    !n.is_empty() && n.len() <= 10 && n.bytes().all(|b| b.is_ascii_digit())
+                }) =>
+        {
+            Ok(v.clone())
+        }
+        _ => Err(refuse("a node's ASN is not AS<n> or other")),
+    }
+}
+
+/// One node of a keyed export, field by field.
+fn project_node(node: &Value) -> Result<Value, Refused> {
+    let fields = node
+        .as_array()
+        .filter(|f| f.len() == 14)
+        .ok_or_else(|| refuse("a node is not fourteen fields"))?;
+    // Connected since, hostname, city, country, latitude, longitude,
+    // timezone and organization: a keyed export leaves them all null. A
+    // node with any of them filled in could be located, so the export is
+    // refused rather than the field dropped.
+    for i in [2, 5, 6, 7, 8, 9, 10, 12] {
+        if !fields[i].is_null() {
+            return Err(refuse("a node has a hostname or location field"));
+        }
+    }
+    let ours = fields[13]
+        .as_object()
+        .ok_or_else(|| refuse("a node has no satd fields"))?;
+    let get = |name: &str| ours.get(name).unwrap_or(&Value::Null);
+    let network = match get("network").as_str() {
+        Some(n @ ("ipv4" | "ipv6" | "onion")) => n,
+        _ => return Err(refuse("a node's network is not ipv4, ipv6 or onion")),
+    };
+    let port = match get("port").as_str() {
+        Some(p @ ("default" | "other")) => p,
+        _ => return Err(refuse("a node's port is not default or other")),
+    };
+    Ok(json!([
+        opt_u64(&fields[0])?,
+        opt_str(&fields[1])?,
+        null,
+        opt_u64(&fields[3])?,
+        opt_u64(&fields[4])?,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        asn(&fields[11])?,
+        null,
+        {
+            "network": network,
+            "port": port,
+            "transport": opt_str(get("transport"))?,
+            "v2_advertised": opt_bool(get("v2_advertised"))?,
+            "family": opt_str(get("family"))?,
+            "fingerprint": opt_str(get("fingerprint"))?,
+            "confidence": opt_str(get("confidence"))?,
+            "claimed": opt_str(get("claimed"))?,
+            "mismatch": opt_bool(get("mismatch"))?,
+            "chain_check": opt_str(get("chain_check"))?,
+            "last_seen": opt_u64(get("last_seen"))?,
+        }
+    ]))
+}
+
+/// The export's own summary, field by field.
+fn project_summary(satd: &Map<String, Value>) -> Result<Value, Refused> {
+    let get = |name: &str| satd.get(name).unwrap_or(&Value::Null);
+    let learned = get("learned_not_dialled");
+    let countries = match get("countries") {
+        Value::Null => Value::Null,
+        Value::Object(m) => {
+            let mut out = Map::new();
+            for (k, v) in m {
+                // ISO codes, and the export's own folds.
+                let code_ok = (k.len() == 2 && k.bytes().all(|b| b.is_ascii_uppercase()))
+                    || matches!(k.as_str(), "other" | "unknown" | "onion");
+                if !code_ok || !v.is_u64() {
+                    return Err(refuse("a country total is not a code and a count"));
+                }
+                out.insert(k.clone(), v.clone());
+            }
+            Value::Object(out)
+        }
+        _ => return Err(refuse("countries is not a map")),
+    };
+    Ok(json!({
+        "export": "keyed",
+        "chain": opt_str(get("chain"))?,
+        "liveness": opt_u64(get("liveness"))?,
+        "learned_not_dialled": {
+            "i2p": opt_u64(learned.get("i2p").unwrap_or(&Value::Null))?,
+            "cjdns": opt_u64(learned.get("cjdns").unwrap_or(&Value::Null))?,
+        },
+        "node_id": opt_str(get("node_id"))?,
+        "asn_min_count": opt_u64(get("asn_min_count"))?,
+        "countries": countries,
+        "country_min_count": opt_u64(get("country_min_count"))?,
+    }))
+}
+
+/// Check a `dumpcrawlsnapshot` answer and project it. Anything that is not
+/// a keyed export is refused whole.
+pub fn check(export: &Value) -> Result<(Value, Point), Refused> {
+    let satd = export
+        .get("satd")
+        .and_then(Value::as_object)
+        .ok_or_else(|| refuse("no satd summary"))?;
+    if satd.get("export").and_then(Value::as_str) != Some("keyed") {
+        return Err(refuse("not a keyed export"));
+    }
+    let t = export
+        .get("timestamp")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| refuse("no timestamp"))?;
+    let nodes = export
+        .get("nodes")
+        .and_then(Value::as_object)
+        .ok_or_else(|| refuse("no nodes"))?;
+    let mut kept = Map::new();
+    for (key, node) in nodes {
+        // An address in place of an ID: the export is raw, whatever its
+        // summary says.
+        if !is_node_id(key) && !is_onion(key) {
+            return Err(refuse("a node is listed by neither a node ID nor an onion"));
+        }
+        kept.insert(key.clone(), project_node(node)?);
+    }
+    let projected = json!({
+        "timestamp": t,
+        "total_nodes": kept.len(),
+        "latest_height": opt_u64(export.get("latest_height").unwrap_or(&Value::Null))?,
+        "nodes": kept,
+        "satd": project_summary(satd)?,
+    });
+    let point = aggregate(&projected, t);
+    Ok((projected, point))
+}
+
+/// The counts of a projected export, in `getcrawlinfo`'s classes.
+pub fn aggregate(projected: &Value, t: u64) -> Point {
+    let mut p = Point {
+        t,
+        ..Point::default()
+    };
+    let nodes = projected["nodes"].as_object().into_iter().flatten();
+    for (_, node) in nodes {
+        let s = &node[13];
+        let add = |n: &mut u64| *n = n.saturating_add(1);
+        add(&mut p.reachable.total);
+        match s["network"].as_str() {
+            Some("ipv4") => add(&mut p.reachable.ipv4),
+            Some("ipv6") => add(&mut p.reachable.ipv6),
+            _ => add(&mut p.reachable.onion),
+        }
+        let tr = &mut p.transport;
+        match s["transport"].as_str() {
+            Some("v2_and_v1") => add(&mut tr.v2_and_v1),
+            Some("v2_only") => add(&mut tr.v2_only),
+            Some("v2_unconfirmed") => add(&mut tr.v2_unconfirmed),
+            Some("v1_v2_untried") => add(&mut tr.v1_v2_untried),
+            Some("v1_only") => add(&mut tr.v1_only),
+            _ => {}
+        }
+        if s["v2_advertised"] == true {
+            add(&mut tr.v2_advertised);
+        }
+        if s["mismatch"] == true {
+            add(&mut p.mismatches);
+        }
+        let f = &mut p.families;
+        let fingerprint = s["fingerprint"].as_str().unwrap_or("");
+        if fingerprint == "closed-early" {
+            add(&mut f.closed_early);
+        } else if fingerprint.starts_with("fake/") {
+            add(&mut f.fake);
+        } else if let Some(family) = s["family"].as_str() {
+            match family {
+                "core" => add(&mut f.core),
+                "satd" => add(&mut f.satd),
+                "rbitcoin" => add(&mut f.rbitcoin),
+                "btcd" => add(&mut f.btcd),
+                "bcoin" => add(&mut f.bcoin),
+                "libbitcoin" => add(&mut f.libbitcoin),
+                _ => add(&mut f.other),
+            }
+        } else if s["confidence"] == "claimed" {
+            add(&mut f.claimed);
+        } else {
+            add(&mut f.unknown);
+        }
+    }
+    debug_assert_eq!(FAMILIES.len(), 6);
+    p
+}
+
+/// Which of `times` (ascending, Unix seconds) are kept at `now`: all of the
+/// last 7 days, then the first of each UTC day, none older than 90 days.
+pub fn kept(times: &[u64], now: u64) -> Vec<u64> {
+    let mut out = Vec::new();
+    let mut last_day = None;
+    for &t in times {
+        let age = now.saturating_sub(t);
+        let day = t / 86_400;
+        let first_of_day = last_day != Some(day);
+        last_day = Some(day);
+        if age <= KEEP_ALL_SECS || (age <= KEEP_DAILY_SECS && first_of_day) {
+            out.push(t);
+        }
+    }
+    out
+}
+
+/// One network's kept exports and series, on disk under `dir`:
+/// `exports/<timestamp>.json.gz` and `series.json`.
+#[derive(Debug)]
+pub struct History {
+    network: String,
+    dir: PathBuf,
+    points: RwLock<Vec<Point>>,
+}
+
+fn io(path: &Path) -> impl FnOnce(std::io::Error) -> HistoryError + '_ {
+    move |source| HistoryError::Io {
+        path: path.to_owned(),
+        source,
+    }
+}
+
+/// Write `bytes` to `path` whole or not at all.
+fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), HistoryError> {
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, bytes).map_err(io(&tmp))?;
+    std::fs::rename(&tmp, path).map_err(io(path))
+}
+
+fn unix_now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+impl History {
+    /// Open, or create, the history under `data_dir/<network>`.
+    pub fn open(data_dir: &Path, network: &str) -> Result<Self, HistoryError> {
+        let dir = data_dir.join(network);
+        let exports = dir.join("exports");
+        std::fs::create_dir_all(&exports).map_err(io(&exports))?;
+        let series = dir.join("series.json");
+        let points = match std::fs::read(&series) {
+            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|source| HistoryError::Json {
+                path: series.clone(),
+                source,
+            })?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            Err(e) => return Err(io(&series)(e)),
+        };
+        Ok(Self {
+            network: network.to_owned(),
+            dir,
+            points: RwLock::new(points),
+        })
+    }
+
+    pub fn network(&self) -> &str {
+        &self.network
+    }
+
+    pub fn points(&self) -> Vec<Point> {
+        self.points
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    fn latest(&self) -> Option<u64> {
+        self.points
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .last()
+            .map(|p| p.t)
+    }
+
+    fn export_path(&self, t: u64) -> PathBuf {
+        self.dir.join("exports").join(format!("{t}.json.gz"))
+    }
+
+    /// Check, keep and count one export, then prune to the retention at
+    /// `now`. An export no newer than the last kept is skipped. Blocking:
+    /// run it off the async workers.
+    pub fn ingest(&self, export: &Value, now: u64) -> Result<bool, HistoryError> {
+        let (projected, point) = check(export)?;
+        if self.latest().is_some_and(|t| point.t <= t) {
+            return Ok(false);
+        }
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        let path = self.export_path(point.t);
+        serde_json::to_writer(&mut gz, &projected).map_err(|source| HistoryError::Json {
+            path: path.clone(),
+            source,
+        })?;
+        let bytes = gz.finish().map_err(io(&path))?;
+        write_atomic(&path, &bytes)?;
+
+        let mut points = self
+            .points
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        points.push(point);
+        let times: Vec<u64> = points.iter().map(|p| p.t).collect();
+        let keep = kept(&times, now);
+        for t in times.iter().filter(|t| !keep.contains(t)) {
+            let old = self.export_path(*t);
+            match std::fs::remove_file(&old) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(io(&old)(e)),
+            }
+        }
+        points.retain(|p| keep.contains(&p.t));
+        let series = serde_json::to_vec(&*points).map_err(|source| HistoryError::Json {
+            path: self.dir.join("series.json"),
+            source,
+        })?;
+        write_atomic(&self.dir.join("series.json"), &series)?;
+        Ok(true)
+    }
+
+    /// Take the export every `every`, the first at once unless the last
+    /// kept one is younger than that. Failures are logged once per outage;
+    /// a refused export is logged every time, since it is never expected.
+    pub async fn run(self: std::sync::Arc<Self>, client: ExportClient, every: Duration) {
+        let since = self
+            .latest()
+            .map_or(u64::MAX, |t| unix_now().saturating_sub(t));
+        let first = every.saturating_sub(Duration::from_secs(since.min(every.as_secs())));
+        tokio::time::sleep(first).await;
+        let mut ticker = tokio::time::interval(every);
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut failing = false;
+        loop {
+            ticker.tick().await;
+            let export = match client.dump_keyed().await {
+                Ok(export) => export,
+                Err(e) => {
+                    if !failing {
+                        tracing::warn!(network = %self.network, error = %e, "crawl export failed");
+                    }
+                    failing = true;
+                    continue;
+                }
+            };
+            if failing {
+                tracing::info!(network = %self.network, "crawl export answering again");
+            }
+            failing = false;
+            let history = self.clone();
+            let kept =
+                tokio::task::spawn_blocking(move || history.ingest(&export, unix_now())).await;
+            match kept {
+                Ok(Ok(_)) => {}
+                Ok(Err(e)) => {
+                    tracing::warn!(network = %self.network, error = %e, "crawl export not kept")
+                }
+                Err(e) => {
+                    tracing::warn!(network = %self.network, error = %e, "crawl export task failed")
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "history_tests.rs"]
+mod tests;

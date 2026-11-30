@@ -6,7 +6,7 @@
 //! Core, a satd before 0.8) is a state of its own, `unsupported`, not an
 //! error: the rest of the site works as before.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::node::{Method, NodeClient, NodeError};
@@ -42,7 +42,7 @@ pub enum HeldBy {
     NetworkInactive,
 }
 
-#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Reachable {
     pub total: u64,
     pub ipv4: u64,
@@ -52,7 +52,7 @@ pub struct Reachable {
 
 /// The five transport classes add up to `reachable.total`;
 /// `v2_advertised` is counted apart and overlaps them.
-#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Transport {
     pub v2_and_v1: u64,
     pub v2_only: u64,
@@ -65,7 +65,7 @@ pub struct Transport {
 /// Every reachable address once: a family judged by behaviour, `unknown`,
 /// a claim no row matched, a fake, or closed early. These add up to
 /// `reachable.total`.
-#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Families {
     pub core: u64,
     pub satd: u64,

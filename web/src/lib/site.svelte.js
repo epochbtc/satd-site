@@ -28,6 +28,7 @@ import { count, counted, duration, clock } from './format.js';
  * @property {string[]} methods  the node methods the gateway may call
  * @property {Snapshot | null} status
  * @property {import('./crawl.js').Crawl | null} crawl
+ * @property {boolean} history  whether the gateway keeps the crawl's history
  */
 
 /**
@@ -66,7 +67,11 @@ export const site = $state({
 	/** @type {Record<string, Snapshot | null>} */
 	status: embedded ? { [embedded.network]: embedded.status } : {},
 	/** @type {Record<string, import('./crawl.js').Crawl | null>} */
-	crawl: embedded ? { [embedded.network]: embedded.crawl } : {}
+	crawl: embedded ? { [embedded.network]: embedded.crawl } : {},
+	/** Whether the page's network has a kept history, as the gateway said. */
+	hasHistory: embedded?.history ?? false,
+	/** @type {Record<string, import('./history.js').Point[] | null>} */
+	history: {}
 });
 
 /**
@@ -144,6 +149,20 @@ export function follow(network) {
 		site.status[network]?.fetched_at,
 		(answer) => (site.status[network] = answer)
 	);
+}
+
+/** A new history point comes once an hour; ask every ten minutes. */
+const HISTORY_POLL_MS = 600_000;
+
+/**
+ * Keep one network's crawl history current while the page is visible, the
+ * first time at once. Returns a function that stops it.
+ * @param {string} network
+ */
+export function followHistory(network) {
+	return poller(`/api/v1/${network}/network/history`, HISTORY_POLL_MS, undefined, (answer) => {
+		site.history[network] = answer.kept ? answer.points : null;
+	});
 }
 
 /**

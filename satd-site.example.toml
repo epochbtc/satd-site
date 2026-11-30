@@ -7,6 +7,10 @@ listen = "127.0.0.1:8080"
 # The pages are read at startup: restart the gateway after a new build.
 # static_dir = "web/build"
 
+# Where the gateway keeps the crawl's keyed exports and the history built
+# from them (one directory per network). Needed for crawl_export_token_file.
+# data_dir = "/var/lib/satd-site"
+
 # Proxies whose X-Forwarded-For is believed when limiting clients. A request
 # from any other peer is limited by its own address.
 trusted_proxies = ["127.0.0.1", "::1"]
@@ -38,6 +42,12 @@ rpc_cookie_file = "~/.bitcoin/.cookie"
 poll_secs = 5
 # How often to ask for the crawl's counts (satd 0.8 with -crawl=1).
 crawl_poll_secs = 60
+# The network pages' history comes from the crawl's hourly keyed export
+# (dumpcrawlsnapshot, never the raw form). satd gives it only to a token with
+# rpc:write, so give it a token of its own: the gateway uses it for that one
+# call and nothing else. Without it, the pages show the counts now only.
+# crawl_export_token_file = "/etc/satd-site/main-export.token"
+# crawl_export_secs = 3600
 
 # [[network]]
 # name = "signet"

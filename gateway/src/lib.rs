@@ -7,6 +7,7 @@
 
 pub mod config;
 pub mod crawl;
+pub mod history;
 pub mod http;
 pub mod limit;
 pub mod node;
@@ -25,6 +26,8 @@ pub enum StartError {
     Node(#[from] node::NodeError),
     #[error(transparent)]
     Page(#[from] page::PageError),
+    #[error(transparent)]
+    History(#[from] history::HistoryError),
     #[error("cannot listen on {addr}: {source}")]
     Listen {
         addr: SocketAddr,
@@ -49,7 +52,19 @@ pub async fn start(config: &Config) -> Result<Running, StartError> {
         None => None,
     };
     let mut networks = Vec::new();
+    let mut histories = Vec::new();
     for net in &config.networks {
+        if let (Some(export), Some(data_dir)) =
+            (node::ExportClient::new(net)?, config.data_dir.as_deref())
+        {
+            let history = Arc::new(history::History::open(data_dir, &net.name)?);
+            tokio::spawn(
+                history
+                    .clone()
+                    .run(export, Duration::from_secs(net.crawl_export_secs)),
+            );
+            histories.push(history);
+        }
         let client = node::NodeClient::new(net)?;
         let cache = Arc::new(status::StatusCache::with_crawl_every(
             net.name.clone(),
@@ -61,6 +76,7 @@ pub async fn start(config: &Config) -> Result<Running, StartError> {
     let idle = Duration::from_secs(config.limits.idle_secs);
     let state = Arc::new(http::AppState {
         networks,
+        histories,
         limiter: limit::RateLimiter::new(config.limits.page, idle, config.limits.max_clients),
         trusted_proxies: config.trusted_proxies.clone(),
         site: config.site.clone(),

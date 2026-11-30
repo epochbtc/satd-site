@@ -1,10 +1,13 @@
 <script>
 	import { page } from '$app/state';
+	import { browser } from '$app/env';
 	import { slot } from '#lib/slot.js';
-	import { site, followCrawl } from '#lib/site.svelte.js';
+	import { site, followCrawl, followHistory } from '#lib/site.svelte.js';
 	import { crawlSlots } from '#lib/crawl.js';
-	import { networkName } from '#lib/format.js';
+	import { networkName, count, datetime } from '#lib/format.js';
+	import { RANGES, within, seriesOf } from '#lib/history.js';
 	import ShareTable from '#lib/ShareTable.svelte';
+	import HistoryChart from '#lib/HistoryChart.svelte';
 
 	const net = $derived(page.params.net ?? 'main');
 	const name = $derived(networkName(net));
@@ -13,6 +16,17 @@
 	const method = $derived(`${net === 'main' ? '' : `/${net}`}/network/method`);
 
 	$effect(() => followCrawl(net));
+	$effect(() => (site.hasHistory ? followHistory(net) : undefined));
+
+	/** The chosen range; a week to start with. */
+	let range = $state('7d');
+	const points = $derived.by(() => {
+		const all = site.history[net];
+		const secs = RANGES.find((r) => r.key === range)?.secs ?? 0;
+		return all ? within(all, secs) : [];
+	});
+	/** Each row's values over the range, once there are two points to draw. */
+	const trends = $derived(points.length >= 2 ? (/** @type {string} */ key) => seriesOf(points, key) : null);
 
 	/** A count, its share and its bar, as the gateway names them. @param {string} key */
 	const row = (key) => ({
@@ -130,9 +144,48 @@
 		</div>
 	</div>
 
+	<section
+		class="if-counting history"
+		aria-labelledby="history"
+		data-history={slot('has_history', site.hasHistory ? 'yes' : 'no')}
+	>
+		<h2 id="history">Over time</h2>
+		<noscript>
+			<p class="context">
+				The history is drawn by the page’s script. The tables below are the counts now; every kept
+				count is also at <a href="/api/v1/{net}/network/history" rel="external">its JSON address</a>.
+			</p>
+		</noscript>
+		{#if trends}
+			<div class="ranges" role="group" aria-label="Time range">
+				{#each RANGES as r (r.key)}
+					<button type="button" aria-pressed={range === r.key} onclick={() => (range = r.key)}
+						>{r.label}</button
+					>
+				{/each}
+			</div>
+			<HistoryChart {points} label="Reachable nodes" />
+			<details class="numbers">
+				<summary>The numbers</summary>
+				<table>
+					<thead>
+						<tr><th scope="col">Time</th><th scope="col" class="n">Reachable</th></tr>
+					</thead>
+					<tbody>
+						{#each points.toReversed() as p (p.t)}
+							<tr><td>{datetime(p.t)}</td><td class="n">{count(p.reachable.total)}</td></tr>
+						{/each}
+					</tbody>
+				</table>
+			</details>
+		{:else if browser}
+			<p class="context">The history appears here once two hourly counts have been kept.</p>
+		{/if}
+	</section>
+
 	<section class="if-counting" aria-labelledby="reach">
 		<h2 id="reach">By network</h2>
-		<ShareTable id="reach" labelledby="reach" head="Network" rows={reach} />
+		<ShareTable id="reach" labelledby="reach" head="Network" rows={reach} {trends} />
 	</section>
 
 	<section class="if-counting" aria-labelledby="transport">
@@ -141,7 +194,14 @@
 			BIP 324’s v2 encrypts a connection; each node is in one class
 			(<a href="{method}#reached">how each is tried</a>).
 		</p>
-		<ShareTable id="transport" labelledby="transport" head="Class" rows={transport} foot={advertised} />
+		<ShareTable
+			id="transport"
+			labelledby="transport"
+			head="Class"
+			rows={transport}
+			foot={advertised}
+			{trends}
+		/>
 	</section>
 
 	<section class="if-counting" aria-labelledby="software">
@@ -157,12 +217,13 @@
 			rows={families}
 			foot={mismatches}
 			hideZero
+			{trends}
 		/>
 	</section>
 
 	<section class="if-counting" aria-labelledby="untold">
 		<h2 id="untold">Not told apart</h2>
-		<ShareTable id="untold" labelledby="untold" head="Why" rows={untold} quiet hideZero />
+		<ShareTable id="untold" labelledby="untold" head="Why" rows={untold} quiet hideZero {trends} />
 	</section>
 
 	<details class="asked">
@@ -235,6 +296,57 @@
 
 	section {
 		margin-top: 3rem;
+	}
+
+	/* No history kept: no section for it, with script or without. */
+	[data-history='no'].history {
+		display: none !important;
+	}
+	.ranges {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.25rem;
+		margin-bottom: 1rem;
+	}
+	.ranges button {
+		font: inherit;
+		font-size: var(--step--1);
+		padding: 0.25rem 0.65rem;
+		border: 1px solid var(--line);
+		border-radius: 999px;
+		background: none;
+		color: var(--ink-soft);
+		cursor: pointer;
+	}
+	.ranges button[aria-pressed='true'] {
+		border-color: var(--slate);
+		color: var(--ink);
+		background: var(--panel);
+	}
+	.numbers {
+		margin-top: 1rem;
+		font-size: var(--step--1);
+		color: var(--ink-soft);
+	}
+	.numbers summary {
+		cursor: pointer;
+		width: fit-content;
+	}
+	.numbers table {
+		margin-top: 0.5rem;
+		border-collapse: collapse;
+		font-variant-numeric: tabular-nums;
+	}
+	.numbers th,
+	.numbers td {
+		text-align: left;
+		font-weight: 400;
+		padding: 0.2rem 1.5rem 0.2rem 0;
+		border-bottom: 1px solid var(--line);
+	}
+	.numbers .n {
+		text-align: right;
+		padding-right: 0;
 	}
 	h2 {
 		margin-bottom: 0.5rem;

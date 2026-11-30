@@ -27,8 +27,9 @@ cargo run -p satd-site -- --config satd-site.toml
 ```
 
 Then open <http://127.0.0.1:8080/>. `--check` validates the configuration
-(and the built pages) and exits. The gateway calls only read-only node
-methods, so give it a read-only credential.
+(and the built pages) and exits. The status poll calls only read-only node
+methods, so give it a read-only credential. The crawl's history needs one
+more, of its own (below).
 
 The frontend needs Node 22.17 or later (`web/.nvmrc`). The gateway reads
 the built pages once, at startup: restart it after every frontend build.
@@ -40,6 +41,7 @@ the built pages once, at startup: restart it after every frontend build.
 | `GET /api/v1/networks` | the networks served |
 | `GET /api/v1/{network}/status` | the node's tip, version, peers and uptime |
 | `GET /api/v1/{network}/network` | the crawl's counts: reachable nodes, transport, implementations |
+| `GET /api/v1/{network}/network/history` | the same counts for each kept hourly export, oldest first |
 | `GET /`, `/about`, `/network`, `/network/method` | mainnet's pages; `/signet`, `/signet/network` and so on for the others |
 
 The network pages need a satd node of 0.8 or later running its crawl
@@ -47,6 +49,28 @@ The network pages need a satd node of 0.8 or later running its crawl
 without the crawl is shown as such, and the other pages work as before. The
 crawl's addresses never reach the gateway: `getcrawlinfo` carries counts
 only, and the gateway passes on only the counts it names.
+
+### The crawl's history
+
+With `data_dir` and a network's `crawl_export_token_file` set, the gateway
+takes the crawl's keyed export (`dumpcrawlsnapshot`, with no parameters)
+once an hour, keeps it under `data_dir/<network>/exports/` and serves the
+counts of each kept export, drawn on `/network` as charts beside the
+tables. It keeps what the node keeps of its own snapshots: every export of
+the last 7 days, then the first of each UTC day, back to 90 days.
+
+- **Keyed only.** A keyed export lists a clearnet node by an HMAC of its
+  address under a key only the node holds. The gateway never asks for the
+  raw form, and refuses an export whole if it is not marked keyed, if any
+  node is listed by anything but a node ID or an onion, or if any node has
+  a hostname or location field: a raw export is never kept or served. What
+  it keeps is copied field by field.
+- **Its own token.** satd gives the export only to a token with
+  `rpc:write`, which could also stop the node. So that token is a
+  credential of its own, used for that one call by a client that can make
+  no other; the status poll keeps its read-only one. Keep the token file
+  readable by the gateway alone.
+- **Without it**, `/network` shows the counts now and no history.
 
 Each `/api/` request and each page is charged to its client: an IPv4
 address or an IPv6 /64 (scripts, styles and images are not). Over the limit the answer is 429 with `Retry-After`. Requests are
