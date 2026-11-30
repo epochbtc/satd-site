@@ -42,7 +42,8 @@ the built pages once, at startup: restart it after every frontend build.
 | `GET /api/v1/{network}/status` | the node's tip, version, peers and uptime |
 | `GET /api/v1/{network}/network` | the crawl's counts: reachable nodes, transport, implementations |
 | `GET /api/v1/{network}/network/history` | the same counts for each kept hourly export, oldest first |
-| `GET /`, `/about`, `/network`, `/network/method` | mainnet's pages; `/signet`, `/signet/network` and so on for the others |
+| `GET /api/v1/{network}/network/breakdown` | the latest kept export's breakdown: implementations by confidence, claims, user agents, transport per network, autonomous systems |
+| `GET /`, `/about`, `/network`, `/network/software`, `/network/transport`, `/network/networks`, `/network/method` | mainnet's pages; `/signet`, `/signet/network` and so on for the others |
 
 The network pages need a satd node of 0.8 or later running its crawl
 (`-crawl=1`); the gateway asks it for `getcrawlinfo` once a minute. A node
@@ -70,7 +71,17 @@ the last 7 days, then the first of each UTC day, back to 90 days.
   credential of its own, used for that one call by a client that can make
   no other; the status poll keeps its read-only one. Keep the token file
   readable by the gateway alone.
-- **Without it**, `/network` shows the counts now and no history.
+- **The breakdown.** From the newest kept export the gateway also counts
+  what `getcrawlinfo` does not give: each implementation by confidence,
+  what nodes claim against what they do, user agents, the transport per
+  network and autonomous systems. User agents are given as name and version
+  only (a comment in parentheses is dropped), and one on fewer nodes than
+  the export's minimum count is folded into "other", as the export folds an
+  autonomous system. `/network/software`, `/network/transport` and
+  `/network/networks` show it.
+- **Without it**, `/network` shows the counts now and no history, and the
+  detail pages show what `getcrawlinfo` gives and say the rest needs the
+  export.
 
 Each `/api/` request and each page is charged to its client: an IPv4
 address or an IPv6 /64 (scripts, styles and images are not). Over the limit the answer is 429 with `Retry-After`. Requests are

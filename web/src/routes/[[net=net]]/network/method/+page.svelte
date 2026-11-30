@@ -4,6 +4,7 @@
 	import { site } from '#lib/site.svelte.js';
 	import { crawlSlots, crawlerUserAgent } from '#lib/crawl.js';
 	import { networkName } from '#lib/format.js';
+	import SurveyNav from '#lib/SurveyNav.svelte';
 
 	const net = $derived(page.params.net ?? 'main');
 	const name = $derived(networkName(net));
@@ -11,7 +12,6 @@
 	const ua = $derived(crawlerUserAgent(site.status[net]?.node.user_agent));
 	const addresses = $derived(site.crawlerAddresses.length ? 'yes' : 'no');
 	const contact = $derived(site.contact ? 'yes' : 'no');
-	const home = $derived(net === 'main' ? '' : `/${net}`);
 </script>
 
 <svelte:head>
@@ -23,7 +23,7 @@
 </svelte:head>
 
 <article class="flow">
-	<p class="up prose"><a href="{home}/network">The {name} network</a></p>
+	<SurveyNav {net} current="method" />
 	<h1>How the network is counted</h1>
 	<p class="prose">
 		The counts on these pages come from one satd node’s crawler. It walks the reachable network the
@@ -118,9 +118,6 @@
 </article>
 
 <style>
-	.up {
-		font-size: var(--step--1);
-	}
 	section {
 		margin-top: 3rem;
 	}

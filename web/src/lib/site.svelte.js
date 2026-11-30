@@ -30,6 +30,7 @@ import { keepAnswer, nextAsk } from './history.js';
  * @property {Snapshot | null} status
  * @property {import('./crawl.js').Crawl | null} crawl
  * @property {boolean} history  whether the gateway keeps the crawl's history
+ * @property {import('./breakdown.js').Breakdown | null} breakdown  the latest kept export's
  */
 
 /**
@@ -77,7 +78,12 @@ export const site = $state({
 	history: {
 		kept: embedded ? { [embedded.network]: embedded.history } : {},
 		points: {}
-	}
+	},
+	/**
+	 * The latest kept export's breakdown, per network.
+	 * @type {Record<string, import('./breakdown.js').Breakdown | null>}
+	 */
+	breakdown: embedded ? { [embedded.network]: embedded.breakdown } : {}
 });
 
 /**
@@ -171,6 +177,24 @@ export function followHistory(network) {
 		() => nextAsk(site.history, network),
 		undefined,
 		(answer) => keepAnswer(site.history, network, answer)
+	);
+}
+
+/**
+ * Keep one network's breakdown current while the page is visible, the
+ * first time at once, on the history's schedule: it changes with each
+ * kept export. Returns a function that stops it.
+ * @param {string} network
+ */
+export function followBreakdown(network) {
+	return poller(
+		`/api/v1/${network}/network/breakdown`,
+		() => nextAsk(site.history, network),
+		undefined,
+		(answer) => {
+			site.history.kept[network] = answer.kept === true;
+			site.breakdown[network] = answer.breakdown ?? null;
+		}
 	);
 }
 

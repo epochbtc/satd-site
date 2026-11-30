@@ -1,6 +1,7 @@
 <script>
 	/**
-	 * The reachable total over the chosen range: one line, a y axis on round
+	 * One count over the chosen range (the reachable total unless `pick`
+	 * says otherwise): one line, a y axis on round
 	 * steps, the first and last times on the x axis. Hovering, or the arrow
 	 * keys once the chart has focus, moves a crosshair and reads out that
 	 * point. The same numbers are in the table under it. To assistive
@@ -9,8 +10,16 @@
 	import { count, datetime } from './format.js';
 	import { scale } from './history.js';
 
-	/** @type {{ points: import('./history.js').Point[], label: string }} */
-	let { points, label } = $props();
+	/**
+	 * @type {{
+	 *   points: import('./history.js').Point[],
+	 *   label: string,
+	 *   pick?: (p: import('./history.js').Point) => number,
+	 *   format?: (v: number) => string,
+	 *   unit?: string
+	 * }}
+	 */
+	let { points, label, pick = (p) => p.reachable.total, format = count, unit = 'nodes' } = $props();
 
 	const H = 180;
 	const LEFT = 52;
@@ -21,7 +30,7 @@
 	/** @type {number | null} */
 	let at = $state(null);
 
-	const values = $derived(points.map((p) => p.reachable.total));
+	const values = $derived(points.map(pick));
 	const y = $derived(scale(values));
 	const t0 = $derived(points[0]?.t ?? 0);
 	const t1 = $derived(points.at(-1)?.t ?? 1);
@@ -30,12 +39,12 @@
 	/** @param {number} v */
 	const yOf = (v) => TOP + (1 - (v - y.lo) / (y.hi - y.lo || 1)) * (H - TOP - BOTTOM);
 	const d = $derived(
-		points.map((p, i) => `${i ? 'L' : 'M'}${xOf(p.t).toFixed(1)},${yOf(p.reachable.total).toFixed(1)}`).join('')
+		points.map((p, i) => `${i ? 'L' : 'M'}${xOf(p.t).toFixed(1)},${yOf(pick(p)).toFixed(1)}`).join('')
 	);
 	const shown = $derived(at === null ? null : points[at]);
 	const valuetext = $derived.by(() => {
 		const p = points[at ?? points.length - 1];
-		return p ? `${count(p.reachable.total)} nodes at ${datetime(p.t)}` : '';
+		return p ? `${format(pick(p))} ${unit} at ${datetime(p.t)}` : '';
 	});
 	/** A time on the x axis: the date, or the hour within one day. */
 	const short = $derived((/** @type {number} */ t) =>
@@ -82,19 +91,19 @@
 	>
 		{#each y.ticks as tick (tick)}
 			<line class="grid" x1={LEFT} x2={width - RIGHT} y1={yOf(tick)} y2={yOf(tick)} />
-			<text class="tick" x={LEFT - 8} y={yOf(tick)} dy="0.32em" text-anchor="end">{count(tick)}</text>
+			<text class="tick" x={LEFT - 8} y={yOf(tick)} dy="0.32em" text-anchor="end">{format(tick)}</text>
 		{/each}
 		<text class="tick" x={LEFT} y={H - 6}>{short(t0)}</text>
 		<text class="tick" x={width - RIGHT} y={H - 6} text-anchor="end">{short(t1)}</text>
 		<path class="line" {d} />
 		{#if shown}
 			<line class="cross" x1={xOf(shown.t)} x2={xOf(shown.t)} y1={TOP} y2={H - BOTTOM} />
-			<circle class="dot" cx={xOf(shown.t)} cy={yOf(shown.reachable.total)} r="4" />
+			<circle class="dot" cx={xOf(shown.t)} cy={yOf(pick(shown))} r="4" />
 		{/if}
 	</svg>
 	<figcaption class="readout" aria-live="polite">
 		{#if shown}
-			<span class="num">{count(shown.reachable.total)}</span> nodes at {datetime(shown.t)}
+			<span class="num">{format(pick(shown))}</span> {unit} at {datetime(shown.t)}
 		{:else}
 			Hover or use the arrow keys to read a point.
 		{/if}

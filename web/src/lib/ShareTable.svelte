@@ -26,6 +26,19 @@
 	 * @property {string} count  as written, `9,000`
 	 * @property {string} share  as written, `42.9%`, or `<0.1%`
 	 * @property {string} width  the bar's length: the share, never under `0.1%` for a count
+	 * @property {string[]} [extra]  the values of `columns`, in order
+	 *
+	 * A table may have more numbers per row than the count (`columns`, each
+	 * before Nodes), and a column may carry a note as a row does: its marker
+	 * is on the column's heading, its note listed before the rows' notes.
+	 *
+	 * @typedef {object} Column
+	 * @property {string} key
+	 * @property {string} label
+	 * @property {string} [note]
+	 *
+	 * A row whose count is empty is not there: a list's rows past its
+	 * entries are left empty by the gateway, and are hidden.
 	 */
 
 	/**
@@ -35,6 +48,7 @@
 	 *   head: string,
 	 *   rows: Row[],
 	 *   foot?: Row[],
+	 *   columns?: Column[],
 	 *   quiet?: boolean,
 	 *   hideZero?: boolean,
 	 *   trends?: ((key: string) => number[] | null) | null
@@ -46,28 +60,37 @@
 		head,
 		rows,
 		foot = [],
+		columns = [],
 		quiet = false,
 		hideZero = false,
 		trends = null
 	} = $props();
 
-	const noted = $derived([...rows, ...foot].filter((r) => r.note));
-	/** @param {Row} row */
-	const mark = (row) => noted.indexOf(row) + 1;
-	/** @param {Row} row */
-	const noteId = (row) => `${id}-note-${row.key}`;
+	/** @typedef {{ key: string, label: string, note?: string, count?: string }} Noted */
+	/** Column notes first, then the rows'. @type {Noted[]} */
+	const noted = $derived([
+		...columns.filter((c) => c.note).map((c) => ({ ...c, key: `col-${c.key}` })),
+		...[...rows, ...foot].filter((r) => r.note)
+	]);
+	/** @param {string} key */
+	const mark = (key) => noted.findIndex((n) => n.key === key) + 1;
+	/** @param {string} key */
+	const noteId = (key) => `${id}-note-${key}`;
 </script>
 
 {#snippet line(/** @type {Row} */ row)}
 	<tr data-n={row.count}>
-		<th scope="row" aria-describedby={row.note ? noteId(row) : undefined}>
+		<th scope="row" aria-describedby={row.note ? noteId(row.key) : undefined}>
 			<span title={row.note}>{row.label}</span>{#if row.note}<a
 					class="mark"
-					href="#{noteId(row)}"
+					href="#{noteId(row.key)}"
 					aria-hidden="true"
-					tabindex="-1">{mark(row)}</a
+					tabindex="-1">{mark(row.key)}</a
 				>{/if}
 		</th>
+		{#each columns as column, i (column.key)}
+			<td class="num extra">{row.extra?.[i] ?? ''}</td>
+		{/each}
 		<td class="num">{row.count}</td>
 		<td class="share">{row.share}</td>
 		<td class="bar" aria-hidden="true">
@@ -83,16 +106,32 @@
 	</tr>
 {/snippet}
 
+<div class="fit">
 <table
 	class="shares"
 	class:quiet
 	class:hide-zero={hideZero}
 	class:with-trend={!!trends}
+	class:with-extra={columns.length > 0}
 	aria-labelledby={labelledby}
 >
 	<thead>
 		<tr>
 			<th scope="col">{head}</th>
+			{#each columns as column (column.key)}
+				{@const key = `col-${column.key}`}
+				<th
+					scope="col"
+					class="num extra"
+					aria-describedby={column.note ? noteId(key) : undefined}
+					><span title={column.note}>{column.label}</span>{#if column.note}<a
+							class="mark"
+							href="#{noteId(key)}"
+							aria-hidden="true"
+							tabindex="-1">{mark(key)}</a
+						>{/if}</th
+				>
+			{/each}
 			<th scope="col" class="num">Nodes</th>
 			<th scope="col" class="share">Share</th>
 			<td class="bar" aria-hidden="true"></td>
@@ -114,12 +153,13 @@
 		</tfoot>
 	{/if}
 </table>
+</div>
 {#if noted.length}
 	<!-- Each note keeps its marker's number, so a note whose row is hidden
 	     (no nodes) leaves a gap rather than renumbering the rest. -->
 	<ol class="notes" class:hide-zero={hideZero}>
 		{#each noted as row (row.key)}
-			<li id={noteId(row)} value={mark(row)} data-n={row.count}>
+			<li id={noteId(row.key)} value={mark(row.key)} data-n={row.count}>
 				<span class="label">{row.label}:</span>
 				{row.note}
 			</li>
@@ -148,6 +188,12 @@
 	}
 	th[scope='row'] {
 		padding-right: 0.75rem;
+		/* User agents run long, with no space to break at. */
+		overflow-wrap: anywhere;
+	}
+	/* Should a table still not fit, it scrolls within itself, not the page. */
+	.fit {
+		overflow-x: auto;
 	}
 	.num {
 		text-align: right;
@@ -194,8 +240,23 @@
 	tfoot .fill {
 		fill: var(--ink-faint);
 	}
-	.hide-zero :is(tr, li)[data-n='0'] {
+	.hide-zero :is(tr, li)[data-n='0'],
+	:is(tr, li)[data-n=''] {
 		display: none;
+	}
+	.extra {
+		color: var(--ink-soft);
+		padding-left: 0.75rem;
+	}
+	/* More numbers per row: the bar gives up room to them. */
+	.with-extra .bar {
+		width: 14%;
+	}
+	thead .extra {
+		color: var(--ink-faint);
+		/* A heading may wrap; the numbers under it do not. */
+		white-space: normal;
+		vertical-align: bottom;
 	}
 	.mark {
 		font-size: 0.7em;
@@ -240,9 +301,21 @@
 		.bar {
 			width: 22%;
 		}
-		/* No room for both: the trend takes the bar's place. */
-		.with-trend .bar {
+		/* No room for both: the trend takes the bar's place, and more
+		   numbers per row take it too. */
+		.with-trend .bar,
+		.with-extra .bar {
 			display: none;
+		}
+		.with-extra .extra {
+			padding-left: 0.4rem;
+		}
+		.with-extra .num {
+			padding-right: 0.4rem;
+		}
+		.with-extra .share {
+			width: auto;
+			padding-right: 0;
 		}
 		.trend {
 			width: 24%;

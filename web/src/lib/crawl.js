@@ -98,5 +98,7 @@ export function crawlSlots(c) {
 	}
 	for (const f of [...FAMILIES, ...UNTOLD]) both(`fam_${f}`, c.families[f]);
 	both('mismatches', c.mismatches);
+	const t = c.transport;
+	both('tr_v2_any', t.v2_and_v1 + t.v2_only + t.v2_unconfirmed);
 	return out;
 }

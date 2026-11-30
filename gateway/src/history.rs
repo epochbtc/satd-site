@@ -21,6 +21,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
+use crate::breakdown::Breakdown;
 use crate::crawl::{FAMILIES, Families, Reachable, Transport};
 use crate::node::{ExportClient, NodeError};
 
@@ -374,6 +375,8 @@ pub struct History {
     /// What is kept has been read: until then, or while it cannot be, the
     /// network is served as keeping no history.
     ready: std::sync::atomic::AtomicBool,
+    /// The latest kept export's breakdown, also `breakdown.json`.
+    breakdown: RwLock<Option<Breakdown>>,
 }
 
 fn io(path: &Path) -> impl FnOnce(std::io::Error) -> HistoryError + '_ {
@@ -410,6 +413,7 @@ impl History {
             dir,
             points: RwLock::new(Vec::new()),
             ready: std::sync::atomic::AtomicBool::new(false),
+            breakdown: RwLock::new(None),
         })
     }
 
@@ -520,8 +524,65 @@ impl History {
         if changed {
             self.write_series(&self.points())?;
         }
+        self.read_breakdown();
         self.ready.store(true, std::sync::atomic::Ordering::Release);
         Ok(())
+    }
+
+    /// The latest export's breakdown: `breakdown.json` if it is that
+    /// export's, else built again from the export's file. Best effort: a
+    /// breakdown that cannot be had is logged, and the pages that need it
+    /// say so.
+    fn read_breakdown(&self) {
+        let Some(t) = self.latest() else {
+            *self
+                .breakdown
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+            return;
+        };
+        let path = self.dir.join("breakdown.json");
+        let stored = std::fs::read(&path)
+            .ok()
+            .and_then(|b| serde_json::from_slice::<Breakdown>(&b).ok())
+            .filter(|b| b.t == t);
+        let breakdown = stored.or_else(|| {
+            let file = std::fs::File::open(self.export_path(t)).ok()?;
+            let export: Value = serde_json::from_reader(flate2::read::GzDecoder::new(file)).ok()?;
+            let (projected, _) = check(&export).ok()?;
+            let b = Breakdown::of(&projected);
+            if let Err(e) = self.write_breakdown(&b) {
+                tracing::warn!(network = %self.network, error = %e, "breakdown.json not written");
+            }
+            Some(b)
+        });
+        if breakdown.is_none() {
+            tracing::warn!(network = %self.network, "the latest export's breakdown cannot be read");
+        }
+        *self
+            .breakdown
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = breakdown;
+    }
+
+    fn write_breakdown(&self, b: &Breakdown) -> Result<(), HistoryError> {
+        let path = self.dir.join("breakdown.json");
+        let bytes = serde_json::to_vec(b).map_err(|source| HistoryError::Json {
+            path: path.clone(),
+            source,
+        })?;
+        write_atomic(&path, &bytes)
+    }
+
+    /// The latest kept export's breakdown, once the history is kept.
+    pub fn breakdown(&self) -> Option<Breakdown> {
+        if !self.is_kept() {
+            return None;
+        }
+        self.breakdown
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 
     /// Whether this network's history has been read and is being kept.
@@ -584,6 +645,17 @@ impl History {
         // point names, which the next start removes, never a point whose
         // file is gone.
         self.write_series(&next)?;
+        // The newest export's breakdown, kept beside it. It is derived from
+        // the export, so its file is best effort: one that cannot be
+        // written is logged, and built again from the export on start.
+        let breakdown = Breakdown::of(&projected);
+        if let Err(e) = self.write_breakdown(&breakdown) {
+            tracing::warn!(network = %self.network, error = %e, "breakdown.json not written");
+        }
+        *self
+            .breakdown
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(breakdown);
         *points = next;
         drop(points);
         for t in times.iter().filter(|t| !keep.contains(t)) {

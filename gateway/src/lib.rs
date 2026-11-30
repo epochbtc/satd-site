@@ -5,6 +5,7 @@
 //! ([`status`]), and serves that cache over HTTP ([`http`]) under per-client
 //! rate limits ([`limit`]). A page view never reaches the node.
 
+pub mod breakdown;
 pub mod config;
 pub mod crawl;
 pub mod history;
