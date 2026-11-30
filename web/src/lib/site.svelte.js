@@ -1,6 +1,7 @@
 import { browser } from '$app/env';
 import { count, counted, duration, clock } from './format.js';
 import { keepAnswer, nextAsk } from './history.js';
+import { keepNodeAnswer } from './nodes.js';
 
 /**
  * @typedef {object} NodeStatus
@@ -289,13 +290,10 @@ export async function fetchNodes(network, search) {
 export async function fetchNode(network, id) {
 	try {
 		const res = await fetch(`/api/v1/${network}/network/nodes/${encodeURIComponent(id)}`);
-		if (res.status === 404) {
-			site.node[`${network}/${id}`] = null;
-			return;
+		const answer = await res.json().catch(() => null);
+		if (!keepNodeAnswer(site, network, id, res.status, answer)) {
+			throw new Error(String(res.status));
 		}
-		if (!res.ok) throw new Error(String(res.status));
-		const answer = await res.json();
-		site.node[`${network}/${id}`] = answer.node ?? null;
 	} catch {
 		site.failed[`${network}/${id}`] = true;
 	}

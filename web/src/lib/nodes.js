@@ -344,6 +344,23 @@ export function parseFilters(search) {
 	return f;
 }
 
+/**
+ * Keep one answer of `/api/v1/{network}/network/nodes/{id}`: whether the
+ * network's history is kept, and the node, or null for one no kept export
+ * lists (a 404 that says `kept`). Any other answer is a failure, and is
+ * false.
+ * @param {{ history: { kept: Record<string, boolean> }, node: Record<string, NodeView | null> }} store
+ * @param {string} network @param {string} id
+ * @param {number} status @param {any} answer
+ */
+export function keepNodeAnswer(store, network, id, status, answer) {
+	const known = status === 200 && answer?.node;
+	if (!known && !(status === 404 && typeof answer?.kept === 'boolean')) return false;
+	store.history.kept[network] = answer.kept === true;
+	store.node[`${network}/${id}`] = known ? answer.node : null;
+	return true;
+}
+
 /** The pager. @param {string} network @param {ListPage} list */
 export function nodePager(network, list) {
 	const base = listPath(network);

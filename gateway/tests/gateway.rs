@@ -1376,6 +1376,8 @@ async fn a_nodes_page_has_its_rows_fields_and_an_onion_is_found_by_its_address()
         assert_eq!(got["implementation"], s["family"]);
         assert_eq!(got["confidence"], s["confidence"]);
         assert_eq!(got["last_seen"], s["last_seen"]);
+        // The history is kept, said with the node.
+        assert_eq!(v["kept"], true);
         // Listed in the one kept export.
         assert_eq!(v["node"]["seen_in"], 1);
         assert_eq!(v["node"]["history"][0]["seen"], true);
@@ -1391,6 +1393,15 @@ async fn a_nodes_page_has_its_rows_fields_and_an_onion_is_found_by_its_address()
         let (status, _, _) = get(gw.addr, &format!("/api/v1/regtest/network/nodes/{id}")).await;
         assert_eq!(status, 404, "{id}");
     }
+    // A name no kept export lists says the history is kept: the node is
+    // unknown, not the network without a history.
+    let (_, _, body) = get(
+        gw.addr,
+        "/api/v1/regtest/network/nodes/0123456789abcdef0123456789abcdef",
+    )
+    .await;
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["kept"], true, "{body}");
     let Some(_) = build else {
         eprintln!("SATD_SITE_WEB_BUILD is not set; the pages were not checked");
         return;

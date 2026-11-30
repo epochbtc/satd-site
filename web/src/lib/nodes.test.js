@@ -10,7 +10,8 @@ import {
 	nodeSlots,
 	parseFilters,
 	filtersQuery,
-	servicesWords
+	servicesWords,
+	keepNodeAnswer
 } from './nodes.js';
 
 const vectors = JSON.parse(readFileSync(new URL('./nodes-vectors.json', import.meta.url), 'utf8'));
@@ -45,4 +46,25 @@ test('what a visitor typed is read as the gateway reads it, and never becomes ma
 test('a service flag past 32 bits is read', () => {
 	assert.equal(servicesWords(2 ** 40 + 2048), 'v2');
 	assert.equal(servicesWords(null), '—');
+});
+
+test('a node answer says whether the history is kept, so an unknown node is not read as none kept', () => {
+	const view = vectors.nodes[0].view;
+	/** @type {any} */
+	const store = { history: { kept: {} }, node: {} };
+	// A node page reached with nothing yet known of the network.
+	assert.equal(keepNodeAnswer(store, 'signet', view.id, 200, { network: 'signet', kept: true, node: view }), true);
+	assert.equal(store.history.kept.signet, true);
+	assert.equal(nodeSlots(store.history.kept.signet, store.node[`signet/${view.id}`]).nd_state, 'current');
+	// A name no kept export lists: unknown, not "no snapshots kept".
+	const id = '0123456789abcdef0123456789abcdef';
+	assert.equal(keepNodeAnswer(store, 'testnet4', id, 404, { error: 'no such node', network: 'testnet4', kept: true }), true);
+	assert.equal(nodeSlots(store.history.kept.testnet4, store.node[`testnet4/${id}`]).nd_state, 'unknown');
+	// A network that keeps nothing.
+	keepNodeAnswer(store, 'regtest', id, 404, { error: 'no such node', network: 'regtest', kept: false });
+	assert.equal(nodeSlots(store.history.kept.regtest, store.node[`regtest/${id}`]).nd_state, 'none');
+	// Anything else is a failure, and changes nothing.
+	assert.equal(keepNodeAnswer(store, 'main', id, 500, null), false);
+	assert.equal(keepNodeAnswer(store, 'main', id, 404, { error: 'no such node' }), false);
+	assert.ok(!('main' in store.history.kept));
 });

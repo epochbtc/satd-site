@@ -463,6 +463,9 @@ async fn nodes(
 
 /// One node, by the ID or onion a keyed export lists it under, and its
 /// history. Anything that is not such a name is a 404 and is not echoed.
+/// `kept` says whether this gateway keeps the network's history, on the
+/// answer and on the 404 for a name no kept export lists, so a page can
+/// tell a node it does not know from a network it keeps nothing for.
 async fn node(
     State(state): State<Arc<AppState>>,
     Path((network, id)): Path<(String, String)>,
@@ -473,14 +476,17 @@ async fn node(
     if !valid_id(&id) {
         return api_error(StatusCode::NOT_FOUND, "no such node");
     }
-    let Some(view) = state
-        .history(&network)
-        .and_then(|h| h.nodes())
-        .and_then(|i| i.node(&id))
-    else {
-        return api_error(StatusCode::NOT_FOUND, "no such node");
+    let index = state.history(&network).and_then(|h| h.nodes());
+    let kept = index.is_some();
+    let Some(view) = index.and_then(|i| i.node(&id)) else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({"error": "no such node", "network": network, "kept": kept})),
+        )
+            .into_response();
     };
-    let mut response = Json(json!({"network": network, "node": view})).into_response();
+    let mut response =
+        Json(json!({"network": network, "kept": kept, "node": view})).into_response();
     response.headers_mut().insert(
         CACHE_CONTROL,
         HeaderValue::from_static("public, max-age=300"),
