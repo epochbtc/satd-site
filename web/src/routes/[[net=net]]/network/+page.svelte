@@ -15,6 +15,8 @@
 	const cli = $derived(net === 'main' ? 'sat-cli' : `sat-cli -${net}`);
 	const base = $derived(`${net === 'main' ? '' : `/${net}`}/network`);
 	const method = $derived(`${base}/method`);
+	/** The node list, filtered to what one row counts. @param {string} query */
+	const nodes = (query) => `${base}/nodes?${query}`;
 
 	$effect(() => followCrawl(net));
 	// Always followed: the gateway's answer says whether this network keeps
@@ -29,9 +31,23 @@
 	/** Each row's values over the range, once there are two points to draw. */
 	const trends = $derived(points.length >= 2 ? (/** @type {string} */ key) => seriesOf(points, key) : null);
 
+	/**
+	 * The node list's filter for the nodes a row counts, when there is one.
+	 * @param {string} key
+	 */
+	const filterOf = (key) =>
+		key.startsWith('reach_')
+			? `network=${key.slice(6)}`
+			: key.startsWith('tr_') && key !== 'tr_v2_advertised'
+				? `transport=${key.slice(3)}`
+				: key.startsWith('fam_')
+					? `implementation=${key.slice(4)}`
+					: null;
+
 	/** A count, its share and its bar, as the gateway names them. @param {string} key */
 	const row = (key) => ({
 		key,
+		href: filterOf(key) ? nodes(/** @type {string} */ (filterOf(key))) : undefined,
 		count: slot(key, c[key]),
 		share: slot(`${key}_pct`, c[`${key}_pct`]),
 		width: slot(`${key}_bar`, c[`${key}_bar`])

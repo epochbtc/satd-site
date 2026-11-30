@@ -56,6 +56,20 @@
 			note: 'Charged to the download allowance as well as the request allowance (see the limits below). A `<timestamp>` is one the list gives.'
 		},
 		{
+			path: '/network/nodes',
+			gives: 'One page of the newest snapshot’s nodes, by ID, filtered as the node list is',
+			fields: ['network', 'kept', 'list'],
+			node: 'sat-cli dumpcrawlsnapshot',
+			note: 'Takes the node list’s filters as query parameters (`network`, `ua`, `height`, `services`, `transport`, `implementation`, `asn`, `seen`) and `page`; a value it does not know is ignored. 100 nodes a page.'
+		},
+		{
+			path: '/network/nodes/<id>',
+			gives: 'One node by its ID, or an onion by its address, and its history across the kept snapshots',
+			fields: ['network', 'node'],
+			node: 'sat-cli dumpcrawlsnapshot (hourly)',
+			note: 'A 404 for anything that is not an ID or onion a kept snapshot lists.'
+		},
+		{
 			path: '/status',
 			gives: 'The node’s tip, version, peers and uptime',
 			fields: ['network', 'fetched_at', 'stale', 'node'],

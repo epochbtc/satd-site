@@ -1,6 +1,7 @@
 import { browser } from '$app/env';
 import { count, counted, duration, clock } from './format.js';
 import { keepAnswer, nextAsk } from './history.js';
+import { keepNodeAnswer } from './nodes.js';
 
 /**
  * @typedef {object} NodeStatus
@@ -33,6 +34,8 @@ import { keepAnswer, nextAsk } from './history.js';
  * @property {import('./breakdown.js').Breakdown | null} breakdown  the latest kept export's
  * @property {import('./archive.js').ArchiveEntry[]} [archive]  the kept exports, on the archive page only
  * @property {Limits | null} [limits]  the request limits in force
+ * @property {import('./nodes.js').ListPage} [nodes]  one page of the node explorer's list, on its page only
+ * @property {import('./nodes.js').NodeView} [node]  one node and its history, on its page only
  *
  * @typedef {{ per_minute: number, burst: number }} Bucket
  * @typedef {{ page: Bucket, download: Bucket, download_global: Bucket }} Limits
@@ -96,7 +99,25 @@ export const site = $state({
 	 */
 	archive: embedded?.archive ? { [embedded.network]: embedded.archive } : {},
 	/** @type {Limits | null} */
-	limits: embedded?.limits ?? null
+	limits: embedded?.limits ?? null,
+	/**
+	 * Pages of the node explorer's list, by network and query string
+	 * (`main?network=ipv4`): seeded from the page the gateway served.
+	 * @type {Record<string, import('./nodes.js').ListPage | null>}
+	 */
+	nodes: embedded?.nodes ? { [`${embedded.network}${location.search}`]: embedded.nodes } : {},
+	/**
+	 * Nodes and their histories, by network and ID (`main/<id>`); null for
+	 * one no kept export lists.
+	 * @type {Record<string, import('./nodes.js').NodeView | null>}
+	 */
+	node: embedded?.node ? { [`${embedded.network}/${embedded.node.id}`]: embedded.node } : {},
+	/**
+	 * The explorer's asks that failed, by the same keys: the page says so
+	 * rather than that it is still asking.
+	 * @type {Record<string, true>}
+	 */
+	failed: {}
 });
 
 /**
@@ -241,4 +262,39 @@ export function followCrawl(network) {
 		site.crawl[network]?.fetched_at,
 		(answer) => (site.crawl[network] = answer.crawl)
 	);
+}
+
+/**
+ * Ask once for one page of the node explorer's list: the query string as
+ * the page's address has it (`?network=ipv4`), or empty.
+ * @param {string} network
+ * @param {string} search
+ */
+export async function fetchNodes(network, search) {
+	try {
+		const res = await fetch(`/api/v1/${network}/network/nodes${search}`);
+		if (!res.ok) throw new Error(String(res.status));
+		const answer = await res.json();
+		site.history.kept[network] = answer.kept === true;
+		site.nodes[`${network}${search}`] = answer.list ?? null;
+	} catch {
+		site.failed[`${network}${search}`] = true;
+	}
+}
+
+/**
+ * Ask once for one node and its history.
+ * @param {string} network
+ * @param {string} id
+ */
+export async function fetchNode(network, id) {
+	try {
+		const res = await fetch(`/api/v1/${network}/network/nodes/${encodeURIComponent(id)}`);
+		const answer = await res.json().catch(() => null);
+		if (!keepNodeAnswer(site, network, id, res.status, answer)) {
+			throw new Error(String(res.status));
+		}
+	} catch {
+		site.failed[`${network}/${id}`] = true;
+	}
 }

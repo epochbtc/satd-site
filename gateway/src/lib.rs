@@ -8,10 +8,12 @@
 pub mod breakdown;
 pub mod config;
 pub mod crawl;
+pub mod explorer;
 pub mod history;
 pub mod http;
 pub mod limit;
 pub mod node;
+pub mod nodes;
 pub mod page;
 pub mod status;
 

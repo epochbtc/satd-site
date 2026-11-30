@@ -27,6 +27,7 @@
 	 * @property {string} share  as written, `42.9%`, or `<0.1%`
 	 * @property {string} width  the bar's length: the share, never under `0.1%` for a count
 	 * @property {string[]} [extra]  the values of `columns`, in order
+	 * @property {string} [href]  where the label links: the nodes this row counts
 	 *
 	 * A table may have more numbers per row than the count (`columns`, each
 	 * before Nodes), and a column may carry a note as a row does: its marker
@@ -81,7 +82,9 @@
 {#snippet line(/** @type {Row} */ row)}
 	<tr data-n={row.count}>
 		<th scope="row" aria-describedby={row.note ? noteId(row.key) : undefined}>
-			<span title={row.note}>{row.label}</span>{#if row.note}<a
+			{#if row.href}<a class="to" href={row.href} title={row.note}>{row.label}</a>{:else}<span
+					title={row.note}>{row.label}</span
+				>{/if}{#if row.note}<a
 					class="mark"
 					href="#{noteId(row.key)}"
 					aria-hidden="true"
@@ -326,5 +329,14 @@
 		.fill {
 			fill: CanvasText;
 		}
+	}
+	/* A label that opens the nodes its row counts. */
+	.to {
+		color: inherit;
+		text-decoration-color: var(--line);
+		text-underline-offset: 0.2em;
+	}
+	.to:hover {
+		text-decoration-color: var(--slate);
 	}
 </style>

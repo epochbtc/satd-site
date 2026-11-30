@@ -20,8 +20,10 @@ use serde::Serialize;
 use crate::breakdown::{Breakdown, TOP, TOP_MISMATCHES, family_keys};
 use crate::config::{Bucket, Limits, SiteConfig};
 use crate::crawl::{Crawl, CrawlState, HeldBy};
+use crate::explorer;
 use crate::history::ArchiveEntry;
 use crate::node::Method;
+use crate::nodes::{Filters, ListPage, NodeView};
 use crate::status::Snapshot;
 
 /// Every marker a built page may carry.
@@ -156,6 +158,9 @@ fn all_slots() -> &'static [&'static str] {
         SLOTS
             .iter()
             .copied()
+            .chain(explorer::LIST_SLOTS)
+            .chain(explorer::NODE_SLOTS)
+            .chain(explorer::MARKUP)
             .chain(
                 breakdown_slots()
                     .into_iter()
@@ -326,6 +331,10 @@ impl Template {
                 Part::Text(t) => out.push_str(t),
                 Part::Slot("data") => out.push_str(&script_json(&values.data)),
                 Part::Slot(ARCHIVE_ROWS) => out.push_str(&values.archive_rows),
+                // Markup the explorer writes, every value in it escaped.
+                Part::Slot(name) if explorer::MARKUP.contains(name) => {
+                    out.push_str(values.markup.get(name).map_or("", String::as_str));
+                }
                 Part::Slot(name) => {
                     escape_html(values.text.get(name).map_or("", String::as_str), &mut out)
                 }
@@ -456,6 +465,15 @@ pub struct Embedded<'a> {
     pub archive: Option<Vec<ArchiveEntry>>,
     /// The request limits in force: the API page states them.
     pub limits: Option<Limits>,
+    /// One page of the node explorer's list: on the list page only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub nodes: Option<ListPage>,
+    /// What the list page was asked for, kept when there is no list.
+    #[serde(skip)]
+    pub filters: Filters,
+    /// One node and its history: on a node's page only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub node: Option<NodeView>,
 }
 
 impl<'a> Embedded<'a> {
@@ -476,6 +494,9 @@ impl<'a> Embedded<'a> {
             breakdown: None,
             archive: None,
             limits: None,
+            nodes: None,
+            filters: Filters::default(),
+            node: None,
         }
     }
 }
@@ -487,6 +508,8 @@ pub struct Values {
     data: String,
     /// Markup: [`archive_rows`].
     archive_rows: String,
+    /// Markup: the explorer's ([`explorer::MARKUP`]).
+    markup: HashMap<&'static str, String>,
 }
 
 impl Values {
@@ -575,11 +598,33 @@ impl Values {
             set("ar_oldest", datetime(oldest.timestamp));
         }
         let archive_rows = archive_rows(embedded.network, archive);
+        explorer::list_slots(embedded.history, embedded.nodes.as_ref(), &mut set);
+        explorer::node_slots(embedded.history, embedded.node.as_ref(), &mut set);
+        let mut markup = HashMap::new();
+        let filters = embedded
+            .nodes
+            .as_ref()
+            .map_or(&embedded.filters, |l| &l.filters);
+        markup.insert(explorer::NODE_FILTERS, explorer::node_filters(filters));
+        if let Some(list) = &embedded.nodes {
+            markup.insert(
+                explorer::NODE_ROWS,
+                explorer::node_rows(embedded.network, list),
+            );
+            markup.insert(
+                explorer::NODE_PAGER,
+                explorer::node_pager(embedded.network, list),
+            );
+        }
+        if let Some(view) = &embedded.node {
+            markup.insert(explorer::NODE_HISTORY, explorer::node_history(view));
+        }
         let data = serde_json::to_string(embedded).unwrap_or_else(|_| "null".into());
         Self {
             text,
             data,
             archive_rows,
+            markup,
         }
     }
 
@@ -927,7 +972,7 @@ pub fn clock(unix: u64) -> String {
     format!("{:02}:{:02} UTC", unix % 86_400 / 3_600, unix % 3_600 / 60)
 }
 
-fn escape_html(s: &str, out: &mut String) {
+pub(crate) fn escape_html(s: &str, out: &mut String) {
     for c in s.chars() {
         match c {
             '&' => out.push_str("&amp;"),
