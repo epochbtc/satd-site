@@ -363,3 +363,36 @@ fn an_export_file_that_cannot_be_opened_is_skipped_not_fatal() {
         [now - 3600]
     );
 }
+
+#[test]
+fn the_latest_exports_breakdown_is_kept_and_rebuilt() {
+    let dir = tempfile::tempdir().unwrap();
+    let now = unix_now();
+    {
+        let h = History::open(dir.path(), "main").unwrap();
+        assert!(h.breakdown().is_none());
+        h.ingest(&keyed(now - 7200), now).unwrap();
+        h.ingest(&keyed(now - 3600), now).unwrap();
+        let b = h.breakdown().unwrap();
+        assert_eq!(b.t, now - 3600);
+        assert_eq!(b.total, 4);
+    }
+    let main = dir.path().join("main");
+    // Read back from breakdown.json.
+    let h = History::open(dir.path(), "main").unwrap();
+    assert_eq!(h.breakdown().unwrap().t, now - 3600);
+    // Lost, or another export's: built again from the latest export.
+    std::fs::remove_file(main.join("breakdown.json")).unwrap();
+    let h = History::open(dir.path(), "main").unwrap();
+    assert_eq!(h.breakdown().unwrap().t, now - 3600);
+    assert!(main.join("breakdown.json").exists());
+    let mut stale = h.breakdown().unwrap();
+    stale.t = now - 7200;
+    std::fs::write(
+        main.join("breakdown.json"),
+        serde_json::to_vec(&stale).unwrap(),
+    )
+    .unwrap();
+    let h = History::open(dir.path(), "main").unwrap();
+    assert_eq!(h.breakdown().unwrap().t, now - 3600);
+}

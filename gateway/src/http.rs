@@ -8,6 +8,7 @@
 //! | `GET /api/v1/{network}/status` | that network's node status snapshot |
 //! | `GET /api/v1/{network}/network` | that network's crawl counts ([`crate::crawl`]) |
 //! | `GET /api/v1/{network}/network/history` | the counts of each kept keyed export ([`crate::history`]) |
+//! | `GET /api/v1/{network}/network/breakdown` | the latest kept export's breakdown ([`crate::breakdown`]) |
 //! | `GET /`, `/about`, `/signet`, `/signet/about`, ... | a page of the built frontend, filled in from the cache ([`crate::page`]) |
 //! | `GET /_app/...` and other files | the built frontend's scripts, styles and images |
 //!
@@ -236,6 +237,26 @@ async fn history(State(state): State<Arc<AppState>>, Path(network): Path<String>
     response
 }
 
+/// The latest kept export's breakdown (`crate::breakdown`); null until one
+/// is kept, and always when no history is kept for the network.
+async fn breakdown(State(state): State<Arc<AppState>>, Path(network): Path<String>) -> Response {
+    if state.network(&network).is_none() {
+        return api_error(StatusCode::NOT_FOUND, "no such network");
+    }
+    let history = state.history(&network);
+    let mut response = Json(json!({
+        "network": network,
+        "kept": history.is_some_and(|h| h.is_kept()),
+        "breakdown": history.and_then(|h| h.breakdown()),
+    }))
+    .into_response();
+    response.headers_mut().insert(
+        CACHE_CONTROL,
+        HeaderValue::from_static("public, max-age=300"),
+    );
+    response
+}
+
 async fn api_not_found() -> Response {
     api_error(StatusCode::NOT_FOUND, "no such endpoint")
 }
@@ -274,6 +295,7 @@ fn render(
         snapshot.as_deref(),
     );
     embedded.history = state.history(network).is_some_and(|h| h.is_kept());
+    embedded.breakdown = state.history(network).and_then(|h| h.breakdown());
     html_response(status, template.render(&Values::new(&embedded)))
 }
 
@@ -416,6 +438,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/{network}/status", get(status))
         .route("/{network}/network", get(crawl))
         .route("/{network}/network/history", get(history))
+        .route("/{network}/network/breakdown", get(breakdown))
         .fallback(api_not_found)
         .layer(middleware::from_fn_with_state(state.clone(), rate_limit));
 

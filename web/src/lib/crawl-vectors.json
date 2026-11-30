@@ -207,7 +207,10 @@
 			"fam_unknown_bar": "0.5%",
 			"mismatches": "12",
 			"mismatches_pct": "0.1%",
-			"mismatches_bar": "0.1%"
+			"mismatches_bar": "0.1%",
+			"tr_v2_any": "9,500",
+			"tr_v2_any_pct": "45.2%",
+			"tr_v2_any_bar": "45.2%"
 		}
 	},
 	{
@@ -425,7 +428,10 @@
 			"fam_unknown_bar": "0%",
 			"mismatches": "12",
 			"mismatches_pct": "0%",
-			"mismatches_bar": "0%"
+			"mismatches_bar": "0%",
+			"tr_v2_any": "9,500",
+			"tr_v2_any_pct": "0%",
+			"tr_v2_any_bar": "0%"
 		}
 	}
 ]

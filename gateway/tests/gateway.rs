@@ -452,6 +452,45 @@ async fn the_keyed_export_is_kept_and_its_counts_served() {
 }
 
 #[tokio::test]
+async fn the_breakdown_is_served_and_its_pages_filled_from_the_export() {
+    let (_node, node_addr) = fake_node().await;
+    let dir = tempfile::tempdir().unwrap();
+    let gw = satd_site::start(&with_history(node_addr, dir.path()))
+        .await
+        .unwrap();
+    let body = wait_for(gw.addr, "/api/v1/regtest/network/breakdown", |_, b| {
+        b.contains("\"total\":3")
+    })
+    .await;
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["kept"], true);
+    let b = &v["breakdown"];
+    assert_eq!(b["confidence"]["core"]["high"], 2);
+    assert_eq!(b["confidence"]["satd"]["high"], 1);
+    assert_eq!(
+        b["user_agents_other"], 3,
+        "three nodes, under the minimum of ten"
+    );
+    assert_eq!(b["transport"]["ipv6"]["v1_only"], 1);
+    assert_eq!(b["asns_other"], 3);
+    assert_eq!(b["learned_i2p"], 0);
+    // No address is in it.
+    assert!(!body.contains(PLANTED.split(':').next().unwrap()), "{body}");
+    assert_eq!(get(gw.addr, "/api/v1/nonet/network/breakdown").await.0, 404);
+}
+
+#[tokio::test]
+async fn without_an_export_token_there_is_no_breakdown() {
+    let (_node, node_addr) = fake_node().await;
+    let gw = satd_site::start(&config(node_addr)).await.unwrap();
+    wait_for(gw.addr, "/api/v1/regtest/status", |s, _| s == 200).await;
+    let (_, _, body) = get(gw.addr, "/api/v1/regtest/network/breakdown").await;
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["kept"], false);
+    assert!(v["breakdown"].is_null());
+}
+
+#[tokio::test]
 async fn a_restarted_gateway_reads_its_kept_history() {
     let (_node, node_addr) = fake_node().await;
     let dir = tempfile::tempdir().unwrap();
@@ -927,6 +966,9 @@ async fn the_built_frontend_is_filled_in_on_every_page() {
         "/regtest/about",
         "/regtest/network",
         "/regtest/network/method",
+        "/regtest/network/software",
+        "/regtest/network/transport",
+        "/regtest/network/networks",
         "/nope",
     ] {
         let (status, _, body) = get(gw.addr, path).await;
@@ -955,6 +997,21 @@ async fn the_built_frontend_is_filled_in_on_every_page() {
     })
     .await;
     assert_eq!(embedded(&kept_page).await["history"], true);
+    // The new pages are filled from the export for a visitor with script
+    // off: the tables' rows are in the HTML.
+    let software = wait_for(gw_kept.addr, "/regtest/network/software", |_, b| {
+        b.contains(r#"data-bd="ready""#)
+    })
+    .await;
+    assert!(software.contains(">Bitcoin Core<"), "{software}");
+    assert!(!software.contains("__SATD_"), "{software}");
+    let (_, _, networks) = get(gw_kept.addr, "/regtest/network/networks").await;
+    assert!(networks.contains(r#"data-bd="ready""#), "{networks}");
+    let (_, _, transport) = get(gw_kept.addr, "/regtest/network/transport").await;
+    assert!(transport.contains(r#"data-bd="ready""#), "{transport}");
+    // Without the export: the pages say so.
+    let (_, _, plain) = get(gw.addr, "/regtest/network/software").await;
+    assert!(plain.contains(r#"data-bd="none""#), "{plain}");
     assert!(network.contains("21,000"), "{network}");
     // v2 and v1: 9,000 of 21,000.
     assert!(network.contains("42.9%"), "{network}");

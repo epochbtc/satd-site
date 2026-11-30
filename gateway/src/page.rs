@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
+use crate::breakdown::{Breakdown, TOP, TOP_MISMATCHES, family_keys};
 use crate::config::SiteConfig;
 use crate::crawl::{Crawl, CrawlState, HeldBy};
 use crate::node::Method;
@@ -122,7 +123,108 @@ const SLOTS: &[&str] = &[
     "mismatches",
     "mismatches_pct",
     "mismatches_bar",
+    // Nodes that speak v2 in any class: v2 and v1, v2 only, v2 unconfirmed.
+    "tr_v2_any",
+    "tr_v2_any_pct",
+    "tr_v2_any_bar",
 ];
+
+/// Every marker: [`SLOTS`], then the breakdown's ([`breakdown_slots`]),
+/// built once.
+fn all_slots() -> &'static [&'static str] {
+    static ALL: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
+    ALL.get_or_init(|| {
+        SLOTS
+            .iter()
+            .copied()
+            .chain(
+                breakdown_slots()
+                    .into_iter()
+                    .map(|s| &*Box::leak(s.into_boxed_str())),
+            )
+            .collect()
+    })
+}
+
+/// The transport classes, as the breakdown names them.
+const TRANSPORT_CLASSES: [&str; 6] = [
+    "v2_and_v1",
+    "v2_only",
+    "v2_unconfirmed",
+    "v1_v2_untried",
+    "v1_only",
+    "v2_advertised",
+];
+const NETWORKS: [&str; 3] = ["ipv4", "ipv6", "onion"];
+
+/// The breakdown's markers (`crate::breakdown`): `bd_` and a name. A list
+/// has a fixed number of rows, each marker numbered from 1; a row no
+/// entry fills is left empty and the page hides it.
+fn breakdown_slots() -> Vec<String> {
+    let mut out: Vec<String> = [
+        "bd_state",
+        "bd_fetched",
+        "bd_total",
+        "bd_ua_min",
+        "bd_as_min",
+    ]
+    .iter()
+    .map(|s| (*s).to_owned())
+    .collect();
+    let mut share = |name: String| {
+        out.push(format!("{name}_pct"));
+        out.push(format!("{name}_bar"));
+        out.push(name);
+    };
+    for f in family_keys() {
+        share(format!("bd_conf_{f}"));
+        share(format!("bd_cl_{f}"));
+        share(format!("bd_fake_{f}"));
+    }
+    for i in 1..=TOP_MISMATCHES {
+        share(format!("bd_mm_{i}"));
+    }
+    share("bd_mm_other".into());
+    for i in 1..=TOP {
+        share(format!("bd_ua_{i}"));
+        share(format!("bd_as_{i}"));
+    }
+    for name in ["bd_ua_other", "bd_ua_none", "bd_as_other", "bd_as_unknown"] {
+        share(name.into());
+    }
+    for f in family_keys() {
+        for part in ["high", "low", "mismatch"] {
+            out.push(format!("bd_conf_{f}_{part}"));
+        }
+    }
+    for i in 1..=TOP_MISMATCHES {
+        out.push(format!("bd_mm_{i}_claimed"));
+        out.push(format!("bd_mm_{i}_observed"));
+    }
+    for i in 1..=TOP {
+        out.push(format!("bd_ua_{i}_name"));
+        out.push(format!("bd_as_{i}_name"));
+    }
+    for n in NETWORKS {
+        out.push(format!("bd_tx_total_{n}"));
+        for c in TRANSPORT_CLASSES {
+            out.push(format!("bd_tx_{c}_{n}"));
+            out.push(format!("bd_tx_{c}_{n}_pct"));
+        }
+    }
+    out.push("bd_learned_i2p".into());
+    out.push("bd_learned_cjdns".into());
+    out
+}
+
+/// An implementation's name as the pages write it.
+pub fn family_name(key: &str) -> String {
+    match key {
+        "core" => "Bitcoin Core".into(),
+        "other" => "Other".into(),
+        k => k.to_owned(),
+    }
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum PageError {
@@ -162,7 +264,7 @@ impl Template {
             let after = &rest[at + OPEN.len()..];
             // The longest known name followed by `__`: names may hold single
             // underscores (`peers_out`) and may be followed by anything.
-            let known = SLOTS
+            let known = all_slots()
                 .iter()
                 .filter(|s| after.starts_with(*s) && after[s.len()..].starts_with("__"))
                 .max_by_key(|s| s.len());
@@ -317,6 +419,8 @@ pub struct Embedded<'a> {
     pub crawl: Option<Crawl>,
     /// Whether the crawl's history is kept: `/api/v1/{network}/network/history`.
     pub history: bool,
+    /// The latest kept export's breakdown: `/api/v1/{network}/network/breakdown`.
+    pub breakdown: Option<Breakdown>,
 }
 
 impl<'a> Embedded<'a> {
@@ -334,6 +438,7 @@ impl<'a> Embedded<'a> {
             status,
             crawl: status.and_then(Snapshot::crawl_served),
             history: false,
+            breakdown: None,
         }
     }
 }
@@ -354,6 +459,10 @@ impl Values {
         set("served", embedded.networks.join(" "));
         set("methods", embedded.methods.join(", "));
         set("has_history", yes_no(embedded.history));
+        match &embedded.breakdown {
+            None => set("bd_state", "none".into()),
+            Some(b) => breakdown_values(b, &mut set),
+        }
         let site = embedded.site;
         set("named", yes_no(site.operator.is_some()));
         set("operator", site.operator.clone().unwrap_or_default());
@@ -441,10 +550,10 @@ fn crawl_values(c: &Crawl, set: &mut impl FnMut(&'static str, String)) {
     set("reach_total", count(total));
 }
 
-/// The slot `name` + `suffix`, which `SLOTS` must hold.
+/// The slot `name` + `suffix`, which [`all_slots`] must hold.
 fn slot_name(name: &str, suffix: &str) -> &'static str {
     let full = format!("{name}{suffix}");
-    SLOTS
+    all_slots()
         .iter()
         .find(|s| **s == full)
         .unwrap_or_else(|| panic!("no slot {full}"))
@@ -475,6 +584,104 @@ fn set_count_and_share(c: &Crawl, both: &mut impl FnMut(&'static str, u64)) {
     both("fam_fake", f.fake);
     both("fam_closed_early", f.closed_early);
     both("mismatches", c.mismatches);
+    let v2 = t
+        .v2_and_v1
+        .saturating_add(t.v2_only)
+        .saturating_add(t.v2_unconfirmed);
+    both("tr_v2_any", v2);
+}
+
+/// The words for one breakdown, under the `bd_` slot names. A list's rows
+/// past its entries are not set: the page hides a row whose count is empty.
+fn breakdown_values(b: &Breakdown, set: &mut impl FnMut(&'static str, String)) {
+    let mut put = |name: &str, v: String| set(slot_name(name, ""), v);
+    let total = b.total;
+    put("bd_state", "ready".into());
+    put("bd_fetched", datetime(b.t));
+    put("bd_total", count(total));
+    put("bd_ua_min", count(b.user_agent_min_count));
+    put("bd_as_min", b.asn_min_count.map_or_else(String::new, count));
+    let share = |put: &mut dyn FnMut(&str, String), name: &str, n: u64| {
+        put(name, count(n));
+        put(&format!("{name}_pct"), percent(n, total));
+        put(&format!("{name}_bar"), bar(n, total));
+    };
+    for f in family_keys() {
+        let c = b.confidence.get(f).copied().unwrap_or_default();
+        let all = c.high.saturating_add(c.low).saturating_add(c.mismatch);
+        share(&mut put, &format!("bd_conf_{f}"), all);
+        put(&format!("bd_conf_{f}_high"), count(c.high));
+        put(&format!("bd_conf_{f}_low"), count(c.low));
+        put(&format!("bd_conf_{f}_mismatch"), count(c.mismatch));
+        share(
+            &mut put,
+            &format!("bd_cl_{f}"),
+            b.claimed.get(f).copied().unwrap_or(0),
+        );
+        share(
+            &mut put,
+            &format!("bd_fake_{f}"),
+            b.fake.get(f).copied().unwrap_or(0),
+        );
+    }
+    // A list's rows past its entries: no count, so the page hides them,
+    // and a bar of no length, so the hidden bar is still a valid one.
+    let mut unused = |prefix: &str, from: usize, to: usize| {
+        for i in from + 1..=to {
+            put(&format!("bd_{prefix}_{i}_bar"), "0%".into());
+        }
+    };
+    unused("mm", b.mismatches.len().min(TOP_MISMATCHES), TOP_MISMATCHES);
+    unused("ua", b.user_agents.len().min(TOP), TOP);
+    unused("as", b.asns.len().min(TOP), TOP);
+    for (i, m) in b.mismatches.iter().enumerate().take(TOP_MISMATCHES) {
+        let name = format!("bd_mm_{}", i + 1);
+        share(&mut put, &name, m.count);
+        put(&format!("{name}_claimed"), family_name(&m.claimed));
+        put(&format!("{name}_observed"), family_name(&m.observed));
+    }
+    share(&mut put, "bd_mm_other", b.mismatches_other);
+    for (i, u) in b.user_agents.iter().enumerate().take(TOP) {
+        let name = format!("bd_ua_{}", i + 1);
+        share(&mut put, &name, u.count);
+        put(&format!("{name}_name"), u.name.clone());
+    }
+    share(&mut put, "bd_ua_other", b.user_agents_other);
+    share(&mut put, "bd_ua_none", b.user_agents_none);
+    for (i, a) in b.asns.iter().enumerate().take(TOP) {
+        let name = format!("bd_as_{}", i + 1);
+        share(&mut put, &name, a.count);
+        put(&format!("{name}_name"), a.name.clone());
+    }
+    share(&mut put, "bd_as_other", b.asns_other);
+    share(&mut put, "bd_as_unknown", b.asns_unknown);
+    for (n, tc) in [
+        ("ipv4", &b.transport.ipv4),
+        ("ipv6", &b.transport.ipv6),
+        ("onion", &b.transport.onion),
+    ] {
+        let classes = [
+            ("v2_and_v1", tc.v2_and_v1),
+            ("v2_only", tc.v2_only),
+            ("v2_unconfirmed", tc.v2_unconfirmed),
+            ("v1_v2_untried", tc.v1_v2_untried),
+            ("v1_only", tc.v1_only),
+            ("v2_advertised", tc.v2_advertised),
+        ];
+        // The five classes add up to the network's nodes; v2_advertised
+        // overlaps them.
+        let net_total = classes[..5]
+            .iter()
+            .fold(0u64, |a, (_, v)| a.saturating_add(*v));
+        put(&format!("bd_tx_total_{n}"), count(net_total));
+        for (c, v) in classes {
+            put(&format!("bd_tx_{c}_{n}"), count(v));
+            put(&format!("bd_tx_{c}_{n}_pct"), percent(v, net_total));
+        }
+    }
+    let reported = |n: Option<u64>| n.map_or_else(|| "not reported".to_owned(), count);
+    put("bd_learned_i2p", reported(b.learned_i2p));
+    put("bd_learned_cjdns", reported(b.learned_cjdns));
 }
 
 /// Why the crawl is held, as a clause: "the node is still syncing the chain".
@@ -926,7 +1133,49 @@ mod tests {
             let v = Values::new(&embedded(&site, Some(&s)));
             for (slot, want) in case["slots"].as_object().unwrap() {
                 assert_eq!(v.text(slot), want.as_str(), "{name}: {slot}");
-                assert!(SLOTS.contains(&slot.as_str()), "{name}: {slot} is no slot");
+                assert!(
+                    all_slots().contains(&slot.as_str()),
+                    "{name}: {slot} is no slot"
+                );
+            }
+        }
+    }
+
+    /// The gateway's breakdown and its words are the frontend's
+    /// (`web/src/lib/breakdown.js`): both are tested against these cases.
+    #[test]
+    fn breakdown_values_match_the_frontends_vectors() {
+        let cases: Value =
+            serde_json::from_str(include_str!("../../web/src/lib/breakdown-vectors.json")).unwrap();
+        let site = SiteConfig::default();
+        for case in cases.as_array().unwrap() {
+            let name = case["name"].as_str().unwrap();
+            let breakdown = Breakdown::of(&case["export"]);
+            assert_eq!(
+                serde_json::to_value(&breakdown).unwrap(),
+                case["breakdown"],
+                "{name}"
+            );
+            let mut e = embedded(&site, None);
+            e.breakdown = Some(breakdown);
+            let v = Values::new(&e);
+            let slots = case["slots"].as_object().unwrap();
+            for (slot, want) in slots {
+                assert_eq!(v.text(slot), want.as_str(), "{name}: {slot}");
+                assert!(
+                    all_slots().contains(&slot.as_str()),
+                    "{name}: {slot} is no slot"
+                );
+            }
+            // Every bd_ slot the gateway set is one the frontend sets too.
+            for slot in all_slots().iter().filter(|s| s.starts_with("bd_")) {
+                if let Some(text) = v.text(slot) {
+                    assert_eq!(
+                        slots.get(*slot).and_then(Value::as_str),
+                        Some(text),
+                        "{name}: {slot}"
+                    );
+                }
             }
         }
     }

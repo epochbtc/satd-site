@@ -1,19 +1,20 @@
 <script>
 	import { page } from '$app/state';
-	import { browser } from '$app/env';
 	import { slot } from '#lib/slot.js';
 	import { site, followCrawl, followHistory } from '#lib/site.svelte.js';
 	import { crawlSlots } from '#lib/crawl.js';
-	import { networkName, count, datetime } from '#lib/format.js';
-	import { RANGES, within, seriesOf } from '#lib/history.js';
+	import { networkName } from '#lib/format.js';
+	import { seriesOf } from '#lib/history.js';
 	import ShareTable from '#lib/ShareTable.svelte';
-	import HistoryChart from '#lib/HistoryChart.svelte';
+	import HistorySection from '#lib/HistorySection.svelte';
+	import SurveyNav from '#lib/SurveyNav.svelte';
 
 	const net = $derived(page.params.net ?? 'main');
 	const name = $derived(networkName(net));
 	const c = $derived(/** @type {Record<string, string | undefined>} */ (crawlSlots(site.crawl[net])));
 	const cli = $derived(net === 'main' ? 'sat-cli' : `sat-cli -${net}`);
-	const method = $derived(`${net === 'main' ? '' : `/${net}`}/network/method`);
+	const base = $derived(`${net === 'main' ? '' : `/${net}`}/network`);
+	const method = $derived(`${base}/method`);
 
 	$effect(() => followCrawl(net));
 	// Always followed: the gateway's answer says whether this network keeps
@@ -22,13 +23,9 @@
 	$effect(() => followHistory(net));
 	const kept = $derived(site.history.kept[net] === true);
 
-	/** The chosen range; a week to start with. */
-	let range = $state('7d');
-	const points = $derived.by(() => {
-		const all = site.history.points[net];
-		const secs = RANGES.find((r) => r.key === range)?.secs ?? 0;
-		return all ? within(all, secs) : [];
-	});
+	/** The chosen range's points, from the history section. */
+	/** @type {import('#lib/history.js').Point[]} */
+	let points = $state([]);
 	/** Each row's values over the range, once there are two points to draw. */
 	const trends = $derived(points.length >= 2 ? (/** @type {string} */ key) => seriesOf(points, key) : null);
 
@@ -119,6 +116,7 @@
 	data-crawl={slot('crawl', c.crawl)}
 	data-crawl-fresh={slot('crawl_fresh', c.crawl_fresh)}
 >
+	<SurveyNav {net} current="" />
 	<h1>The {name} network</h1>
 
 	<div class="state" aria-live="polite">
@@ -154,41 +152,12 @@
 		data-history={slot('has_history', kept ? 'yes' : 'no')}
 	>
 		<h2 id="history">Over time</h2>
-		<noscript>
-			<p class="context">
-				The history is drawn by the page’s script. The tables below are the counts now; every kept
-				count is also at <a href="/api/v1/{net}/network/history" rel="external">its JSON address</a>.
-			</p>
-		</noscript>
-		{#if trends}
-			<div class="ranges" role="group" aria-label="Time range">
-				{#each RANGES as r (r.key)}
-					<button type="button" aria-pressed={range === r.key} onclick={() => (range = r.key)}
-						>{r.label}</button
-					>
-				{/each}
-			</div>
-			<HistoryChart {points} label="Reachable nodes" />
-			<details class="numbers">
-				<summary>The numbers</summary>
-				<table>
-					<thead>
-						<tr><th scope="col">Time</th><th scope="col" class="n">Reachable</th></tr>
-					</thead>
-					<tbody>
-						{#each points.toReversed() as p (p.t)}
-							<tr><td>{datetime(p.t)}</td><td class="n">{count(p.reachable.total)}</td></tr>
-						{/each}
-					</tbody>
-				</table>
-			</details>
-		{:else if browser}
-			<p class="context">The history appears here once two hourly counts have been kept.</p>
-		{/if}
+		<HistorySection {net} label="Reachable nodes" column="Reachable" bind:points />
 	</section>
 
 	<section class="if-counting" aria-labelledby="reach">
 		<h2 id="reach">By network</h2>
+		<p class="context"><a href="{base}/networks">Autonomous systems, and addresses learned</a>.</p>
 		<ShareTable id="reach" labelledby="reach" head="Network" rows={reach} {trends} />
 	</section>
 
@@ -196,7 +165,7 @@
 		<h2 id="transport">By transport</h2>
 		<p class="context">
 			BIP 324’s v2 encrypts a connection; each node is in one class
-			(<a href="{method}#reached">how each is tried</a>).
+			(<a href="{method}#reached">how each is tried</a>; <a href="{base}/transport">per network</a>).
 		</p>
 		<ShareTable
 			id="transport"
@@ -212,7 +181,9 @@
 		<h2 id="software">By implementation</h2>
 		<p class="context">
 			Judged by each node’s handshake, not its user agent
-			(<a href="{method}#families">how they are told apart</a>).
+			(<a href="{method}#families">how they are told apart</a>; <a href="{base}/software"
+				>confidence, claims and user agents</a
+			>).
 		</p>
 		<ShareTable
 			id="software"
@@ -306,52 +277,7 @@
 	[data-history='no'].history {
 		display: none !important;
 	}
-	.ranges {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 0.25rem;
-		margin-bottom: 1rem;
-	}
-	.ranges button {
-		font: inherit;
-		font-size: var(--step--1);
-		padding: 0.25rem 0.65rem;
-		border: 1px solid var(--line);
-		border-radius: 999px;
-		background: none;
-		color: var(--ink-soft);
-		cursor: pointer;
-	}
-	.ranges button[aria-pressed='true'] {
-		border-color: var(--slate);
-		color: var(--ink);
-		background: var(--panel);
-	}
-	.numbers {
-		margin-top: 1rem;
-		font-size: var(--step--1);
-		color: var(--ink-soft);
-	}
-	.numbers summary {
-		cursor: pointer;
-		width: fit-content;
-	}
-	.numbers table {
-		margin-top: 0.5rem;
-		border-collapse: collapse;
-		font-variant-numeric: tabular-nums;
-	}
-	.numbers th,
-	.numbers td {
-		text-align: left;
-		font-weight: 400;
-		padding: 0.2rem 1.5rem 0.2rem 0;
-		border-bottom: 1px solid var(--line);
-	}
-	.numbers .n {
-		text-align: right;
-		padding-right: 0;
-	}
+	
 	h2 {
 		margin-bottom: 0.5rem;
 	}
