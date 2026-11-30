@@ -950,11 +950,11 @@ async fn the_built_frontend_is_filled_in_on_every_page() {
     kept.static_dir = config.static_dir.clone();
     let gw_kept = satd_site::start(&kept).await.unwrap();
     // Kept once its task has read what is kept.
-    let network = wait_for(gw_kept.addr, "/regtest/network", |_, b| {
+    let kept_page = wait_for(gw_kept.addr, "/regtest/network", |_, b| {
         b.contains(r#"data-history="yes""#)
     })
     .await;
-    assert_eq!(embedded(&network).await["history"], true);
+    assert_eq!(embedded(&kept_page).await["history"], true);
     assert!(network.contains("21,000"), "{network}");
     // v2 and v1: 9,000 of 21,000.
     assert!(network.contains("42.9%"), "{network}");
