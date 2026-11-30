@@ -16,12 +16,14 @@
 	// While a new query is asked, the list shown before stays: a page
 	// reached with no list yet says it is loading, not that none is kept.
 	const asked = $derived(site.nodes[key]);
-	/** @type {import('#lib/nodes.js').ListPage | null | undefined} */
+	// The list shown before, with its network: it stands in only for a
+	// list of the same network.
+	/** @type {{ net: string, list: import('#lib/nodes.js').ListPage | null } | undefined} */
 	let last = $state(undefined);
 	$effect(() => {
-		if (asked !== undefined) last = asked;
+		if (asked !== undefined) last = { net, list: asked };
 	});
-	const list = $derived(asked !== undefined ? asked : last);
+	const list = $derived(asked !== undefined ? asked : last?.net === net ? last.list : undefined);
 	const kept = $derived(site.history.kept[net]);
 
 	$effect(() => {
@@ -30,7 +32,9 @@
 
 	const s = $derived(
 		/** @type {Record<string, string | undefined>} */ (
-			list === undefined && !building ? { nl_state: 'loading' } : listSlots(kept, list)
+			list === undefined && !building
+				? { nl_state: site.failed[key] ? 'failed' : 'loading' }
+				: listSlots(kept, list)
 		)
 	);
 	/** @param {string} n */
@@ -114,6 +118,7 @@
 		This site does not keep the crawl’s hourly snapshots for {name}, so it has no nodes to list.
 	</p>
 	<p class="if-loading context">Asking for the list.</p>
+	<p class="if-failed context">The list could not be had just now. Reload the page to ask again.</p>
 	<p class="if-empty context">
 		No snapshot is kept yet. The first is taken within the hour the site starts keeping them.
 	</p>
@@ -188,7 +193,9 @@
 	[data-nl]:not([data-nl='none']) .if-none,
 	[data-nl]:not([data-nl='empty']) .if-empty,
 	[data-nl]:not([data-nl='loading']) .if-loading,
+	[data-nl]:not([data-nl='failed']) .if-failed,
 	[data-nl='loading'] .if-list,
+	[data-nl='failed'] .if-list,
 	[data-nl='empty'] .if-list,
 	[data-nl]:not([data-nl='nomatch']) .if-nomatch,
 	[data-nl]:not([data-nl='ready']) .if-ready {

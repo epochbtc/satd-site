@@ -22,7 +22,9 @@
 	// A node not asked for yet is loading, not unknown.
 	const s = $derived(
 		/** @type {Record<string, string | undefined>} */ (
-			view === undefined && !building ? { nd_state: 'loading' } : nodeSlots(kept, view)
+			view === undefined && !building
+				? { nd_state: site.failed[key] ? 'failed' : 'loading' }
+				: nodeSlots(kept, view)
 		)
 	);
 	/** @param {string} n */
@@ -90,6 +92,7 @@
 		This site does not keep the crawl’s hourly snapshots for {name}, so it has no nodes to show.
 	</p>
 	<p class="if-loading context">Asking for this node.</p>
+	<p class="if-failed context">This node could not be had just now. Reload the page to ask again.</p>
 	<p class="if-unknown context">
 		No snapshot this site keeps lists this node. An ID is a node’s only in this site’s snapshots;
 		find one in <a href={listPath(net)}>the list</a>.
@@ -197,7 +200,9 @@
 	[data-nd='none'] .if-known,
 	[data-nd='unknown'] .if-known,
 	[data-nd='loading'] .if-known,
+	[data-nd='failed'] .if-known,
 	[data-nd]:not([data-nd='loading']) .if-loading,
+	[data-nd]:not([data-nd='failed']) .if-failed,
 	[data-nd]:not([data-nd='none']) .if-none,
 	[data-nd]:not([data-nd='unknown']) .if-unknown,
 	[data-nd]:not([data-nd='gone']) .if-gone {

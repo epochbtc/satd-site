@@ -110,7 +110,13 @@ export const site = $state({
 	 * one no kept export lists.
 	 * @type {Record<string, import('./nodes.js').NodeView | null>}
 	 */
-	node: embedded?.node ? { [`${embedded.network}/${embedded.node.id}`]: embedded.node } : {}
+	node: embedded?.node ? { [`${embedded.network}/${embedded.node.id}`]: embedded.node } : {},
+	/**
+	 * The explorer's asks that failed, by the same keys: the page says so
+	 * rather than that it is still asking.
+	 * @type {Record<string, true>}
+	 */
+	failed: {}
 });
 
 /**
@@ -266,12 +272,12 @@ export function followCrawl(network) {
 export async function fetchNodes(network, search) {
 	try {
 		const res = await fetch(`/api/v1/${network}/network/nodes${search}`);
-		if (!res.ok) return;
+		if (!res.ok) throw new Error(String(res.status));
 		const answer = await res.json();
 		site.history.kept[network] = answer.kept === true;
 		site.nodes[`${network}${search}`] = answer.list ?? null;
 	} catch {
-		// Keep what is shown.
+		site.failed[`${network}${search}`] = true;
 	}
 }
 
@@ -287,10 +293,10 @@ export async function fetchNode(network, id) {
 			site.node[`${network}/${id}`] = null;
 			return;
 		}
-		if (!res.ok) return;
+		if (!res.ok) throw new Error(String(res.status));
 		const answer = await res.json();
 		site.node[`${network}/${id}`] = answer.node ?? null;
 	} catch {
-		// Keep what is shown.
+		site.failed[`${network}/${id}`] = true;
 	}
 }
