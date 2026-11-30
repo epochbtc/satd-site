@@ -44,9 +44,10 @@
 		<h2>Where the numbers come from</h2>
 		<p class="prose">
 			The {networkName(net)} pages show what one satd node answers. The site holds the node's credentials
-			and calls only read-only methods from a fixed list:
-			<code>{slot('methods', site.methods.join(', '))}</code>. It asks on a
-			timer and serves the last answer, so no visitor's request reaches the node.
+			and calls only methods from a fixed list:
+			<code>{slot('methods', site.methods.join(', '))}</code>. All of them read; the last is the
+			crawl's export, which the site asks for only in its keyed form, with no address in it. It asks on
+			a timer and serves the last answer, so no visitor's request reaches the node.
 		</p>
 		<p class="prose">
 			The same answers are served as JSON under <a href="/api/v1/networks" rel="external"><code>/api/v1/</code></a>.

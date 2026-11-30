@@ -1,4 +1,6 @@
 <script>
+	import Spark from './Spark.svelte';
+
 	/**
 	 * One group of counts as a table: a label, the count, its share of the
 	 * reachable total, and a bar the length of the share. Every value is
@@ -11,6 +13,11 @@
 	 * is described by the note (`aria-describedby`) and shows it as a
 	 * tooltip (`title`) too. The note is visible text, so it reaches touch
 	 * screens, screen readers and readers with script off alike.
+	 *
+	 * With `trends` (the history, once the app has it), a last column draws
+	 * each row's values over the chosen range. It needs script, so a page
+	 * served without it has no such column; on a narrow screen it takes the
+	 * bar's place, the share staying as a number.
 	 *
 	 * @typedef {object} Row
 	 * @property {string} key
@@ -29,10 +36,20 @@
 	 *   rows: Row[],
 	 *   foot?: Row[],
 	 *   quiet?: boolean,
-	 *   hideZero?: boolean
+	 *   hideZero?: boolean,
+	 *   trends?: ((key: string) => number[] | null) | null
 	 * }}
 	 */
-	let { id, labelledby, head, rows, foot = [], quiet = false, hideZero = false } = $props();
+	let {
+		id,
+		labelledby,
+		head,
+		rows,
+		foot = [],
+		quiet = false,
+		hideZero = false,
+		trends = null
+	} = $props();
 
 	const noted = $derived([...rows, ...foot].filter((r) => r.note));
 	/** @param {Row} row */
@@ -59,16 +76,29 @@
 				<rect class="fill" x="0" y="0" width={row.width} height="6" rx="3" />
 			</svg>
 		</td>
+		{#if trends}
+			{@const values = trends(row.key)}
+			<td class="trend" aria-hidden="true">{#if values}<Spark {values} />{/if}</td>
+		{/if}
 	</tr>
 {/snippet}
 
-<table class="shares" class:quiet class:hide-zero={hideZero} aria-labelledby={labelledby}>
+<table
+	class="shares"
+	class:quiet
+	class:hide-zero={hideZero}
+	class:with-trend={!!trends}
+	aria-labelledby={labelledby}
+>
 	<thead>
 		<tr>
 			<th scope="col">{head}</th>
 			<th scope="col" class="num">Nodes</th>
 			<th scope="col" class="share">Share</th>
 			<td class="bar" aria-hidden="true"></td>
+			{#if trends}
+				<td class="trend" aria-hidden="true">Trend</td>
+			{/if}
 		</tr>
 	</thead>
 	<tbody>
@@ -192,9 +222,31 @@
 		color: var(--ink-soft);
 	}
 
+	.trend {
+		width: 18%;
+		padding-left: 1rem;
+		vertical-align: middle;
+	}
+	.with-trend .bar {
+		width: 18%;
+	}
+	thead .trend {
+		font-size: var(--step--1);
+		color: var(--ink-faint);
+		vertical-align: baseline;
+	}
+
 	@media (max-width: 30rem) {
 		.bar {
 			width: 22%;
+		}
+		/* No room for both: the trend takes the bar's place. */
+		.with-trend .bar {
+			display: none;
+		}
+		.trend {
+			width: 24%;
+			padding-left: 0.5rem;
 		}
 	}
 	@media (forced-colors: active) {

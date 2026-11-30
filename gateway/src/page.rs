@@ -48,6 +48,8 @@ const SLOTS: &[&str] = &[
     "methods",
     // The crawl (`crate::crawl`): its state, and for each count its share
     // of the reachable total, as text (`_pct`) and as a bar's width (`_bar`).
+    // Whether the crawl's history is kept: the network page's charts.
+    "has_history",
     "crawl",
     "crawl_fresh",
     "crawl_held",
@@ -313,6 +315,8 @@ pub struct Embedded<'a> {
     pub status: Option<&'a Snapshot>,
     /// The crawl's counts: `/api/v1/{network}/network`'s `crawl`.
     pub crawl: Option<Crawl>,
+    /// Whether the crawl's history is kept: `/api/v1/{network}/network/history`.
+    pub history: bool,
 }
 
 impl<'a> Embedded<'a> {
@@ -329,6 +333,7 @@ impl<'a> Embedded<'a> {
             methods: methods(),
             status,
             crawl: status.and_then(Snapshot::crawl_served),
+            history: false,
         }
     }
 }
@@ -348,6 +353,7 @@ impl Values {
         };
         set("served", embedded.networks.join(" "));
         set("methods", embedded.methods.join(", "));
+        set("has_history", yes_no(embedded.history));
         let site = embedded.site;
         set("named", yes_no(site.operator.is_some()));
         set("operator", site.operator.clone().unwrap_or_default());
@@ -845,7 +851,7 @@ mod tests {
         assert_eq!(v.text("named"), Some("no"));
         assert_eq!(
             v.text("methods"),
-            Some("getblockchaininfo, getnetworkinfo, uptime, getcrawlinfo")
+            Some("getblockchaininfo, getnetworkinfo, uptime, getcrawlinfo, dumpcrawlsnapshot")
         );
     }
 

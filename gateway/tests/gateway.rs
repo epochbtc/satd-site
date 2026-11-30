@@ -23,8 +23,13 @@ struct FakeNode {
     /// 2: `getcrawlinfo` fails while the rest answers; 3: it answers after
     /// three seconds.
     crawl: AtomicU8,
+    /// 0: `dumpcrawlsnapshot` answers keyed; 1: it answers with a node
+    /// listed by its clearnet address, as a raw export does.
+    export: AtomicU8,
     height: AtomicU64,
     calls: Mutex<Vec<String>>,
+    /// Each `dumpcrawlsnapshot` call's parameters and credential.
+    exports: Mutex<Vec<(Value, String)>>,
     authorizations: Mutex<Vec<String>>,
 }
 
@@ -54,6 +59,17 @@ async fn rpc(
             "connections": 10, "connections_in": 2, "connections_out": 8,
             "localaddresses": [{"address": "203.0.113.7", "port": 8333, "score": 1}]}),
         "uptime" => json!(1234),
+        "dumpcrawlsnapshot" => {
+            let auth = headers
+                .get("authorization")
+                .map(|a| a.to_str().unwrap().to_owned())
+                .unwrap_or_default();
+            node.exports
+                .lock()
+                .unwrap()
+                .push((body["params"].clone(), auth));
+            keyed_export(node.export.load(Ordering::SeqCst) == 1)
+        }
         "getcrawlinfo" if node.crawl.load(Ordering::SeqCst) == 0 => crawl_info(),
         "getcrawlinfo" if node.crawl.load(Ordering::SeqCst) == 3 => {
             tokio::time::sleep(Duration::from_secs(3)).await;
@@ -112,6 +128,38 @@ fn crawl_info() -> Value {
     })
 }
 
+const PLANTED: &str = "198.51.100.23:8333";
+
+/// A keyed export of three nodes, or with `planted` a fourth listed by its
+/// clearnet address.
+fn keyed_export(planted: bool) -> Value {
+    let node = |network: &str, transport: &str, family: &str| {
+        json!([70016, "/Satoshi:32.1.0/", null, 3081, 150, null, null, null, null, null, null,
+            "other", null,
+            {"network": network, "port": "default", "transport": transport,
+             "v2_advertised": false, "family": family, "fingerprint": format!("{family}/high"),
+             "confidence": "high", "claimed": family, "mismatch": false,
+             "chain_check": null, "last_seen": 1}])
+    };
+    let mut nodes = json!({
+        "00112233445566778899aabbccddeeff": node("ipv4", "v2_and_v1", "core"),
+        "ffeeddccbbaa99887766554433221100": node("ipv6", "v1_only", "core"),
+        "pg6mmjiyjmcrsslvykfwnntlaru7p5svn6y2ymmju6nubxndf4pscryd.onion":
+            node("onion", "v1_v2_untried", "satd"),
+    });
+    if planted {
+        nodes[PLANTED] = node("ipv4", "v1_only", "btcd");
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    json!({"timestamp": now, "total_nodes": 3, "latest_height": 150, "nodes": nodes,
+           "satd": {"export": "keyed", "chain": "regtest", "liveness": 7200,
+                    "learned_not_dialled": {"i2p": 0, "cjdns": 0},
+                    "node_id": "hmac-sha256-128", "asn_min_count": 10, "countries": null}})
+}
+
 async fn fake_node() -> (Arc<FakeNode>, SocketAddr) {
     let node = Arc::new(FakeNode::default());
     node.height.store(150, Ordering::SeqCst);
@@ -126,6 +174,7 @@ fn config(node: SocketAddr) -> Config {
     Config {
         listen: "127.0.0.1:0".parse().unwrap(),
         static_dir: None,
+        data_dir: None,
         trusted_proxies: vec![],
         site: Default::default(),
         limits: Limits {
@@ -142,6 +191,8 @@ fn config(node: SocketAddr) -> Config {
             rpc_token_file: None,
             poll_secs: 1,
             crawl_poll_secs: 60,
+            crawl_export_token_file: None,
+            crawl_export_secs: 3600,
         }],
     }
 }
@@ -219,8 +270,10 @@ async fn the_crawl_is_served_with_named_counts_only() {
     assert_eq!(c["families"]["closed_early"], 240);
     for absent in [
         "knotsnext",
+        // The proxy's failure count (77) is checked by its key: a bare
+        // number can turn up in a timestamp.
         "proxy",
-        "77",
+        "failures",
         "book",
         "61234",
         "countries",
@@ -340,6 +393,135 @@ async fn the_crawl_is_asked_once_a_minute_not_every_poll() {
         .filter(|c| *c == "getcrawlinfo")
         .count();
     assert_eq!(crawls, 1);
+}
+
+/// A gateway that keeps the crawl's history, with its export token.
+fn with_history(node: SocketAddr, dir: &std::path::Path) -> Config {
+    let token = dir.join("export.token");
+    std::fs::write(&token, "export-secret\n").unwrap();
+    let mut config = config(node);
+    config.data_dir = Some(dir.join("data"));
+    config.networks[0].crawl_export_token_file = Some(token);
+    config
+}
+
+#[tokio::test]
+async fn the_keyed_export_is_kept_and_its_counts_served() {
+    let (node, node_addr) = fake_node().await;
+    let dir = tempfile::tempdir().unwrap();
+    let gw = satd_site::start(&with_history(node_addr, dir.path()))
+        .await
+        .unwrap();
+    let body = wait_for(gw.addr, "/api/v1/regtest/network/history", |s, b| {
+        s == 200 && b.contains("\"t\":")
+    })
+    .await;
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["kept"], true);
+    let p = &v["points"][0];
+    assert_eq!(p["reachable"]["total"], 3);
+    assert_eq!(p["reachable"]["onion"], 1);
+    assert_eq!(p["transport"]["v1_only"], 1);
+    assert_eq!(p["families"]["core"], 2);
+    assert_eq!(p["families"]["satd"], 1);
+
+    // The export was asked for in its keyed form only (no parameters), with
+    // the export token; the status poll never shows that token.
+    let exports = node.exports.lock().unwrap().clone();
+    assert!(!exports.is_empty());
+    for (params, auth) in &exports {
+        assert_eq!(params, &json!([]));
+        assert_eq!(auth, "Bearer export-secret");
+    }
+    let calls = node.calls.lock().unwrap().clone();
+    let status_calls = calls.iter().filter(|c| *c != "dumpcrawlsnapshot").count();
+    let with_token = node
+        .authorizations
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|a| *a == "Bearer export-secret")
+        .count();
+    assert_eq!(with_token, exports.len(), "{status_calls} status calls");
+
+    // The projection is on disk, one file per point.
+    let files: Vec<_> = std::fs::read_dir(dir.path().join("data/regtest/exports"))
+        .unwrap()
+        .collect();
+    assert_eq!(files.len(), 1);
+}
+
+#[tokio::test]
+async fn a_restarted_gateway_reads_its_kept_history() {
+    let (_node, node_addr) = fake_node().await;
+    let dir = tempfile::tempdir().unwrap();
+    let config = with_history(node_addr, dir.path());
+    let first = satd_site::start(&config).await.unwrap();
+    wait_for(first.addr, "/api/v1/regtest/network/history", |_, b| {
+        b.contains("\"t\":")
+    })
+    .await;
+    first.server.abort();
+    // The second reads what the first kept, and its own first export is an
+    // hour away: the point it serves is the kept one.
+    let (node2, node2_addr) = fake_node().await;
+    let mut again = config.clone();
+    again.networks[0].rpc_url = format!("http://{node2_addr}/");
+    let second = satd_site::start(&again).await.unwrap();
+    let body = wait_for(second.addr, "/api/v1/regtest/network/history", |_, b| {
+        b.contains("\"t\":")
+    })
+    .await;
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["points"].as_array().unwrap().len(), 1);
+    assert!(node2.exports.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn an_export_with_a_clearnet_address_is_never_kept_or_served() {
+    let (node, node_addr) = fake_node().await;
+    node.export.store(1, Ordering::SeqCst);
+    let dir = tempfile::tempdir().unwrap();
+    let gw = satd_site::start(&with_history(node_addr, dir.path()))
+        .await
+        .unwrap();
+    // Wait until the export has been asked for and refused.
+    for _ in 0..200 {
+        if !node.exports.lock().unwrap().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let (status, _, body) = get(gw.addr, "/api/v1/regtest/network/history").await;
+    assert_eq!(status, 200);
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["points"], json!([]), "{body}");
+    let exports = dir.path().join("data/regtest/exports");
+    assert_eq!(std::fs::read_dir(&exports).unwrap().count(), 0);
+    assert!(!dir.path().join("data/regtest/series.json").exists());
+    let address = PLANTED.split(':').next().unwrap();
+    for path in [
+        "/api/v1/regtest/network/history",
+        "/api/v1/regtest/network",
+        "/api/v1/regtest/status",
+    ] {
+        let (_, _, body) = get(gw.addr, path).await;
+        assert!(!body.contains(address), "{path}: {body}");
+    }
+}
+
+#[tokio::test]
+async fn without_an_export_token_no_history_is_kept_and_none_is_asked() {
+    let (node, node_addr) = fake_node().await;
+    let gw = satd_site::start(&config(node_addr)).await.unwrap();
+    wait_for(gw.addr, "/api/v1/regtest/status", |s, _| s == 200).await;
+    let (_, _, body) = get(gw.addr, "/api/v1/regtest/network/history").await;
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["kept"], false);
+    assert_eq!(v["points"], json!([]));
+    assert!(node.exports.lock().unwrap().is_empty());
+    assert_eq!(get(gw.addr, "/api/v1/nonet/network/history").await.0, 404);
 }
 
 #[tokio::test]
@@ -570,7 +752,9 @@ async fn a_page_is_sent_with_its_markers_filled_from_the_cache() {
     );
     assert!(body.contains("by Example &lt;Ops&gt;"), "{body}");
     assert!(
-        body.contains("methods getblockchaininfo, getnetworkinfo, uptime, getcrawlinfo"),
+        body.contains(
+            "methods getblockchaininfo, getnetworkinfo, uptime, getcrawlinfo, dumpcrawlsnapshot"
+        ),
         "{body}"
     );
     assert!(!body.contains("__SATD_"), "{body}");
@@ -758,6 +942,19 @@ async fn the_built_frontend_is_filled_in_on_every_page() {
     // script off.
     let (_, _, network) = get(gw.addr, "/regtest/network").await;
     assert!(network.contains(r#"data-crawl="counting""#), "{network}");
+    // This gateway keeps no history: the page says so to its styles.
+    assert!(network.contains(r#"data-history="no""#), "{network}");
+    // One that keeps it says so, and its page embeds the flag for the app.
+    let dir = tempfile::tempdir().unwrap();
+    let mut kept = with_history(node_addr, dir.path());
+    kept.static_dir = config.static_dir.clone();
+    let gw_kept = satd_site::start(&kept).await.unwrap();
+    // Kept once its task has read what is kept.
+    let kept_page = wait_for(gw_kept.addr, "/regtest/network", |_, b| {
+        b.contains(r#"data-history="yes""#)
+    })
+    .await;
+    assert_eq!(embedded(&kept_page).await["history"], true);
     assert!(network.contains("21,000"), "{network}");
     // v2 and v1: 9,000 of 21,000.
     assert!(network.contains("42.9%"), "{network}");

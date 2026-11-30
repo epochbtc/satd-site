@@ -22,14 +22,20 @@ pub enum Method {
     /// The crawl's counts (satd 0.8 and later). Counts only: the node never
     /// puts an address or a user agent in it.
     GetCrawlInfo,
+    /// The crawl's reachable set, keyed: a node ID per clearnet node, never
+    /// an address. Sent only by [`ExportClient`], always with no parameters,
+    /// which is the keyed form; the raw form (`raw=true`) cannot be asked
+    /// for. Every answer is checked before it is kept (`crate::history`).
+    DumpCrawlSnapshot,
 }
 
 impl Method {
-    pub const ALL: [Method; 4] = [
+    pub const ALL: [Method; 5] = [
         Method::GetBlockchainInfo,
         Method::GetNetworkInfo,
         Method::Uptime,
         Method::GetCrawlInfo,
+        Method::DumpCrawlSnapshot,
     ];
 
     pub fn name(self) -> &'static str {
@@ -38,6 +44,7 @@ impl Method {
             Method::GetNetworkInfo => "getnetworkinfo",
             Method::Uptime => "uptime",
             Method::GetCrawlInfo => "getcrawlinfo",
+            Method::DumpCrawlSnapshot => "dumpcrawlsnapshot",
         }
     }
 }
@@ -69,25 +76,75 @@ pub struct NodeClient {
     http: reqwest::Client,
     url: String,
     auth: Auth,
+    max_bytes: usize,
 }
 
-/// A node answer larger than this is refused unread. The methods on the
-/// allowlist answer in a few kilobytes.
+/// A node answer larger than this is refused unread. The status methods
+/// answer in a few kilobytes.
 const MAX_ANSWER_BYTES: usize = 4 * 1024 * 1024;
+
+/// The keyed export's cap: on mainnet it is a few megabytes of JSON.
+const MAX_EXPORT_BYTES: usize = 64 * 1024 * 1024;
+
+fn read_token(path: &std::path::Path) -> Result<String, NodeError> {
+    let token = std::fs::read_to_string(path)
+        .map_err(|e| NodeError::Credentials(format!("{}: {e}", path.display())))?;
+    let token = token.trim().to_owned();
+    if token.is_empty() {
+        return Err(NodeError::Credentials(format!("{}: empty", path.display())));
+    }
+    Ok(token)
+}
+
+fn http_client(timeout: Duration) -> Result<reqwest::Client, NodeError> {
+    reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(3))
+        .timeout(timeout)
+        .build()
+        .map_err(|e| NodeError::Transport(e.to_string()))
+}
+
+/// The client for the crawl's keyed export, and nothing else.
+///
+/// `dumpcrawlsnapshot` is operator control on satd: until satd has a
+/// capability for the keyed export alone, its token needs `rpc:write`,
+/// which could also stop the node. So that token is a credential of its
+/// own (`crawl_export_token_file`), held only by this client, and this
+/// client has one call: the keyed export, with no parameters. The status
+/// poll keeps its read-only credential.
+#[derive(Debug, Clone)]
+pub struct ExportClient {
+    inner: NodeClient,
+}
+
+impl ExportClient {
+    /// `None` when the network has no export token: no history is kept.
+    pub fn new(net: &NetworkConfig) -> Result<Option<Self>, NodeError> {
+        let Some(path) = &net.crawl_export_token_file else {
+            return Ok(None);
+        };
+        Ok(Some(Self {
+            inner: NodeClient {
+                http: http_client(Duration::from_secs(120))?,
+                url: net.rpc_url.clone(),
+                auth: Auth::Bearer(read_token(path)?),
+                max_bytes: MAX_EXPORT_BYTES,
+            },
+        }))
+    }
+
+    /// `dumpcrawlsnapshot` with no parameters: the keyed export, read but
+    /// not parsed ([`RawAnswer::result`] parses it).
+    pub async fn dump_keyed(&self) -> Result<RawAnswer, NodeError> {
+        self.inner.call_raw(Method::DumpCrawlSnapshot).await
+    }
+}
 
 impl NodeClient {
     pub fn new(net: &NetworkConfig) -> Result<Self, NodeError> {
         let auth = match (&net.rpc_cookie_file, &net.rpc_token_file) {
             (Some(path), None) => Auth::CookieFile(path.clone()),
-            (None, Some(path)) => {
-                let token = std::fs::read_to_string(path)
-                    .map_err(|e| NodeError::Credentials(format!("{}: {e}", path.display())))?;
-                let token = token.trim().to_owned();
-                if token.is_empty() {
-                    return Err(NodeError::Credentials(format!("{}: empty", path.display())));
-                }
-                Auth::Bearer(token)
-            }
+            (None, Some(path)) => Auth::Bearer(read_token(path)?),
             (None, None) => Auth::None,
             (Some(_), Some(_)) => {
                 return Err(NodeError::Credentials(
@@ -95,15 +152,11 @@ impl NodeClient {
                 ));
             }
         };
-        let http = reqwest::Client::builder()
-            .connect_timeout(Duration::from_secs(3))
-            .timeout(Duration::from_secs(10))
-            .build()
-            .map_err(|e| NodeError::Transport(e.to_string()))?;
         Ok(Self {
-            http,
+            http: http_client(Duration::from_secs(10))?,
             url: net.rpc_url.clone(),
             auth,
+            max_bytes: MAX_ANSWER_BYTES,
         })
     }
 
@@ -121,8 +174,15 @@ impl NodeClient {
         }
     }
 
-    /// Call one allowlisted method with no parameters.
+    /// Call one allowlisted method with no parameters. The keyed export
+    /// goes through [`ExportClient`] only.
     pub async fn call(&self, method: Method) -> Result<Value, NodeError> {
+        let answer = self.call_raw(method).await?;
+        answer.result()
+    }
+
+    /// Send the call and read the answer whole, unparsed.
+    async fn call_raw(&self, method: Method) -> Result<RawAnswer, NodeError> {
         let body = json!({"jsonrpc": "2.0", "id": 0, "method": method.name(), "params": []});
         let mut request = self.http.post(&self.url).json(&body);
         if let Some(value) = self.authorization().await? {
@@ -132,13 +192,29 @@ impl NodeClient {
             .send()
             .await
             .map_err(|e| NodeError::Transport(e.without_url().to_string()))?;
-        let status = response.status();
+        let status = response.status().as_u16();
+        let bytes = read_capped(response, self.max_bytes).await?;
+        Ok(RawAnswer { status, bytes })
+    }
+}
+
+/// A node's answer as read, before it is parsed. The keyed export's runs to
+/// megabytes, so it is parsed off the async workers.
+#[derive(Debug)]
+pub struct RawAnswer {
+    status: u16,
+    bytes: Vec<u8>,
+}
+
+impl RawAnswer {
+    /// The call's `result`, or its error.
+    pub fn result(&self) -> Result<Value, NodeError> {
+        let ok = (200..300).contains(&self.status);
         // Core answers an RPC error with a non-2xx status and a JSON body,
         // so the body is read first and the status judged after.
-        let bytes = read_capped(response).await?;
-        let answer: Value = match serde_json::from_slice(&bytes) {
+        let mut answer: Value = match serde_json::from_slice(&self.bytes) {
             Ok(v) => v,
-            Err(_) if !status.is_success() => return Err(NodeError::Http(status.as_u16())),
+            Err(_) if !ok => return Err(NodeError::Http(self.status)),
             Err(e) => return Err(NodeError::Malformed(e.to_string())),
         };
         if let Some(error) = answer.get("error").filter(|e| !e.is_null()) {
@@ -151,27 +227,25 @@ impl NodeClient {
                     .to_owned(),
             });
         }
-        if !status.is_success() {
-            return Err(NodeError::Http(status.as_u16()));
+        if !ok {
+            return Err(NodeError::Http(self.status));
         }
-        match answer.get("result") {
-            Some(result) => Ok(result.clone()),
+        match answer.get_mut("result") {
+            Some(result) => Ok(result.take()),
             None => Err(NodeError::Malformed("no result".into())),
         }
     }
 }
 
-async fn read_capped(mut response: reqwest::Response) -> Result<Vec<u8>, NodeError> {
+async fn read_capped(mut response: reqwest::Response, max: usize) -> Result<Vec<u8>, NodeError> {
     let mut bytes = Vec::new();
     while let Some(chunk) = response
         .chunk()
         .await
         .map_err(|e| NodeError::Transport(e.without_url().to_string()))?
     {
-        if bytes.len() + chunk.len() > MAX_ANSWER_BYTES {
-            return Err(NodeError::Malformed(format!(
-                "answer over {MAX_ANSWER_BYTES} bytes"
-            )));
+        if bytes.len() + chunk.len() > max {
+            return Err(NodeError::Malformed(format!("answer over {max} bytes")));
         }
         bytes.extend_from_slice(&chunk);
     }
@@ -182,11 +256,13 @@ async fn read_capped(mut response: reqwest::Response) -> Result<Vec<u8>, NodeErr
 mod tests {
     use super::*;
 
-    /// The allowlist holds read-only methods only. A method that changes
-    /// the node, or one whose answer the gateway does not project, must not
-    /// be added without changing this test deliberately.
+    /// The allowlist holds read-only methods, and the crawl's keyed export,
+    /// which only `ExportClient` sends and only in its keyed form. A method
+    /// that changes the node, or one whose answer the gateway does not
+    /// check and project, must not be added without changing this test
+    /// deliberately.
     #[test]
-    fn allowlist_is_exactly_the_read_only_status_methods() {
+    fn allowlist_is_the_read_only_methods_and_the_keyed_export() {
         let names: Vec<_> = Method::ALL.iter().map(|m| m.name()).collect();
         assert_eq!(
             names,
@@ -194,7 +270,8 @@ mod tests {
                 "getblockchaininfo",
                 "getnetworkinfo",
                 "uptime",
-                "getcrawlinfo"
+                "getcrawlinfo",
+                "dumpcrawlsnapshot"
             ]
         );
     }

@@ -7,6 +7,7 @@
 
 pub mod config;
 pub mod crawl;
+pub mod history;
 pub mod http;
 pub mod limit;
 pub mod node;
@@ -49,7 +50,30 @@ pub async fn start(config: &Config) -> Result<Running, StartError> {
         None => None,
     };
     let mut networks = Vec::new();
+    let mut histories = Vec::new();
     for net in &config.networks {
+        if let (Some(export), Some(data_dir)) =
+            (node::ExportClient::new(net)?, config.data_dir.as_deref())
+        {
+            // A history whose directory cannot be made is logged and left
+            // out: the rest of the site does not depend on it. What it holds
+            // is read by its task, off the async workers.
+            match history::History::new(data_dir, &net.name) {
+                Ok(history) => {
+                    let history = Arc::new(history);
+                    tokio::spawn(
+                        history
+                            .clone()
+                            .run(export, Duration::from_secs(net.crawl_export_secs)),
+                    );
+                    histories.push(history);
+                }
+                Err(e) => tracing::error!(
+                    network = %net.name, error = %e,
+                    "crawl history not kept: its directory cannot be opened"
+                ),
+            }
+        }
         let client = node::NodeClient::new(net)?;
         let cache = Arc::new(status::StatusCache::with_crawl_every(
             net.name.clone(),
@@ -61,6 +85,7 @@ pub async fn start(config: &Config) -> Result<Running, StartError> {
     let idle = Duration::from_secs(config.limits.idle_secs);
     let state = Arc::new(http::AppState {
         networks,
+        histories,
         limiter: limit::RateLimiter::new(config.limits.page, idle, config.limits.max_clients),
         trusted_proxies: config.trusted_proxies.clone(),
         site: config.site.clone(),
