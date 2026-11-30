@@ -93,6 +93,10 @@ pub struct NetworkConfig {
     /// How often the node is asked for its tip, in seconds.
     #[serde(default = "default_poll_secs")]
     pub poll_secs: u64,
+    /// How often the node is asked for its crawl's counts, in seconds. The
+    /// node walks its whole crawl book to answer.
+    #[serde(default = "default_crawl_poll_secs")]
+    pub crawl_poll_secs: u64,
 }
 
 impl NetworkConfig {
@@ -140,6 +144,9 @@ fn default_listen() -> SocketAddr {
 }
 fn default_poll_secs() -> u64 {
     5
+}
+fn default_crawl_poll_secs() -> u64 {
+    crate::status::CRAWL_POLL_SECS
 }
 fn default_page() -> Bucket {
     Bucket {
@@ -269,9 +276,9 @@ impl Config {
                     return invalid(format!("network {:?}: rpc_url: {e}", net.name));
                 }
             }
-            if net.poll_secs == 0 {
+            if net.poll_secs == 0 || net.crawl_poll_secs == 0 {
                 return invalid(format!(
-                    "network {:?}: poll_secs must be at least 1",
+                    "network {:?}: poll_secs and crawl_poll_secs must be at least 1",
                     net.name
                 ));
             }
@@ -457,6 +464,14 @@ mod tests {
         assert_eq!(c.listen, default_listen());
         assert_eq!(c.limits.page, default_page());
         assert_eq!(c.networks[0].poll_secs, 5);
+        assert_eq!(c.networks[0].crawl_poll_secs, 60);
+        let zero = "[[network]]\nname=\"main\"\nrpc_url=\"http://a\"\ncrawl_poll_secs=0\n";
+        assert!(
+            parse(zero)
+                .unwrap_err()
+                .to_string()
+                .contains("crawl_poll_secs")
+        );
         assert!(c.static_dir.is_none());
     }
 

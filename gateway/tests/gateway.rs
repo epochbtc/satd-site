@@ -19,7 +19,8 @@ use serde_json::{Value, json};
 #[derive(Default)]
 struct FakeNode {
     down: AtomicBool,
-    /// 0: a satd with a running crawl; 1: a node without `getcrawlinfo`.
+    /// 0: a satd with a running crawl; 1: a node without `getcrawlinfo`;
+    /// 2: `getcrawlinfo` fails while the rest answers.
     crawl: AtomicU8,
     height: AtomicU64,
     calls: Mutex<Vec<String>>,
@@ -53,6 +54,12 @@ async fn rpc(
             "localaddresses": [{"address": "203.0.113.7", "port": 8333, "score": 1}]}),
         "uptime" => json!(1234),
         "getcrawlinfo" if node.crawl.load(Ordering::SeqCst) == 0 => crawl_info(),
+        "getcrawlinfo" if node.crawl.load(Ordering::SeqCst) == 2 => {
+            return Json(
+                json!({"result": null, "error": {"code": -1, "message": "crawl busy"}, "id": 0}),
+            )
+            .into_response();
+        }
         _ => {
             return (
                 StatusCode::NOT_FOUND,
@@ -129,6 +136,7 @@ fn config(node: SocketAddr) -> Config {
             rpc_cookie_file: None,
             rpc_token_file: None,
             poll_secs: 1,
+            crawl_poll_secs: 60,
         }],
     }
 }
@@ -194,8 +202,8 @@ async fn the_crawl_is_served_with_named_counts_only() {
     let body = wait_for(gw.addr, "/api/v1/regtest/network", |s, _| s == 200).await;
     let v: Value = serde_json::from_str(&body).unwrap();
     assert_eq!(v["network"], "regtest");
-    assert_eq!(v["stale"], false);
     let c = &v["crawl"];
+    assert_eq!(c["stale"], false);
     assert_eq!(c["state"], "running");
     assert_eq!(c["liveness_secs"], 7200);
     assert_eq!(c["reachable"]["total"], 21000);
@@ -233,12 +241,56 @@ async fn a_node_without_the_crawl_is_served_as_such() {
     let gw = satd_site::start(&config(node_addr)).await.unwrap();
     let body = wait_for(gw.addr, "/api/v1/regtest/network", |s, _| s == 200).await;
     let v: Value = serde_json::from_str(&body).unwrap();
-    assert_eq!(v["stale"], false, "{body}");
+    assert_eq!(v["crawl"]["stale"], false, "{body}");
     assert_eq!(v["crawl"]["state"], "unsupported");
     assert_eq!(v["crawl"]["reachable"]["total"], 0);
     // The rest of the site is unaffected.
     assert_eq!(get(gw.addr, "/readyz").await.0, 200);
     assert_eq!(get(gw.addr, "/api/v1/regtest/status").await.0, 200);
+}
+
+#[tokio::test]
+async fn a_failing_crawl_keeps_its_last_counts_and_leaves_the_node_fresh() {
+    let (node, node_addr) = fake_node().await;
+    let mut config = config(node_addr);
+    config.networks[0].crawl_poll_secs = 1;
+    let gw = satd_site::start(&config).await.unwrap();
+    wait_for(gw.addr, "/api/v1/regtest/network", |s, b| {
+        s == 200 && b.contains("\"state\":\"running\"")
+    })
+    .await;
+
+    node.crawl.store(2, Ordering::SeqCst);
+    let body = wait_for(gw.addr, "/api/v1/regtest/network", |_, b| {
+        b.contains("\"stale\":true")
+    })
+    .await;
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(
+        v["crawl"]["reachable"]["total"], 21000,
+        "the last counts are kept"
+    );
+    // The node answered its status: it is fresh and ready.
+    let (_, _, status) = get(gw.addr, "/api/v1/regtest/status").await;
+    assert!(status.contains("\"stale\":false"), "{status}");
+    assert_eq!(get(gw.addr, "/readyz").await.0, 200);
+
+    node.crawl.store(0, Ordering::SeqCst);
+    wait_for(gw.addr, "/api/v1/regtest/network", |_, b| {
+        b.contains("\"stale\":false")
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_crawl_that_never_answered_is_null_and_the_node_is_ready() {
+    let (node, node_addr) = fake_node().await;
+    node.crawl.store(2, Ordering::SeqCst);
+    let gw = satd_site::start(&config(node_addr)).await.unwrap();
+    let body = wait_for(gw.addr, "/api/v1/regtest/network", |s, _| s == 200).await;
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert!(v["crawl"].is_null(), "{body}");
+    assert_eq!(get(gw.addr, "/readyz").await.0, 200);
 }
 
 #[tokio::test]

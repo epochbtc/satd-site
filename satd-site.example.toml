@@ -36,6 +36,8 @@ rpc_url = "http://127.0.0.1:8332"
 rpc_cookie_file = "~/.bitcoin/.cookie"
 # rpc_token_file = "/etc/satd-site/main.token"
 poll_secs = 5
+# How often to ask for the crawl's counts (satd 0.8 with -crawl=1).
+crawl_poll_secs = 60
 
 # [[network]]
 # name = "signet"

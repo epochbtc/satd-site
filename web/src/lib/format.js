@@ -66,6 +66,11 @@ export function clock(unix) {
 	return `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())} UTC`;
 }
 
+/** A Unix time as `YYYY-MM-DD HH:MM UTC`. @param {number} unix */
+export function datetime(unix) {
+	return `${new Date(unix * 1000).toISOString().slice(0, 10)} ${clock(unix)}`;
+}
+
 /** @type {Record<string, string>} */
 const NETWORK_NAMES = {
 	main: 'mainnet',

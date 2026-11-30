@@ -177,8 +177,8 @@ async fn status(State(state): State<Arc<AppState>>, Path(network): Path<String>)
     }
 }
 
-/// The crawl's counts. `stale` is the snapshot's: the node did not answer
-/// the latest poll, and the counts are from `crawl.fetched_at`.
+/// The crawl's counts. `crawl` is null until `getcrawlinfo` has answered
+/// once; `crawl.stale` says its counts are from `crawl.fetched_at`.
 async fn crawl(State(state): State<Arc<AppState>>, Path(network): Path<String>) -> Response {
     let Some(cache) = state.network(&network) else {
         return api_error(StatusCode::NOT_FOUND, "no such network");
@@ -187,8 +187,7 @@ async fn crawl(State(state): State<Arc<AppState>>, Path(network): Path<String>) 
         Some(snapshot) => {
             let mut response = Json(json!({
                 "network": snapshot.network,
-                "stale": snapshot.stale,
-                "crawl": snapshot.crawl,
+                "crawl": snapshot.crawl_served(),
             }))
             .into_response();
             response.headers_mut().insert(

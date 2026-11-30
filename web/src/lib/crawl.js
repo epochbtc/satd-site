@@ -3,7 +3,7 @@
 // crawl-vectors.json holds cases both are tested against, so a page reads
 // the same before and after its script runs.
 
-import { count, duration, clock, percent, bar } from './format.js';
+import { count, duration, datetime, percent, bar } from './format.js';
 
 /**
  * @typedef {'unsupported' | 'off' | 'held' | 'stopped' | 'running'} CrawlState
@@ -11,6 +11,7 @@ import { count, duration, clock, percent, bar } from './format.js';
  *
  * @typedef {object} Crawl  what /api/v1/{network}/network serves as `crawl`
  * @property {number} fetched_at
+ * @property {boolean} stale  the counts are from `fetched_at`: the node did not answer since
  * @property {CrawlState} state
  * @property {HeldBy[]} held_by
  * @property {number} liveness_secs
@@ -78,8 +79,9 @@ export function crawlSlots(c) {
 	const total = c.reachable.total;
 	out.crawl =
 		c.state === 'running' ? (total === 0 ? 'starting' : 'counting') : c.state;
+	out.crawl_fresh = c.stale ? 'stale' : 'live';
 	out.crawl_held = heldBy(c.held_by);
-	out.crawl_fetched = clock(c.fetched_at);
+	out.crawl_fetched = datetime(c.fetched_at);
 	out.crawl_window = duration(c.liveness_secs);
 	out.mismatches = count(c.mismatches);
 	out.reach_total = count(total);

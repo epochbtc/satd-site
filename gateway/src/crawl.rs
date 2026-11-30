@@ -100,6 +100,9 @@ impl Families {
 pub struct Crawl {
     /// When the node last answered `getcrawlinfo`, Unix seconds.
     pub fetched_at: u64,
+    /// The node did not answer `getcrawlinfo` at its last ask, or did not
+    /// answer at all: these counts are from `fetched_at`.
+    pub stale: bool,
     pub state: CrawlState,
     pub held_by: Vec<HeldBy>,
     /// The window an address counts as reachable in, seconds.
@@ -150,6 +153,7 @@ impl Crawl {
     pub fn unsupported(fetched_at: u64) -> Self {
         Self {
             fetched_at,
+            stale: false,
             state: CrawlState::Unsupported,
             held_by: Vec::new(),
             liveness_secs: 0,
@@ -220,23 +224,26 @@ impl Crawl {
         };
 
         let mut families = Families::default();
+        // The node's counts are added up here, and saturate: they come from
+        // outside, and a sum must not wrap or panic whatever it says.
         for (family, n) in counts(object(info, "families")?, "families")? {
-            *families.named_mut(&family) += n;
+            let slot = families.named_mut(&family);
+            *slot = slot.saturating_add(n);
         }
+        let total = |of: &str| -> Result<u64, NodeError> {
+            Ok(counts(object(info, of)?, of)?
+                .iter()
+                .fold(0u64, |sum, (_, n)| sum.saturating_add(*n)))
+        };
         // Per claimed family on the node; one total each here.
-        families.claimed = counts(object(info, "claimed")?, "claimed")?
-            .iter()
-            .map(|(_, n)| n)
-            .sum();
-        families.fake = counts(object(info, "fake")?, "fake")?
-            .iter()
-            .map(|(_, n)| n)
-            .sum();
+        families.claimed = total("claimed")?;
+        families.fake = total("fake")?;
         let closed = Value::Object(object(info, "closed_early")?.clone());
         families.closed_early = count_at(&closed, "count", "closed_early.count")?;
 
         Ok(Self {
             fetched_at,
+            stale: false,
             state,
             held_by,
             liveness_secs,
@@ -376,5 +383,15 @@ pub(crate) mod tests {
         let mut i = info();
         i.as_object_mut().unwrap().remove("mismatches");
         assert!(Crawl::project(&i, 7).is_err());
+    }
+
+    #[test]
+    fn sums_of_the_nodes_counts_saturate() {
+        let mut i = info();
+        i["families"] = json!({"x": {"count": u64::MAX}, "y": {"count": u64::MAX}});
+        i["claimed"] = json!({"core": {"count": u64::MAX}, "btcd": {"count": 2}});
+        let crawl = Crawl::project(&i, 7).unwrap();
+        assert_eq!(crawl.families.other, u64::MAX);
+        assert_eq!(crawl.families.claimed, u64::MAX);
     }
 }

@@ -147,9 +147,8 @@ export function follow(network) {
 }
 
 /**
- * Keep one network's crawl counts current while the page is visible. The
- * snapshot's `stale` comes with them, so a page can follow the crawl alone.
- * Returns a function that stops it.
+ * Keep one network's crawl counts current while the page is visible. They
+ * carry their own `stale`. Returns a function that stops it.
  * @param {string} network
  */
 export function followCrawl(network) {
@@ -157,10 +156,6 @@ export function followCrawl(network) {
 		`/api/v1/${network}/network`,
 		CRAWL_POLL_MS,
 		site.crawl[network]?.fetched_at,
-		(answer) => {
-			site.crawl[network] = answer.crawl;
-			const status = site.status[network];
-			if (status) status.stale = answer.stale;
-		}
+		(answer) => (site.crawl[network] = answer.crawl)
 	);
 }

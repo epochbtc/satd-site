@@ -1,14 +1,13 @@
 <script>
 	import { page } from '$app/state';
 	import { slot } from '#lib/slot.js';
-	import { site, statusSlots, followCrawl } from '#lib/site.svelte.js';
+	import { site, followCrawl } from '#lib/site.svelte.js';
 	import { crawlSlots } from '#lib/crawl.js';
 	import { networkName } from '#lib/format.js';
 	import Shares from '#lib/Shares.svelte';
 
 	const net = $derived(page.params.net ?? 'main');
 	const name = $derived(networkName(net));
-	const s = $derived(/** @type {Record<string, string | undefined>} */ (statusSlots(site.status[net])));
 	const c = $derived(/** @type {Record<string, string | undefined>} */ (crawlSlots(site.crawl[net])));
 	const cli = $derived(net === 'main' ? 'sat-cli' : `sat-cli -${net}`);
 	const home = $derived(net === 'main' ? '' : `/${net}`);
@@ -104,7 +103,7 @@
 <article
 	class="flow"
 	data-crawl={slot('crawl', c.crawl)}
-	data-fresh={slot('fresh', s.fresh)}
+	data-crawl-fresh={slot('crawl_fresh', c.crawl_fresh)}
 >
 	<h1>The {name} network</h1>
 
@@ -127,7 +126,7 @@
 		</p>
 
 		<p class="if-stale">
-			The node did not answer the last request. These counts are from {slot(
+			The node did not answer the last request for these counts. They are from {slot(
 				'crawl_fetched',
 				c.crawl_fetched
 			)}.
@@ -214,7 +213,7 @@
 		margin-bottom: 0.5rem;
 	}
 
-	/* The gateway sets data-crawl and data-fresh; every sentence is in the
+	/* The gateway sets data-crawl and data-crawl-fresh; every sentence is in the
 	   page and these show the one that is true. */
 	[data-crawl] :is(
 			.if-none,
@@ -239,10 +238,10 @@
 	[data-crawl='counting'] .if-counting {
 		display: block;
 	}
-	[data-fresh='stale']:not([data-crawl='none']) .if-stale {
+	[data-crawl-fresh='stale']:not([data-crawl='none']) .if-stale {
 		display: block;
 	}
-	[data-fresh='stale'] .lede .num {
+	[data-crawl-fresh='stale'] .lede .num {
 		color: var(--ink-faint);
 	}
 

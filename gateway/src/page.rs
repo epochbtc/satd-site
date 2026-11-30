@@ -49,6 +49,7 @@ const SLOTS: &[&str] = &[
     // The crawl (`crate::crawl`): its state, and for each count its share
     // of the reachable total, as text (`_pct`) and as a bar's width (`_bar`).
     "crawl",
+    "crawl_fresh",
     "crawl_held",
     "crawl_fetched",
     "crawl_window",
@@ -309,7 +310,7 @@ pub struct Embedded<'a> {
     pub methods: Vec<&'static str>,
     pub status: Option<&'a Snapshot>,
     /// The crawl's counts: `/api/v1/{network}/network`'s `crawl`.
-    pub crawl: Option<&'a Crawl>,
+    pub crawl: Option<Crawl>,
 }
 
 impl<'a> Embedded<'a> {
@@ -325,7 +326,7 @@ impl<'a> Embedded<'a> {
             site,
             methods: methods(),
             status,
-            crawl: status.map(|s| &s.crawl),
+            crawl: status.and_then(Snapshot::crawl_served),
         }
     }
 }
@@ -366,7 +367,7 @@ impl Values {
             "crawler_ua",
             crawler_user_agent(embedded.status.map(|s| s.node.user_agent.as_str())),
         );
-        match embedded.crawl {
+        match &embedded.crawl {
             None => set("crawl", "none".into()),
             Some(c) => crawl_values(c, &mut set),
         }
@@ -418,8 +419,9 @@ fn crawl_values(c: &Crawl, set: &mut impl FnMut(&'static str, String)) {
         CrawlState::Running => "counting",
     };
     set("crawl", state.into());
+    set("crawl_fresh", if c.stale { "stale" } else { "live" }.into());
     set("crawl_held", held_by(&c.held_by));
-    set("crawl_fetched", clock(c.fetched_at));
+    set("crawl_fetched", datetime(c.fetched_at));
     set("crawl_window", duration(c.liveness_secs));
     set("mismatches", count(c.mismatches));
     let total = c.reachable.total;
@@ -554,6 +556,21 @@ pub fn percent(n: u64, total: u64) -> String {
     }
 }
 
+/// A Unix time as `YYYY-MM-DD HH:MM UTC`.
+pub fn datetime(unix: u64) -> String {
+    // Days to a civil date (Howard Hinnant's `civil_from_days`).
+    let z = (unix / 86_400) as i64 + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02} {}", clock(unix))
+}
+
 /// `n`'s share of `total` as an SVG length for a bar: as `percent`, but a
 /// share under a tenth of a percent is `0.1%`, so a count that is there
 /// is drawn, and every value is a length.
@@ -611,7 +628,8 @@ mod tests {
 
     fn snapshot(stale: bool, ibd: bool) -> Snapshot {
         Snapshot {
-            crawl: Crawl::project(&crate::crawl::tests::info(), 1_795_000_000).unwrap(),
+            crawl: Some(Crawl::project(&crate::crawl::tests::info(), 1_795_000_000).unwrap()),
+            crawl_asked_at: 1_795_000_000,
             network: "main".into(),
             fetched_at: 1_795_000_000,
             stale,
@@ -658,6 +676,9 @@ mod tests {
         }
         for (n, want) in cases("clock") {
             assert_eq!(clock(n), want, "clock({n})");
+        }
+        for (n, want) in cases("datetime") {
+            assert_eq!(datetime(n), want, "datetime({n})");
         }
         for case in vectors["percent"].as_array().unwrap() {
             let (n, total) = (case[0].as_u64().unwrap(), case[1].as_u64().unwrap());
@@ -847,22 +868,33 @@ mod tests {
         assert_eq!(v.text("crawler_ua"), Some("/satd:0.8.0(crawler)/"));
         assert_eq!(v.text("has_crawler_addresses"), Some("no"));
 
-        s.crawl.reachable = Default::default();
+        let c = s.crawl.as_mut().unwrap();
+        c.reachable = Default::default();
         let v = Values::new(&embedded(&site, Some(&s)));
         assert_eq!(v.text("crawl"), Some("starting"));
         assert_eq!(v.text("tr_v2_only_pct"), Some("0%"));
 
-        s.crawl.state = CrawlState::Held;
-        s.crawl.held_by = vec![HeldBy::InitialBlockDownload, HeldBy::NetworkInactive];
+        let c = s.crawl.as_mut().unwrap();
+        c.state = CrawlState::Held;
+        c.held_by = vec![HeldBy::InitialBlockDownload, HeldBy::NetworkInactive];
         let v = Values::new(&embedded(&site, Some(&s)));
         assert_eq!(v.text("crawl"), Some("held"));
         assert_eq!(
             v.text("crawl_held"),
             Some("the node is still syncing the chain, and the node's networking is switched off")
         );
-        s.crawl = Crawl::unsupported(0);
+        s.crawl = Some(Crawl::unsupported(0));
         let v = Values::new(&embedded(&site, Some(&s)));
         assert_eq!(v.text("crawl"), Some("unsupported"));
+        assert_eq!(v.text("crawl_fresh"), Some("live"));
+        // The node did not answer the latest poll: its counts are stale too.
+        s.stale = true;
+        let v = Values::new(&embedded(&site, Some(&s)));
+        assert_eq!(v.text("crawl_fresh"), Some("stale"));
+        // Answered, but no crawl yet.
+        s.crawl = None;
+        let v = Values::new(&embedded(&site, Some(&s)));
+        assert_eq!(v.text("crawl"), Some("none"));
     }
 
     /// The gateway's words for a crawl are the frontend's
@@ -882,7 +914,7 @@ mod tests {
                 "{name}"
             );
             let mut s = snapshot(false, false);
-            s.crawl = crawl;
+            s.crawl = Some(crawl);
             let v = Values::new(&embedded(&site, Some(&s)));
             for (slot, want) in case["slots"].as_object().unwrap() {
                 assert_eq!(v.text(slot), want.as_str(), "{name}: {slot}");

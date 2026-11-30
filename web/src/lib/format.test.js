@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { count, counted, duration, clock, percent, bar } from './format.js';
+import { count, counted, duration, clock, datetime, percent, bar } from './format.js';
 
 const vectors = JSON.parse(readFileSync(new URL('./format-vectors.json', import.meta.url), 'utf8'));
 
@@ -10,7 +10,8 @@ const formatters = {
 	count,
 	peers: (n) => counted(n, 'peer', 'peers'),
 	duration,
-	clock
+	clock,
+	datetime
 };
 
 test('percent matches the shared vectors', () => {
