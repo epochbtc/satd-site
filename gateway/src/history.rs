@@ -19,7 +19,7 @@
 //! the way out, so what is served is only ever what the check passes.
 
 use std::path::{Path, PathBuf};
-use std::sync::RwLock;
+use std::sync::{Arc, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -28,6 +28,7 @@ use serde_json::{Map, Value, json};
 use crate::breakdown::{Breakdown, user_agent_name};
 use crate::crawl::{FAMILIES, Families, Reachable, Transport};
 use crate::node::{ExportClient, NodeError};
+use crate::nodes::NodeIndex;
 
 /// Why one export was not kept: the node's answer, or the export itself.
 #[derive(Debug, thiserror::Error)]
@@ -119,12 +120,12 @@ fn refuse(why: &'static str) -> Refused {
 
 /// A keyed export lists a clearnet node by its ID: the first 16 bytes of an
 /// HMAC, in lower-case hex.
-fn is_node_id(key: &str) -> bool {
+pub fn is_node_id(key: &str) -> bool {
     key.len() == 32 && key.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 /// An onion is listed by its v3 host, with `:port` when not the network's.
-fn is_onion(key: &str) -> bool {
+pub fn is_onion(key: &str) -> bool {
     let (host, port) = match key.split_once(':') {
         Some((h, p)) => (h, Some(p)),
         None => (key, None),
@@ -350,29 +351,48 @@ pub fn aggregate(projected: &Value, t: u64) -> Point {
             add(&mut p.mismatches);
         }
         let f = &mut p.families;
-        let fingerprint = s["fingerprint"].as_str().unwrap_or("");
-        if fingerprint == "closed-early" {
-            add(&mut f.closed_early);
-        } else if fingerprint.starts_with("fake/") {
-            add(&mut f.fake);
-        } else if let Some(family) = s["family"].as_str() {
-            match family {
-                "core" => add(&mut f.core),
-                "satd" => add(&mut f.satd),
-                "rbitcoin" => add(&mut f.rbitcoin),
-                "btcd" => add(&mut f.btcd),
-                "bcoin" => add(&mut f.bcoin),
-                "libbitcoin" => add(&mut f.libbitcoin),
-                _ => add(&mut f.other),
-            }
-        } else if s["confidence"] == "claimed" {
-            add(&mut f.claimed);
-        } else {
-            add(&mut f.unknown);
-        }
+        add(match family_class(s) {
+            "closed_early" => &mut f.closed_early,
+            "fake" => &mut f.fake,
+            "core" => &mut f.core,
+            "satd" => &mut f.satd,
+            "rbitcoin" => &mut f.rbitcoin,
+            "btcd" => &mut f.btcd,
+            "bcoin" => &mut f.bcoin,
+            "libbitcoin" => &mut f.libbitcoin,
+            "other" => &mut f.other,
+            "claimed" => &mut f.claimed,
+            _ => &mut f.unknown,
+        });
     }
     debug_assert_eq!(FAMILIES.len(), 6);
     p
+}
+
+/// How the survey classes one node of a projected export, from its satd
+/// fields: closed early, fake, a named implementation, `other`, claimed
+/// only, or unknown. The counts and the node explorer use the same.
+pub fn family_class(s: &Value) -> &'static str {
+    let fingerprint = s["fingerprint"].as_str().unwrap_or("");
+    if fingerprint == "closed-early" {
+        "closed_early"
+    } else if fingerprint.starts_with("fake/") {
+        "fake"
+    } else if let Some(family) = s["family"].as_str() {
+        match family {
+            "core" => "core",
+            "satd" => "satd",
+            "rbitcoin" => "rbitcoin",
+            "btcd" => "btcd",
+            "bcoin" => "bcoin",
+            "libbitcoin" => "libbitcoin",
+            _ => "other",
+        }
+    } else if s["confidence"] == "claimed" {
+        "claimed"
+    } else {
+        "unknown"
+    }
 }
 
 /// Which of `times` (ascending, Unix seconds) are kept at `now`: all of the
@@ -423,6 +443,8 @@ pub struct History {
     breakdown: RwLock<Option<Breakdown>>,
     /// Each kept export file's size, by its timestamp.
     sizes: RwLock<std::collections::BTreeMap<u64, u64>>,
+    /// The node explorer's index of the kept exports, also `nodes.json.gz`.
+    nodes: RwLock<Arc<NodeIndex>>,
 }
 
 fn io(path: &Path) -> impl FnOnce(std::io::Error) -> HistoryError + '_ {
@@ -461,6 +483,7 @@ impl History {
             ready: std::sync::atomic::AtomicBool::new(false),
             breakdown: RwLock::new(None),
             sizes: RwLock::new(std::collections::BTreeMap::new()),
+            nodes: RwLock::new(Arc::new(NodeIndex::default())),
         })
     }
 
@@ -584,8 +607,81 @@ impl History {
             self.write_series(&self.points())?;
         }
         self.read_breakdown();
+        self.read_nodes();
         self.ready.store(true, std::sync::atomic::Ordering::Release);
         Ok(())
+    }
+
+    /// The node explorer's index: `nodes.json.gz` if it covers exactly the
+    /// kept exports, else built again from the kept files, oldest first.
+    /// Best effort: a file that cannot be read leaves its export out of the
+    /// histories, and is logged.
+    fn read_nodes(&self) {
+        let times: Vec<u64> = self.points().iter().map(|p| p.t).collect();
+        let path = self.dir.join("nodes.json.gz");
+        let stored = std::fs::File::open(&path)
+            .ok()
+            .and_then(|f| {
+                serde_json::from_reader::<_, NodeIndex>(flate2::read::GzDecoder::new(f)).ok()
+            })
+            .filter(|index| index.times == times);
+        let index = match stored {
+            Some(index) => index,
+            None => {
+                let mut index = NodeIndex::default();
+                for &t in &times {
+                    let projected = std::fs::File::open(self.export_path(t))
+                        .ok()
+                        .and_then(|f| {
+                            serde_json::from_reader::<_, Value>(flate2::read::GzDecoder::new(f))
+                                .ok()
+                        })
+                        .and_then(|export| check(&export).ok())
+                        .map(|(projected, _)| projected);
+                    match projected {
+                        Some(projected) => index.add(&projected, t),
+                        None => tracing::warn!(
+                            network = %self.network, file = %format!("{t}.json.gz"),
+                            "export left out of the node histories: it does not read"
+                        ),
+                    }
+                }
+                // An export left out is not covered, so the index is built
+                // again at the next start; until then it is what could be read.
+                if let Err(e) = self.write_nodes(&index) {
+                    tracing::warn!(network = %self.network, error = %e, "nodes.json.gz not written");
+                }
+                index
+            }
+        };
+        *self
+            .nodes
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Arc::new(index);
+    }
+
+    fn write_nodes(&self, index: &NodeIndex) -> Result<(), HistoryError> {
+        let path = self.dir.join("nodes.json.gz");
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        serde_json::to_writer(&mut gz, index).map_err(|source| HistoryError::Json {
+            path: path.clone(),
+            source,
+        })?;
+        let bytes = gz.finish().map_err(io(&path))?;
+        write_atomic(&path, &bytes)
+    }
+
+    /// The node explorer's index, once the history is kept.
+    pub fn nodes(&self) -> Option<Arc<NodeIndex>> {
+        if !self.is_kept() {
+            return None;
+        }
+        Some(
+            self.nodes
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone(),
+        )
     }
 
     /// The latest export's breakdown: `breakdown.json` if it is that
@@ -704,6 +800,7 @@ impl History {
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut next = points.clone();
+        let point_t = point.t;
         next.push(point);
         let times: Vec<u64> = next.iter().map(|p| p.t).collect();
         let keep = kept(&times, now);
@@ -725,6 +822,24 @@ impl History {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(breakdown);
         *points = next;
         drop(points);
+        // The explorer's index: the new export added and the retention
+        // applied, built aside and swapped in. Its file is best effort, as
+        // the breakdown's is: one not written is built again on start.
+        let mut index = (*self
+            .nodes
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone())
+        .clone();
+        index.add(&projected, point_t);
+        index.retain(&keep);
+        if let Err(e) = self.write_nodes(&index) {
+            tracing::warn!(network = %self.network, error = %e, "nodes.json.gz not written");
+        }
+        *self
+            .nodes
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Arc::new(index);
         // Sizes of exports no longer kept; one left a moment longer is
         // never listed, since the archive lists the points.
         self.sizes

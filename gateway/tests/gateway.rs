@@ -987,6 +987,7 @@ async fn the_built_frontend_is_filled_in_on_every_page() {
         "/regtest/network/networks",
         "/regtest/network/archive",
         "/regtest/network/api",
+        "/regtest/network/nodes",
         "/nope",
     ] {
         let (status, _, body) = get(gw.addr, path).await;
@@ -1265,6 +1266,9 @@ async fn no_survey_route_carries_a_planted_address() {
         "/api/v1/regtest/network/history",
         "/api/v1/regtest/network/breakdown",
         "/api/v1/regtest/network/snapshots",
+        "/api/v1/regtest/network/nodes",
+        "/api/v1/regtest/network/nodes?network=ipv4",
+        "/api/v1/regtest/network/nodes?ua=Satoshi&page=2",
     ]
     .iter()
     .map(|r| (*r).to_owned())
@@ -1274,6 +1278,31 @@ async fn no_survey_route_carries_a_planted_address() {
     assert_eq!(list["count"], 1, "the planted exports were not kept");
     for entry in list["results"].as_array().unwrap() {
         routes.push(entry["url"].as_str().unwrap().to_owned());
+    }
+    // Every node the explorer lists, by its JSON and, with a build, its page.
+    let (_, _, nodes) = get(gw.addr, "/api/v1/regtest/network/nodes").await;
+    let nodes: Value = serde_json::from_str(&nodes).unwrap();
+    let ids: Vec<String> = nodes["list"]["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| n["id"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(ids.len(), 3, "{nodes}");
+    for id in &ids {
+        routes.push(format!("/api/v1/regtest/network/nodes/{id}"));
+        if config.static_dir.is_some() {
+            routes.push(format!("/regtest/network/nodes/{id}"));
+        }
+    }
+    // The address itself is no node's name: a miss, and not echoed.
+    for path in [
+        format!("/api/v1/regtest/network/nodes/{PLANTED}"),
+        format!("/api/v1/regtest/network/nodes/{address}"),
+    ] {
+        let (status, _, body) = get(gw.addr, &path).await;
+        assert_eq!(status, 404, "{path}");
+        assert!(!body.contains(address), "{path}: {body}");
     }
     if config.static_dir.is_some() {
         for page in [
@@ -1286,6 +1315,8 @@ async fn no_survey_route_carries_a_planted_address() {
             "/network/networks",
             "/network/archive",
             "/network/api",
+            "/network/nodes",
+            "/network/nodes?network=ipv4",
         ] {
             routes.push(format!("/regtest{page}"));
         }
@@ -1306,5 +1337,96 @@ async fn no_survey_route_carries_a_planted_address() {
     for entry in std::fs::read_dir(dir.path().join("data/regtest/exports")).unwrap() {
         let bytes = std::fs::read(entry.unwrap().path()).unwrap();
         assert!(!gunzip(&bytes).contains(address));
+    }
+}
+
+/// The node explorer: each node's JSON has the fields its row in the keyed
+/// export has, an onion is found by its address, and the list filters.
+#[tokio::test]
+async fn a_nodes_page_has_its_rows_fields_and_an_onion_is_found_by_its_address() {
+    let (_node, node_addr) = fake_node().await;
+    let dir = tempfile::tempdir().unwrap();
+    let mut config = with_history(node_addr, dir.path());
+    let build = std::env::var_os("SATD_SITE_WEB_BUILD");
+    if let Some(build) = &build {
+        config.static_dir = Some(build.into());
+    }
+    let gw = satd_site::start(&config).await.unwrap();
+    wait_for(gw.addr, "/api/v1/regtest/network/nodes", |_, b| {
+        b.contains("\"matched\":3")
+    })
+    .await;
+    let export = keyed_export(false);
+    for (id, row) in export["nodes"].as_object().unwrap() {
+        let (status, _, body) = get(gw.addr, &format!("/api/v1/regtest/network/nodes/{id}")).await;
+        assert_eq!(status, 200, "{id}: {body}");
+        let v: Value = serde_json::from_str(&body).unwrap();
+        let got = &v["node"]["current"];
+        let s = &row[13];
+        assert_eq!(got["id"], json!(id));
+        assert_eq!(got["protocol_version"], row[0]);
+        assert_eq!(got["user_agent"], row[1]);
+        assert_eq!(got["services"], row[3]);
+        assert_eq!(got["height"], row[4]);
+        assert_eq!(got["asn"], row[11]);
+        assert_eq!(got["network"], s["network"]);
+        assert_eq!(got["port"], s["port"]);
+        assert_eq!(got["transport"], s["transport"]);
+        assert_eq!(got["v2_advertised"], s["v2_advertised"]);
+        assert_eq!(got["implementation"], s["family"]);
+        assert_eq!(got["confidence"], s["confidence"]);
+        assert_eq!(got["last_seen"], s["last_seen"]);
+        // Listed in the one kept export.
+        assert_eq!(v["node"]["seen_in"], 1);
+        assert_eq!(v["node"]["history"][0]["seen"], true);
+    }
+    let onion = "pg6mmjiyjmcrsslvykfwnntlaru7p5svn6y2ymmju6nubxndf4pscryd.onion";
+    let (_, _, list) = get(gw.addr, "/api/v1/regtest/network/nodes?network=onion").await;
+    let list: Value = serde_json::from_str(&list).unwrap();
+    assert_eq!(list["list"]["matched"], 1);
+    assert_eq!(list["list"]["nodes"][0]["id"], onion);
+    assert_eq!(list["list"]["filters"]["network"], "onion");
+    // Not a node's name, or a name no kept export lists: a 404.
+    for id in ["nope", "0123456789abcdef0123456789abcdef", "x.onion"] {
+        let (status, _, _) = get(gw.addr, &format!("/api/v1/regtest/network/nodes/{id}")).await;
+        assert_eq!(status, 404, "{id}");
+    }
+    let Some(_) = build else {
+        eprintln!("SATD_SITE_WEB_BUILD is not set; the pages were not checked");
+        return;
+    };
+    // The onion's page, by its address, with its fields in the HTML.
+    let (status, _, page) = get(gw.addr, &format!("/regtest/network/nodes/{onion}")).await;
+    assert_eq!(status, 200, "{page}");
+    assert!(page.contains(r#"data-nd="current""#), "{page}");
+    assert!(page.contains("Tor onion"), "{page}");
+    assert!(page.contains("/Satoshi:32.1.0/"), "{page}");
+    assert!(page.contains("satd (high)"), "{page}");
+    assert!(!page.contains("__SATD_"), "{page}");
+    assert_eq!(embedded(&page).await["node"]["id"], onion);
+    // The list's rows are in its page, filtered by its query, script or not.
+    let (_, _, listed) = get(gw.addr, "/regtest/network/nodes?network=ipv6").await;
+    assert!(listed.contains(r#"data-nl="ready""#), "{listed}");
+    assert!(
+        listed.contains("ffeeddccbbaa99887766554433221100"),
+        "{listed}"
+    );
+    assert!(
+        !listed.contains("00112233445566778899aabbccddeeff"),
+        "{listed}"
+    );
+    assert!(
+        listed.contains(r#"<option value="ipv6" selected>"#),
+        "{listed}"
+    );
+    // A name that is not a node's, and the built page at its own name.
+    for path in [
+        "/regtest/network/nodes/node",
+        "/regtest/network/nodes/nope",
+        "/regtest/network/nodes/0123456789abcdef0123456789abcdef",
+    ] {
+        let (status, _, body) = get(gw.addr, path).await;
+        assert_eq!(status, 404, "{path}");
+        assert!(!body.contains("__SATD_"), "{path}");
     }
 }

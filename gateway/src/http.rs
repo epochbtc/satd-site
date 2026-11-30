@@ -11,7 +11,10 @@
 //! | `GET /api/v1/{network}/network/breakdown` | the latest kept export's breakdown ([`crate::breakdown`]) |
 //! | `GET /api/v1/{network}/network/snapshots` | the kept exports, newest first, in Bitnodes' list shape |
 //! | `GET /api/v1/{network}/network/snapshots/{timestamp}` | one kept export, checked again as it is read ([`crate::history`]) |
+//! | `GET /api/v1/{network}/network/nodes` | one page of the latest kept export's nodes, filtered ([`crate::nodes`]) |
+//! | `GET /api/v1/{network}/network/nodes/{id}` | one node by its ID or onion, and its history across the kept exports |
 //! | `GET /`, `/about`, `/signet`, `/signet/about`, ... | a page of the built frontend, filled in from the cache ([`crate::page`]) |
+//! | `GET /network/nodes/{id}`, `/signet/network/nodes/{id}`, ... | one node's page: the built page for nodes, filled in for that node |
 //! | `GET /_app/...` and other files | the built frontend's scripts, styles and images |
 //!
 //! Every `/api/` request and every page is charged to its client's bucket;
@@ -39,8 +42,10 @@ use tower::ServiceExt as _;
 use tower_http::services::ServeDir;
 
 use crate::config::SiteConfig;
+use crate::explorer;
 use crate::history::{History, HistoryError};
 use crate::limit::{ClientKey, Decision, RateLimiter};
+use crate::nodes::{Filters, valid_id};
 use crate::page::{self, Embedded, Pages, Values};
 use crate::status::StatusCache;
 
@@ -429,6 +434,70 @@ async fn snapshot(
     response
 }
 
+/// One page of the latest kept export's nodes, filtered as the query
+/// asks. `kept` is false, and the list empty, when this gateway keeps no
+/// history for the network.
+async fn nodes(
+    State(state): State<Arc<AppState>>,
+    Path(network): Path<String>,
+    uri: Uri,
+) -> Response {
+    if state.network(&network).is_none() {
+        return api_error(StatusCode::NOT_FOUND, "no such network");
+    }
+    let filters = Filters::parse(uri.query().unwrap_or(""));
+    let index = state.history(&network).and_then(|h| h.nodes());
+    let list = index.as_ref().map(|i| i.list(&filters));
+    let mut response = Json(json!({
+        "network": network,
+        "kept": index.is_some(),
+        "list": list,
+    }))
+    .into_response();
+    response.headers_mut().insert(
+        CACHE_CONTROL,
+        HeaderValue::from_static("public, max-age=300"),
+    );
+    response
+}
+
+/// One node, by the ID or onion a keyed export lists it under, and its
+/// history. Anything that is not such a name is a 404 and is not echoed.
+async fn node(
+    State(state): State<Arc<AppState>>,
+    Path((network, id)): Path<(String, String)>,
+) -> Response {
+    if state.network(&network).is_none() {
+        return api_error(StatusCode::NOT_FOUND, "no such network");
+    }
+    if !valid_id(&id) {
+        return api_error(StatusCode::NOT_FOUND, "no such node");
+    }
+    let Some(view) = state
+        .history(&network)
+        .and_then(|h| h.nodes())
+        .and_then(|i| i.node(&id))
+    else {
+        return api_error(StatusCode::NOT_FOUND, "no such node");
+    };
+    let mut response = Json(json!({"network": network, "node": view})).into_response();
+    response.headers_mut().insert(
+        CACHE_CONTROL,
+        HeaderValue::from_static("public, max-age=300"),
+    );
+    response
+}
+
+/// The page name of one node's page, and the node: `network/nodes/<id>`
+/// with a valid ID. The built page for it is [`NODE_PAGE`].
+fn node_page(page: &str) -> Option<&str> {
+    page.strip_prefix("network/nodes/")
+        .filter(|id| !id.contains('/'))
+}
+
+/// The built page every node's page is filled from.
+pub const NODE_PAGE: &str = "network/nodes/node";
+
 async fn api_not_found() -> Response {
     api_error(StatusCode::NOT_FOUND, "no such endpoint")
 }
@@ -453,11 +522,28 @@ fn html_response(status: StatusCode, html: String) -> Response {
     response
 }
 
+/// What a page view asks of the explorer: the list's query, or a node.
+#[derive(Debug, Clone, Copy, Default)]
+struct Ask<'a> {
+    query: Option<&'a str>,
+    node: Option<&'a str>,
+}
+
 fn render(
     state: &AppState,
     template: &page::Template,
     network: &str,
     status: StatusCode,
+) -> Response {
+    render_asked(state, template, network, status, Ask::default())
+}
+
+fn render_asked(
+    state: &AppState,
+    template: &page::Template,
+    network: &str,
+    status: StatusCode,
+    ask: Ask<'_>,
 ) -> Response {
     let snapshot = state.network(network).and_then(|c| c.get());
     let mut embedded = Embedded::new(
@@ -477,6 +563,23 @@ fn render(
                 .map(|h| h.archive())
                 .unwrap_or_default(),
         );
+    }
+    // Only the node explorer's pages carry a list or a node.
+    if template.uses(explorer::NODE_ROWS) {
+        let filters = Filters::parse(ask.query.unwrap_or(""));
+        embedded.nodes = state
+            .history(network)
+            .and_then(|h| h.nodes())
+            .map(|i| i.list(&filters));
+        embedded.filters = filters;
+    }
+    if template.uses(explorer::NODE_HISTORY) {
+        embedded.node = ask.node.and_then(|id| {
+            state
+                .history(network)
+                .and_then(|h| h.nodes())
+                .and_then(|i| i.node(id))
+        });
     }
     html_response(status, template.render(&Values::new(&embedded)))
 }
@@ -561,6 +664,44 @@ async fn frontend(
         return api_not_found().await;
     }
 
+    // One node's page: the built page for nodes, filled in for that node.
+    // The built page itself is not served at its own name, and a name that
+    // is not a node's is a miss like any other.
+    {
+        let (network, page_name) = page::split_network(path);
+        if let Some(id) = node_page(page_name) {
+            if let Some(limited) = over_limit(&state, peer, request.headers()) {
+                return limited;
+            }
+            let built = frontend.pages.get(&page::page_path(network, NODE_PAGE));
+            let (Some(template), true, Some(_)) = (built, valid_id(id), state.network(network))
+            else {
+                return not_found_page(&state, frontend, path);
+            };
+            let kept = state.history(network).is_some_and(|h| h.is_kept());
+            let known = state
+                .history(network)
+                .and_then(|h| h.nodes())
+                .is_some_and(|i| i.runs.contains_key(id));
+            // A node no kept export lists is a miss, said on its own page.
+            let status = if kept && !known {
+                StatusCode::NOT_FOUND
+            } else {
+                StatusCode::OK
+            };
+            return render_asked(
+                &state,
+                template,
+                network,
+                status,
+                Ask {
+                    query: None,
+                    node: Some(id),
+                },
+            );
+        }
+    }
+
     if frontend.pages.get(path).is_some() || path.to_ascii_lowercase().ends_with(".html") {
         if let Some(limited) = over_limit(&state, peer, request.headers()) {
             return limited;
@@ -580,7 +721,16 @@ async fn frontend(
                 _ => not_found_page(&state, frontend, path),
             };
         }
-        return render(&state, template, network, StatusCode::OK);
+        return render_asked(
+            &state,
+            template,
+            network,
+            StatusCode::OK,
+            Ask {
+                query: uri.query(),
+                node: None,
+            },
+        );
     }
 
     // Any other file of the build: a script, stylesheet or image. A
@@ -623,6 +773,8 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/{network}/network/breakdown", get(breakdown))
         .route("/{network}/network/snapshots", get(snapshots))
         .route("/{network}/network/snapshots/{timestamp}", get(snapshot))
+        .route("/{network}/network/nodes", get(nodes))
+        .route("/{network}/network/nodes/{id}", get(node))
         .fallback(api_not_found)
         .layer(middleware::from_fn_with_state(state.clone(), rate_limit));
 

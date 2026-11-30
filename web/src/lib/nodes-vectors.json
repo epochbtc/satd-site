@@ -1,0 +1,322 @@
+{
+	"lists": [
+		{
+			"network": "main",
+			"kept": true,
+			"list": {
+				"t": 1795046399,
+				"latest_height": 925113,
+				"total": 21000,
+				"matched": 250,
+				"page": 2,
+				"pages": 3,
+				"per_page": 100,
+				"filters": {
+					"network": "ipv4",
+					"ua": "Sat<b>&\"'",
+					"page": 2
+				},
+				"nodes": [
+					{
+						"id": "00112233445566778899aabbccddeeff",
+						"network": "ipv4",
+						"port": "default",
+						"protocol_version": 70016,
+						"user_agent": "/Satoshi:29.0.0/",
+						"height": 925113,
+						"services": 3081,
+						"transport": "v2_and_v1",
+						"v2_advertised": true,
+						"implementation": "core",
+						"confidence": "high",
+						"asn": "AS64496",
+						"last_seen": 1795046000
+					},
+					{
+						"id": "ffeeddccbbaa99887766554433221100",
+						"network": "ipv6",
+						"port": "default",
+						"protocol_version": null,
+						"user_agent": "/x<script>&\"y'/",
+						"height": null,
+						"services": 0,
+						"transport": null,
+						"v2_advertised": null,
+						"implementation": "fake",
+						"confidence": null,
+						"asn": "other",
+						"last_seen": null
+					},
+					{
+						"id": "pg6mmjiyjmcrsslvykfwnntlaru7p5svn6y2ymmju6nubxndf4pscryd.onion:18333",
+						"network": "onion",
+						"port": "other",
+						"protocol_version": 70016,
+						"user_agent": null,
+						"height": 925113,
+						"services": 4294969352,
+						"transport": "v1_only",
+						"v2_advertised": true,
+						"implementation": "other",
+						"confidence": "low",
+						"asn": null,
+						"last_seen": 1794783599
+					}
+				]
+			},
+			"rows": "<tr><th scope=\"row\"><a class=\"id\" href=\"/network/nodes/00112233445566778899aabbccddeeff\">00112233445566778899aabbccddeeff</a></th><td>IPv4</td><td>/Satoshi:29.0.0/</td><td class=\"num\">925,113</td><td>network, witness, limited, v2</td><td>v2 and v1</td><td>Bitcoin Core (high)</td><td>AS64496</td><td class=\"num\">6 minutes</td></tr><tr><th scope=\"row\"><a class=\"id\" href=\"/network/nodes/ffeeddccbbaa99887766554433221100\">ffeeddccbbaa99887766554433221100</a></th><td>IPv6</td><td>/x&lt;script&gt;&amp;&quot;y&#39;/</td><td class=\"num\">—</td><td>none</td><td>—</td><td>Not what they claim</td><td>Other</td><td class=\"num\">—</td></tr><tr><th scope=\"row\"><a class=\"id\" href=\"/network/nodes/pg6mmjiyjmcrsslvykfwnntlaru7p5svn6y2ymmju6nubxndf4pscryd.onion:18333\">pg6mmjiyjmcrsslvykfwnntlaru7p5svn6y2ymmju6nubxndf4pscryd.onion:18333</a></th><td>Tor onion</td><td>—</td><td class=\"num\">925,113</td><td>witness, v2</td><td>v1 only</td><td>Other (low)</td><td>—</td><td class=\"num\">3 days, 1 hour</td></tr>",
+			"filters": "<div class=\"field\"><label for=\"nf-network\">Network</label><select id=\"nf-network\" name=\"network\"><option value=\"\">Any</option><option value=\"ipv4\" selected>IPv4</option><option value=\"ipv6\">IPv6</option><option value=\"onion\">Tor onion</option></select></div><div class=\"field\"><label for=\"nf-ua\">User agent</label><input id=\"nf-ua\" name=\"ua\" type=\"search\" maxlength=\"80\" placeholder=\"Satoshi:29\" value=\"Sat&lt;b&gt;&amp;&quot;&#39;\"></div><div class=\"field\"><label for=\"nf-height\">Height</label><select id=\"nf-height\" name=\"height\"><option value=\"\">Any</option><option value=\"tip\">At the tip</option><option value=\"behind\">Behind</option><option value=\"unknown\">Not reported</option></select></div><div class=\"field\"><label for=\"nf-services\">Service</label><select id=\"nf-services\" name=\"services\"><option value=\"\">Any</option><option value=\"network\">network</option><option value=\"bloom\">bloom</option><option value=\"witness\">witness</option><option value=\"compact_filters\">filters</option><option value=\"network_limited\">limited</option><option value=\"p2p_v2\">v2</option></select></div><div class=\"field\"><label for=\"nf-transport\">Transport</label><select id=\"nf-transport\" name=\"transport\"><option value=\"\">Any</option><option value=\"v2_and_v1\">v2 and v1</option><option value=\"v2_only\">v2 only</option><option value=\"v2_unconfirmed\">v2, v1 unchecked</option><option value=\"v1_v2_untried\">v1, v2 not offered</option><option value=\"v1_only\">v1 only</option></select></div><div class=\"field\"><label for=\"nf-implementation\">Implementation</label><select id=\"nf-implementation\" name=\"implementation\"><option value=\"\">Any</option><option value=\"core\">Bitcoin Core</option><option value=\"satd\">satd</option><option value=\"rbitcoin\">rbitcoin</option><option value=\"btcd\">btcd</option><option value=\"bcoin\">bcoin</option><option value=\"libbitcoin\">libbitcoin</option><option value=\"other\">Other</option><option value=\"claimed\">Claimed only</option><option value=\"fake\">Not what they claim</option><option value=\"closed_early\">Closed early</option><option value=\"unknown\">Unknown</option></select></div><div class=\"field\"><label for=\"nf-asn\">Autonomous system</label><input id=\"nf-asn\" name=\"asn\" type=\"search\" maxlength=\"12\" placeholder=\"AS64496\" value=\"\"></div><div class=\"field\"><label for=\"nf-seen\">Last seen</label><select id=\"nf-seen\" name=\"seen\"><option value=\"\">Any</option><option value=\"1h\">Within an hour</option><option value=\"6h\">Within 6 hours</option><option value=\"24h\">Within a day</option></select></div>",
+			"pager": "<a rel=\"prev\" href=\"/network/nodes?network=ipv4&amp;ua=Sat%3Cb%3E%26%22%27\">Previous page</a><span>Page 2 of 3</span><a rel=\"next\" href=\"/network/nodes?network=ipv4&amp;ua=Sat%3Cb%3E%26%22%27&amp;page=3\">Next page</a>",
+			"slots": {
+				"nl_state": "ready",
+				"nl_total": "21,000",
+				"nl_matched": "250",
+				"nl_page": "2",
+				"nl_pages": "3",
+				"nl_when": "2026-11-18 23:59 UTC"
+			}
+		},
+		{
+			"network": "signet",
+			"kept": true,
+			"list": {
+				"t": 1795000000,
+				"latest_height": 290000,
+				"total": 40,
+				"matched": 0,
+				"page": 1,
+				"pages": 1,
+				"per_page": 100,
+				"filters": {
+					"implementation": "closed_early",
+					"asn": "AS1",
+					"height": "tip",
+					"services": "p2p_v2",
+					"transport": "v2_only",
+					"seen": "6h",
+					"page": 1
+				},
+				"nodes": []
+			},
+			"rows": "",
+			"filters": "<div class=\"field\"><label for=\"nf-network\">Network</label><select id=\"nf-network\" name=\"network\"><option value=\"\">Any</option><option value=\"ipv4\">IPv4</option><option value=\"ipv6\">IPv6</option><option value=\"onion\">Tor onion</option></select></div><div class=\"field\"><label for=\"nf-ua\">User agent</label><input id=\"nf-ua\" name=\"ua\" type=\"search\" maxlength=\"80\" placeholder=\"Satoshi:29\" value=\"\"></div><div class=\"field\"><label for=\"nf-height\">Height</label><select id=\"nf-height\" name=\"height\"><option value=\"\">Any</option><option value=\"tip\" selected>At the tip</option><option value=\"behind\">Behind</option><option value=\"unknown\">Not reported</option></select></div><div class=\"field\"><label for=\"nf-services\">Service</label><select id=\"nf-services\" name=\"services\"><option value=\"\">Any</option><option value=\"network\">network</option><option value=\"bloom\">bloom</option><option value=\"witness\">witness</option><option value=\"compact_filters\">filters</option><option value=\"network_limited\">limited</option><option value=\"p2p_v2\" selected>v2</option></select></div><div class=\"field\"><label for=\"nf-transport\">Transport</label><select id=\"nf-transport\" name=\"transport\"><option value=\"\">Any</option><option value=\"v2_and_v1\">v2 and v1</option><option value=\"v2_only\" selected>v2 only</option><option value=\"v2_unconfirmed\">v2, v1 unchecked</option><option value=\"v1_v2_untried\">v1, v2 not offered</option><option value=\"v1_only\">v1 only</option></select></div><div class=\"field\"><label for=\"nf-implementation\">Implementation</label><select id=\"nf-implementation\" name=\"implementation\"><option value=\"\">Any</option><option value=\"core\">Bitcoin Core</option><option value=\"satd\">satd</option><option value=\"rbitcoin\">rbitcoin</option><option value=\"btcd\">btcd</option><option value=\"bcoin\">bcoin</option><option value=\"libbitcoin\">libbitcoin</option><option value=\"other\">Other</option><option value=\"claimed\">Claimed only</option><option value=\"fake\">Not what they claim</option><option value=\"closed_early\" selected>Closed early</option><option value=\"unknown\">Unknown</option></select></div><div class=\"field\"><label for=\"nf-asn\">Autonomous system</label><input id=\"nf-asn\" name=\"asn\" type=\"search\" maxlength=\"12\" placeholder=\"AS64496\" value=\"AS1\"></div><div class=\"field\"><label for=\"nf-seen\">Last seen</label><select id=\"nf-seen\" name=\"seen\"><option value=\"\">Any</option><option value=\"1h\">Within an hour</option><option value=\"6h\" selected>Within 6 hours</option><option value=\"24h\">Within a day</option></select></div>",
+			"pager": "<span>Page 1 of 1</span>",
+			"slots": {
+				"nl_state": "nomatch",
+				"nl_total": "40",
+				"nl_matched": "0",
+				"nl_page": "1",
+				"nl_pages": "1",
+				"nl_when": "2026-11-18 11:06 UTC"
+			}
+		},
+		{
+			"network": "testnet4",
+			"kept": true,
+			"list": {
+				"t": null,
+				"latest_height": null,
+				"total": 0,
+				"matched": 0,
+				"page": 1,
+				"pages": 1,
+				"per_page": 100,
+				"filters": {
+					"page": 1
+				},
+				"nodes": []
+			},
+			"rows": "",
+			"filters": "<div class=\"field\"><label for=\"nf-network\">Network</label><select id=\"nf-network\" name=\"network\"><option value=\"\">Any</option><option value=\"ipv4\">IPv4</option><option value=\"ipv6\">IPv6</option><option value=\"onion\">Tor onion</option></select></div><div class=\"field\"><label for=\"nf-ua\">User agent</label><input id=\"nf-ua\" name=\"ua\" type=\"search\" maxlength=\"80\" placeholder=\"Satoshi:29\" value=\"\"></div><div class=\"field\"><label for=\"nf-height\">Height</label><select id=\"nf-height\" name=\"height\"><option value=\"\">Any</option><option value=\"tip\">At the tip</option><option value=\"behind\">Behind</option><option value=\"unknown\">Not reported</option></select></div><div class=\"field\"><label for=\"nf-services\">Service</label><select id=\"nf-services\" name=\"services\"><option value=\"\">Any</option><option value=\"network\">network</option><option value=\"bloom\">bloom</option><option value=\"witness\">witness</option><option value=\"compact_filters\">filters</option><option value=\"network_limited\">limited</option><option value=\"p2p_v2\">v2</option></select></div><div class=\"field\"><label for=\"nf-transport\">Transport</label><select id=\"nf-transport\" name=\"transport\"><option value=\"\">Any</option><option value=\"v2_and_v1\">v2 and v1</option><option value=\"v2_only\">v2 only</option><option value=\"v2_unconfirmed\">v2, v1 unchecked</option><option value=\"v1_v2_untried\">v1, v2 not offered</option><option value=\"v1_only\">v1 only</option></select></div><div class=\"field\"><label for=\"nf-implementation\">Implementation</label><select id=\"nf-implementation\" name=\"implementation\"><option value=\"\">Any</option><option value=\"core\">Bitcoin Core</option><option value=\"satd\">satd</option><option value=\"rbitcoin\">rbitcoin</option><option value=\"btcd\">btcd</option><option value=\"bcoin\">bcoin</option><option value=\"libbitcoin\">libbitcoin</option><option value=\"other\">Other</option><option value=\"claimed\">Claimed only</option><option value=\"fake\">Not what they claim</option><option value=\"closed_early\">Closed early</option><option value=\"unknown\">Unknown</option></select></div><div class=\"field\"><label for=\"nf-asn\">Autonomous system</label><input id=\"nf-asn\" name=\"asn\" type=\"search\" maxlength=\"12\" placeholder=\"AS64496\" value=\"\"></div><div class=\"field\"><label for=\"nf-seen\">Last seen</label><select id=\"nf-seen\" name=\"seen\"><option value=\"\">Any</option><option value=\"1h\">Within an hour</option><option value=\"6h\">Within 6 hours</option><option value=\"24h\">Within a day</option></select></div>",
+			"pager": "<span>Page 1 of 1</span>",
+			"slots": {
+				"nl_state": "empty",
+				"nl_total": "0",
+				"nl_matched": "0",
+				"nl_page": "1",
+				"nl_pages": "1"
+			}
+		},
+		{
+			"network": "regtest",
+			"kept": false,
+			"list": null,
+			"rows": "",
+			"filters": "<div class=\"field\"><label for=\"nf-network\">Network</label><select id=\"nf-network\" name=\"network\"><option value=\"\">Any</option><option value=\"ipv4\">IPv4</option><option value=\"ipv6\">IPv6</option><option value=\"onion\">Tor onion</option></select></div><div class=\"field\"><label for=\"nf-ua\">User agent</label><input id=\"nf-ua\" name=\"ua\" type=\"search\" maxlength=\"80\" placeholder=\"Satoshi:29\" value=\"\"></div><div class=\"field\"><label for=\"nf-height\">Height</label><select id=\"nf-height\" name=\"height\"><option value=\"\">Any</option><option value=\"tip\">At the tip</option><option value=\"behind\">Behind</option><option value=\"unknown\">Not reported</option></select></div><div class=\"field\"><label for=\"nf-services\">Service</label><select id=\"nf-services\" name=\"services\"><option value=\"\">Any</option><option value=\"network\">network</option><option value=\"bloom\">bloom</option><option value=\"witness\">witness</option><option value=\"compact_filters\">filters</option><option value=\"network_limited\">limited</option><option value=\"p2p_v2\">v2</option></select></div><div class=\"field\"><label for=\"nf-transport\">Transport</label><select id=\"nf-transport\" name=\"transport\"><option value=\"\">Any</option><option value=\"v2_and_v1\">v2 and v1</option><option value=\"v2_only\">v2 only</option><option value=\"v2_unconfirmed\">v2, v1 unchecked</option><option value=\"v1_v2_untried\">v1, v2 not offered</option><option value=\"v1_only\">v1 only</option></select></div><div class=\"field\"><label for=\"nf-implementation\">Implementation</label><select id=\"nf-implementation\" name=\"implementation\"><option value=\"\">Any</option><option value=\"core\">Bitcoin Core</option><option value=\"satd\">satd</option><option value=\"rbitcoin\">rbitcoin</option><option value=\"btcd\">btcd</option><option value=\"bcoin\">bcoin</option><option value=\"libbitcoin\">libbitcoin</option><option value=\"other\">Other</option><option value=\"claimed\">Claimed only</option><option value=\"fake\">Not what they claim</option><option value=\"closed_early\">Closed early</option><option value=\"unknown\">Unknown</option></select></div><div class=\"field\"><label for=\"nf-asn\">Autonomous system</label><input id=\"nf-asn\" name=\"asn\" type=\"search\" maxlength=\"12\" placeholder=\"AS64496\" value=\"\"></div><div class=\"field\"><label for=\"nf-seen\">Last seen</label><select id=\"nf-seen\" name=\"seen\"><option value=\"\">Any</option><option value=\"1h\">Within an hour</option><option value=\"6h\">Within 6 hours</option><option value=\"24h\">Within a day</option></select></div>",
+			"pager": "",
+			"slots": {
+				"nl_state": "none"
+			}
+		}
+	],
+	"nodes": [
+		{
+			"network": "main",
+			"kept": true,
+			"view": {
+				"id": "00112233445566778899aabbccddeeff",
+				"t": 1795046399,
+				"kept": 5,
+				"seen_in": 3,
+				"first_seen": 1794700000,
+				"last_seen_in": 1795046399,
+				"current": {
+					"id": "00112233445566778899aabbccddeeff",
+					"network": "ipv4",
+					"port": "default",
+					"protocol_version": 70016,
+					"user_agent": "/Satoshi:29.0.0/",
+					"height": 925113,
+					"services": 3081,
+					"transport": "v2_and_v1",
+					"v2_advertised": true,
+					"implementation": "core",
+					"confidence": "high",
+					"asn": "AS64496",
+					"last_seen": 1795046000
+				},
+				"history": [
+					{
+						"seen": true,
+						"from": 1795040000,
+						"to": 1795046399,
+						"snapshots": 2,
+						"user_agent": "/Satoshi:29.0.0/",
+						"protocol_version": 70016,
+						"services": 1033,
+						"height": 925113
+					},
+					{
+						"seen": false,
+						"from": 1794900000,
+						"to": 1794900000,
+						"snapshots": 1
+					},
+					{
+						"seen": true,
+						"from": 1794700000,
+						"to": 1794700000,
+						"snapshots": 1,
+						"user_agent": "/Satoshi:28.1.0<i>/",
+						"protocol_version": null,
+						"services": null,
+						"height": null
+					},
+					{
+						"seen": false,
+						"from": 1794600000,
+						"to": 1794650000,
+						"snapshots": 1200
+					}
+				]
+			},
+			"history": "<tr><th scope=\"row\">2026-11-18 22:13 to 23:59 UTC</th><td>Listed</td><td class=\"num\">2</td><td>/Satoshi:29.0.0/</td><td class=\"num\">70016</td><td>network, witness, limited</td><td class=\"num\">925,113</td></tr><tr class=\"missing\"><th scope=\"row\">2026-11-17 07:20 UTC</th><td>Not listed</td><td class=\"num\">1</td><td></td><td class=\"num\"></td><td></td><td class=\"num\"></td></tr><tr><th scope=\"row\">2026-11-14 23:46 UTC</th><td>Listed</td><td class=\"num\">1</td><td>/Satoshi:28.1.0&lt;i&gt;/</td><td class=\"num\">—</td><td>—</td><td class=\"num\">—</td></tr><tr class=\"missing\"><th scope=\"row\">2026-11-13 20:00 to 2026-11-14 09:53 UTC</th><td>Not listed</td><td class=\"num\">1,200</td><td></td><td class=\"num\"></td><td></td><td class=\"num\"></td></tr>",
+			"slots": {
+				"nd_state": "current",
+				"nd_id": "00112233445566778899aabbccddeeff",
+				"nd_seen_in": "3",
+				"nd_kept": "5",
+				"nd_first": "2026-11-14 23:46 UTC",
+				"nd_last_in": "2026-11-18 23:59 UTC",
+				"nd_when": "2026-11-18 23:59 UTC",
+				"nd_network": "IPv4",
+				"nd_port": "The network’s default",
+				"nd_ua": "/Satoshi:29.0.0/",
+				"nd_version": "70016",
+				"nd_height": "925,113",
+				"nd_services": "network, witness, limited, v2",
+				"nd_transport": "v2 and v1",
+				"nd_v2adv": "Yes",
+				"nd_impl": "Bitcoin Core (high)",
+				"nd_asn": "AS64496",
+				"nd_last_seen": "6 minutes"
+			}
+		},
+		{
+			"network": "signet",
+			"kept": true,
+			"view": {
+				"id": "pg6mmjiyjmcrsslvykfwnntlaru7p5svn6y2ymmju6nubxndf4pscryd.onion:18333",
+				"t": 1795046399,
+				"kept": 5,
+				"seen_in": 3,
+				"first_seen": 1794700000,
+				"last_seen_in": 1795040000,
+				"current": null,
+				"history": [
+					{
+						"seen": true,
+						"from": 1795040000,
+						"to": 1795046399,
+						"snapshots": 2,
+						"user_agent": "/Satoshi:29.0.0/",
+						"protocol_version": 70016,
+						"services": 1033,
+						"height": 925113
+					},
+					{
+						"seen": false,
+						"from": 1794900000,
+						"to": 1794900000,
+						"snapshots": 1
+					},
+					{
+						"seen": true,
+						"from": 1794700000,
+						"to": 1794700000,
+						"snapshots": 1,
+						"user_agent": "/Satoshi:28.1.0<i>/",
+						"protocol_version": null,
+						"services": null,
+						"height": null
+					},
+					{
+						"seen": false,
+						"from": 1794600000,
+						"to": 1794650000,
+						"snapshots": 1200
+					}
+				]
+			},
+			"history": "<tr><th scope=\"row\">2026-11-18 22:13 to 23:59 UTC</th><td>Listed</td><td class=\"num\">2</td><td>/Satoshi:29.0.0/</td><td class=\"num\">70016</td><td>network, witness, limited</td><td class=\"num\">925,113</td></tr><tr class=\"missing\"><th scope=\"row\">2026-11-17 07:20 UTC</th><td>Not listed</td><td class=\"num\">1</td><td></td><td class=\"num\"></td><td></td><td class=\"num\"></td></tr><tr><th scope=\"row\">2026-11-14 23:46 UTC</th><td>Listed</td><td class=\"num\">1</td><td>/Satoshi:28.1.0&lt;i&gt;/</td><td class=\"num\">—</td><td>—</td><td class=\"num\">—</td></tr><tr class=\"missing\"><th scope=\"row\">2026-11-13 20:00 to 2026-11-14 09:53 UTC</th><td>Not listed</td><td class=\"num\">1,200</td><td></td><td class=\"num\"></td><td></td><td class=\"num\"></td></tr>",
+			"slots": {
+				"nd_state": "gone",
+				"nd_id": "pg6mmjiyjmcrsslvykfwnntlaru7p5svn6y2ymmju6nubxndf4pscryd.onion:18333",
+				"nd_seen_in": "3",
+				"nd_kept": "5",
+				"nd_first": "2026-11-14 23:46 UTC",
+				"nd_last_in": "2026-11-18 22:13 UTC",
+				"nd_when": "2026-11-18 23:59 UTC",
+				"nd_network": "—",
+				"nd_port": "—",
+				"nd_ua": "/Satoshi:29.0.0/",
+				"nd_version": "70016",
+				"nd_height": "925,113",
+				"nd_services": "network, witness, limited",
+				"nd_transport": "—",
+				"nd_v2adv": "—",
+				"nd_impl": "—",
+				"nd_asn": "—",
+				"nd_last_seen": "—"
+			}
+		},
+		{
+			"network": "main",
+			"kept": true,
+			"view": null,
+			"history": "",
+			"slots": {
+				"nd_state": "unknown"
+			}
+		},
+		{
+			"network": "main",
+			"kept": false,
+			"view": null,
+			"history": "",
+			"slots": {
+				"nd_state": "none"
+			}
+		}
+	]
+}

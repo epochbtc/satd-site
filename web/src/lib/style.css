@@ -149,6 +149,14 @@ pre {
 	flex: 1;
 }
 
+/* A table too wide for the measure: as wide as the screen allows, up to
+   76rem, centred on the column. Narrower screens scroll it sideways. */
+.wide {
+	--wide: min(calc(100vw - 2 * var(--gutter) - 1rem), 76rem);
+	width: max(100%, var(--wide));
+	margin-left: min(0px, calc((100% - var(--wide)) / 2));
+}
+
 .flow > * + * {
 	margin-top: 1.25rem;
 }

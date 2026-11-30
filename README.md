@@ -45,7 +45,9 @@ the built pages once, at startup: restart it after every frontend build.
 | `GET /api/v1/{network}/network/breakdown` | the latest kept export's breakdown: implementations by confidence, claims, user agents, transport per network, autonomous systems |
 | `GET /api/v1/{network}/network/snapshots` | the kept exports, newest first, as Bitnodes lists its snapshots |
 | `GET /api/v1/{network}/network/snapshots/{timestamp}` | one kept export, in Bitnodes' snapshot shape; gzip-encoded when the client accepts it |
-| `GET /`, `/about`, `/network`, `/network/software`, `/network/transport`, `/network/networks`, `/network/method`, `/network/archive`, `/network/api` | mainnet's pages; `/signet`, `/signet/network` and so on for the others |
+| `GET /api/v1/{network}/network/nodes` | one page (100) of the newest kept export's nodes, by ID, filtered by `network`, `ua`, `height`, `services`, `transport`, `implementation`, `asn`, `seen`; `page` |
+| `GET /api/v1/{network}/network/nodes/{id}` | one node by its ID (an onion by its address), and its history across the kept exports |
+| `GET /`, `/about`, `/network`, `/network/software`, `/network/transport`, `/network/networks`, `/network/nodes`, `/network/nodes/{id}`, `/network/method`, `/network/archive`, `/network/api` | mainnet's pages; `/signet`, `/signet/network` and so on for the others |
 
 The network pages need a satd node of 0.8 or later running its crawl
 (`-crawl=1`); the gateway asks it for `getcrawlinfo` once a minute. A node
@@ -94,6 +96,14 @@ the last 7 days, then the first of each UTC day, back to 90 days.
   so only an export that passes the check is ever served, and it is
   charged to a stricter limit of its own (`[limits] download`), with a
   ceiling for all clients together (`download_global`).
+- **The node explorer.** `/network/nodes` lists the newest kept export's
+  nodes, one row each by its ID, never an address, with a filter on each
+  column; `/network/nodes/{id}` shows one node and its history. The
+  history is an index kept as each export is kept (`nodes.json.gz`, built
+  again from the kept exports if it is lost), not a scan per request:
+  about 30 MB a network for 20,000 nodes and a heavy churn over the 90
+  days. A node is looked up only by the name an export lists it under, so
+  nothing here turns an address into an ID.
 - **Without it**, `/network` shows the counts now and no history, and the
   detail pages show what `getcrawlinfo` gives and say the rest needs the
   export.
