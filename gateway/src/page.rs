@@ -185,6 +185,8 @@ fn breakdown_slots() -> Vec<String> {
         share(format!("bd_mm_{i}"));
     }
     share("bd_mm_other".into());
+    share("bd_closed_early".into());
+    share("bd_unknown".into());
     for i in 1..=TOP {
         share(format!("bd_ua_{i}"));
         share(format!("bd_as_{i}"));
@@ -641,6 +643,8 @@ fn breakdown_values(b: &Breakdown, set: &mut impl FnMut(&'static str, String)) {
         put(&format!("{name}_observed"), family_name(&m.observed));
     }
     share(&mut put, "bd_mm_other", b.mismatches_other);
+    share(&mut put, "bd_closed_early", b.closed_early);
+    share(&mut put, "bd_unknown", b.unknown);
     for (i, u) in b.user_agents.iter().enumerate().take(TOP) {
         let name = format!("bd_ua_{}", i + 1);
         share(&mut put, &name, u.count);

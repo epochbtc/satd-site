@@ -645,9 +645,13 @@ impl History {
         // point names, which the next start removes, never a point whose
         // file is gone.
         self.write_series(&next)?;
-        // The newest export's breakdown, kept beside it.
+        // The newest export's breakdown, kept beside it. It is derived from
+        // the export, so its file is best effort: one that cannot be
+        // written is logged, and built again from the export on start.
         let breakdown = Breakdown::of(&projected);
-        self.write_breakdown(&breakdown)?;
+        if let Err(e) = self.write_breakdown(&breakdown) {
+            tracing::warn!(network = %self.network, error = %e, "breakdown.json not written");
+        }
         *self
             .breakdown
             .write()

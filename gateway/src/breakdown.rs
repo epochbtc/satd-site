@@ -95,6 +95,12 @@ pub struct Breakdown {
     /// Nodes that say they are one implementation and act as none, by the
     /// one they claim.
     pub fake: BTreeMap<String, u64>,
+    /// Closed before the handshake settled: no fingerprint.
+    pub closed_early: u64,
+    /// Settled, and matched nothing, with a user agent naming nothing.
+    /// Every node is in one of `confidence`, `claimed`, `fake`,
+    /// `closed_early` and `unknown`.
+    pub unknown: u64,
     /// The most common pairs, most first.
     pub mismatches: Vec<Mismatch>,
     pub mismatches_other: u64,
@@ -235,6 +241,7 @@ impl Breakdown {
             let fingerprint = s["fingerprint"].as_str().unwrap_or("");
             let claimed = s["claimed"].as_str().map(family_key);
             if fingerprint == "closed-early" {
+                b.closed_early = b.closed_early.saturating_add(1);
                 continue;
             }
             if let Some(f) = fingerprint.strip_prefix("fake/") {
@@ -253,6 +260,8 @@ impl Breakdown {
                 }
             } else if s["confidence"] == "claimed" {
                 add(&mut b.claimed, claimed.unwrap_or("other"));
+            } else {
+                b.unknown = b.unknown.saturating_add(1);
             }
         }
         (b.user_agents, b.user_agents_other) = top(agents, TOP, min);

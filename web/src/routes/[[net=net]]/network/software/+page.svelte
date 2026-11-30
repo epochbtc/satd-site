@@ -41,6 +41,19 @@
 			note: 'Its user agent names another implementation; it is counted as what it did.'
 		}
 	];
+	/** The nodes no implementation can be given to, below the implementations. */
+	const unjudged = $derived([
+		{
+			...row('bd_closed_early'),
+			label: 'Closed early',
+			note: 'Hung up before the handshake settled: mostly Core nodes with full inbound slots. Tried again later.'
+		},
+		{
+			...row('bd_unknown'),
+			label: 'Unknown',
+			note: 'Nothing matched, and the user agent names nothing.'
+		}
+	]);
 	const claimed = $derived(FAMILY_KEYS.map((f) => ({ ...row(`bd_cl_${f}`), label: familyName(f) })));
 	const fake = $derived(FAMILY_KEYS.map((f) => ({ ...row(`bd_fake_${f}`), label: familyName(f) })));
 	const mismatches = $derived(
@@ -81,7 +94,8 @@
 	</p>
 	<p class="if-ready context">
 		From the export of <span class="nowrap">{t('bd_fetched')}</span>: {t('bd_total')} reachable
-		nodes. Each is judged by its handshake (<a href="{method}#families">how</a>).
+		nodes. Each is judged by its handshake (<a href="{method}#families">how</a>) and is in one of
+		the first three tables.
 	</p>
 
 	<section class="if-ready" aria-labelledby="confidence">
@@ -91,6 +105,7 @@
 			labelledby="confidence"
 			head="Implementation"
 			rows={confidence}
+			foot={unjudged}
 			{columns}
 			hideZero
 		/>

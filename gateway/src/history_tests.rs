@@ -396,3 +396,24 @@ fn the_latest_exports_breakdown_is_kept_and_rebuilt() {
     let h = History::open(dir.path(), "main").unwrap();
     assert_eq!(h.breakdown().unwrap().t, now - 3600);
 }
+
+/// The breakdown is derived from the export: a breakdown.json that cannot
+/// be written does not fail the ingest, which keeps the export, the series
+/// and the breakdown in memory alike.
+#[test]
+fn a_breakdown_that_cannot_be_written_does_not_fail_the_ingest() {
+    let dir = tempfile::tempdir().unwrap();
+    let now = unix_now();
+    let h = History::open(dir.path(), "main").unwrap();
+    h.ingest(&keyed(now - 7200), now).unwrap();
+    // Its atomic write goes through breakdown.tmp: a directory there makes
+    // it fail.
+    std::fs::create_dir(dir.path().join("main/breakdown.tmp")).unwrap();
+    assert_eq!(h.ingest(&keyed(now - 3600), now).unwrap(), Ingested::Kept);
+    assert_eq!(h.points().last().unwrap().t, now - 3600);
+    assert_eq!(h.breakdown().unwrap().t, now - 3600);
+    let series: Vec<Point> =
+        serde_json::from_slice(&std::fs::read(dir.path().join("main/series.json")).unwrap())
+            .unwrap();
+    assert_eq!(series, h.points());
+}

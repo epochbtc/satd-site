@@ -123,6 +123,20 @@ fn implementations_by_confidence_claims_fakes_and_mismatches() {
     );
     assert_eq!(b.confidence["other"].high, 1);
     assert_eq!(b.claimed["core"], 1);
+    assert_eq!(b.closed_early, 1);
+    assert_eq!(b.unknown, 0);
+    // Every node is in exactly one class.
+    let judged: u64 = b
+        .confidence
+        .values()
+        .map(|c| c.high + c.low + c.mismatch)
+        .sum();
+    let claimed: u64 = b.claimed.values().sum();
+    let fake: u64 = b.fake.values().sum();
+    assert_eq!(
+        judged + claimed + fake + b.closed_early + b.unknown,
+        b.total
+    );
     assert_eq!(b.fake["core"], 1);
     assert_eq!(
         b.mismatches,
@@ -243,4 +257,27 @@ fn the_top_is_cut_and_the_rest_counted() {
     assert_eq!(b.asns_other, 15);
     assert_eq!(b.asn_min_count, None);
     assert_eq!(b.user_agent_min_count, DEFAULT_MIN_COUNT);
+}
+
+#[test]
+fn a_node_nothing_matched_and_that_names_nothing_is_unknown() {
+    let nodes = vec![
+        node(
+            Some("/odd:1/"),
+            None,
+            "ipv4",
+            "v1_only",
+            None,
+            "unknown",
+            None,
+            None,
+            false,
+        ),
+        // No observation at all.
+        node(None, None, "ipv6", "v1_only", None, "", None, None, false),
+    ];
+    let b = Breakdown::of(&export(nodes, Some(1)));
+    assert_eq!(b.unknown, 2);
+    assert_eq!(b.closed_early, 0);
+    assert_eq!(b.total, 2);
 }

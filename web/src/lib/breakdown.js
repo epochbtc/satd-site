@@ -17,6 +17,8 @@ import { count, datetime, percent, bar } from './format.js';
  * @property {Record<string, Confidence>} confidence
  * @property {Record<string, number>} claimed
  * @property {Record<string, number>} fake
+ * @property {number} closed_early
+ * @property {number} unknown
  * @property {Mismatch[]} mismatches
  * @property {number} mismatches_other
  * @property {Named[]} user_agents
@@ -100,6 +102,8 @@ export function breakdownSlots(b) {
 		out[`${name}_observed`] = familyName(m.observed);
 	});
 	share('bd_mm_other', b.mismatches_other);
+	share('bd_closed_early', b.closed_early);
+	share('bd_unknown', b.unknown);
 	b.user_agents.slice(0, TOP).forEach((u, i) => {
 		share(`bd_ua_${i + 1}`, u.count);
 		out[`bd_ua_${i + 1}_name`] = u.name;
