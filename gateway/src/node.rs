@@ -19,13 +19,17 @@ pub enum Method {
     GetBlockchainInfo,
     GetNetworkInfo,
     Uptime,
+    /// The crawl's counts (satd 0.8 and later). Counts only: the node never
+    /// puts an address or a user agent in it.
+    GetCrawlInfo,
 }
 
 impl Method {
-    pub const ALL: [Method; 3] = [
+    pub const ALL: [Method; 4] = [
         Method::GetBlockchainInfo,
         Method::GetNetworkInfo,
         Method::Uptime,
+        Method::GetCrawlInfo,
     ];
 
     pub fn name(self) -> &'static str {
@@ -33,6 +37,7 @@ impl Method {
             Method::GetBlockchainInfo => "getblockchaininfo",
             Method::GetNetworkInfo => "getnetworkinfo",
             Method::Uptime => "uptime",
+            Method::GetCrawlInfo => "getcrawlinfo",
         }
     }
 }
@@ -183,6 +188,14 @@ mod tests {
     #[test]
     fn allowlist_is_exactly_the_read_only_status_methods() {
         let names: Vec<_> = Method::ALL.iter().map(|m| m.name()).collect();
-        assert_eq!(names, ["getblockchaininfo", "getnetworkinfo", "uptime"]);
+        assert_eq!(
+            names,
+            [
+                "getblockchaininfo",
+                "getnetworkinfo",
+                "uptime",
+                "getcrawlinfo"
+            ]
+        );
     }
 }

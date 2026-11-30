@@ -61,10 +61,20 @@ pub struct SiteConfig {
     /// text, never as a link.
     #[serde(default)]
     pub contact: Option<String>,
+    /// The addresses the node's crawl dials from, published on the
+    /// survey's method page so an operator can tell the crawler in their
+    /// logs. The node does not report them (`getcrawlinfo` says only
+    /// whether a bind address or a proxy is set), so they are given here.
+    #[serde(default)]
+    pub crawler_addresses: Vec<IpAddr>,
 }
 
 /// The longest `operator` or `contact` accepted.
 pub const SITE_TEXT_MAX: usize = 200;
+
+/// The most `crawler_addresses`: one each of IPv4 and IPv6 for a direct
+/// crawl and a proxy's, with room to spare.
+pub const CRAWLER_ADDRESSES_MAX: usize = 8;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -83,6 +93,10 @@ pub struct NetworkConfig {
     /// How often the node is asked for its tip, in seconds.
     #[serde(default = "default_poll_secs")]
     pub poll_secs: u64,
+    /// How often the node is asked for its crawl's counts, in seconds. The
+    /// node walks its whole crawl book to answer.
+    #[serde(default = "default_crawl_poll_secs")]
+    pub crawl_poll_secs: u64,
 }
 
 impl NetworkConfig {
@@ -130,6 +144,9 @@ fn default_listen() -> SocketAddr {
 }
 fn default_poll_secs() -> u64 {
     5
+}
+fn default_crawl_poll_secs() -> u64 {
+    crate::status::CRAWL_POLL_SECS
 }
 fn default_page() -> Bucket {
     Bucket {
@@ -259,9 +276,9 @@ impl Config {
                     return invalid(format!("network {:?}: rpc_url: {e}", net.name));
                 }
             }
-            if net.poll_secs == 0 {
+            if net.poll_secs == 0 || net.crawl_poll_secs == 0 {
                 return invalid(format!(
-                    "network {:?}: poll_secs must be at least 1",
+                    "network {:?}: poll_secs and crawl_poll_secs must be at least 1",
                     net.name
                 ));
             }
@@ -279,6 +296,15 @@ impl Config {
                     "{key}: give 1 to {SITE_TEXT_MAX} bytes of text on one line, or leave it out"
                 ));
             }
+        }
+        let addresses = &self.site.crawler_addresses;
+        if addresses.len() > CRAWLER_ADDRESSES_MAX {
+            return invalid(format!(
+                "site.crawler_addresses: at most {CRAWLER_ADDRESSES_MAX}"
+            ));
+        }
+        if addresses.iter().collect::<BTreeSet<_>>().len() != addresses.len() {
+            return invalid("site.crawler_addresses: an address is given twice".into());
         }
         let page = self.limits.page;
         if page.per_minute == 0 || page.burst == 0 {
@@ -438,6 +464,14 @@ mod tests {
         assert_eq!(c.listen, default_listen());
         assert_eq!(c.limits.page, default_page());
         assert_eq!(c.networks[0].poll_secs, 5);
+        assert_eq!(c.networks[0].crawl_poll_secs, 60);
+        let zero = "[[network]]\nname=\"main\"\nrpc_url=\"http://a\"\ncrawl_poll_secs=0\n";
+        assert!(
+            parse(zero)
+                .unwrap_err()
+                .to_string()
+                .contains("crawl_poll_secs")
+        );
         assert!(c.static_dir.is_none());
     }
 
@@ -460,6 +494,24 @@ mod tests {
         }
         let e = parse(&format!("[site]\nowner = \"x\"\n{net}")).unwrap_err();
         assert!(e.to_string().contains("owner"), "{e}");
+    }
+
+    #[test]
+    fn crawler_addresses_are_addresses_a_few_and_once_each() {
+        let net = "[[network]]\nname=\"main\"\nrpc_url=\"http://a\"\n";
+        let ok = parse(&format!(
+            "[site]\ncrawler_addresses = [\"192.0.2.1\", \"2001:db8::1\"]\n{net}"
+        ))
+        .unwrap();
+        assert_eq!(ok.site.crawler_addresses.len(), 2);
+        for bad in ["[\"crawler.example.org\"]", "[\"192.0.2.1/24\"]"] {
+            assert!(parse(&format!("[site]\ncrawler_addresses = {bad}\n{net}")).is_err());
+        }
+        let twice = format!("[site]\ncrawler_addresses = [\"192.0.2.1\", \"192.0.2.1\"]\n{net}");
+        assert!(parse(&twice).unwrap_err().to_string().contains("twice"));
+        let many: Vec<String> = (1..=9).map(|i| format!("\"192.0.2.{i}\"")).collect();
+        let many = format!("[site]\ncrawler_addresses = [{}]\n{net}", many.join(","));
+        assert!(parse(&many).unwrap_err().to_string().contains("at most"));
     }
 
     #[test]

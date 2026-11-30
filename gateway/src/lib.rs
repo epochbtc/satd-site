@@ -6,6 +6,7 @@
 //! rate limits ([`limit`]). A page view never reaches the node.
 
 pub mod config;
+pub mod crawl;
 pub mod http;
 pub mod limit;
 pub mod node;
@@ -50,7 +51,10 @@ pub async fn start(config: &Config) -> Result<Running, StartError> {
     let mut networks = Vec::new();
     for net in &config.networks {
         let client = node::NodeClient::new(net)?;
-        let cache = Arc::new(status::StatusCache::new(net.name.clone()));
+        let cache = Arc::new(status::StatusCache::with_crawl_every(
+            net.name.clone(),
+            net.crawl_poll_secs,
+        ));
         tokio::spawn(cache.clone().run(client, net.poll_interval()));
         networks.push(cache);
     }

@@ -72,9 +72,9 @@
 	</section>
 
 	<section class="coming flow" aria-labelledby="coming">
-		<h2 id="coming">What this site will show</h2>
+		<h2 id="coming">What this site shows</h2>
 		<dl>
-			<dt>The network survey</dt>
+			<dt><a href="{net === 'main' ? '' : `/${net}`}/network">The network survey</a></dt>
 			<dd>
 				The reachable Bitcoin network as this node's crawler counts it: how many nodes, which
 				software they run, how many speak the encrypted v2 transport. No node's clearnet address is
@@ -88,7 +88,7 @@
 			<dt>MCP for agents</dt>
 			<dd>A read-only MCP endpoint that an agent can query with a token earned by proof of work.</dd>
 		</dl>
-		<p class="prose">None of these is published here yet.</p>
+		<p class="prose">The survey's counts are here now; the rest is still to come.</p>
 	</section>
 
 	<section class="own flow" aria-labelledby="own">

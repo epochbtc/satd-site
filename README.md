@@ -39,7 +39,14 @@ the built pages once, at startup: restart it after every frontend build.
 | `GET /readyz` | 200 when every network's snapshot is fresh, else 503 |
 | `GET /api/v1/networks` | the networks served |
 | `GET /api/v1/{network}/status` | the node's tip, version, peers and uptime |
-| `GET /`, `/about` | mainnet's pages; `/signet`, `/signet/about` and so on for the others |
+| `GET /api/v1/{network}/network` | the crawl's counts: reachable nodes, transport, implementations |
+| `GET /`, `/about`, `/network`, `/network/method` | mainnet's pages; `/signet`, `/signet/network` and so on for the others |
+
+The network pages need a satd node of 0.8 or later running its crawl
+(`-crawl=1`); the gateway asks it for `getcrawlinfo` once a minute. A node
+without the crawl is shown as such, and the other pages work as before. The
+crawl's addresses never reach the gateway: `getcrawlinfo` carries counts
+only, and the gateway passes on only the counts it names.
 
 Each `/api/` request and each page is charged to its client: an IPv4
 address or an IPv6 /64 (scripts, styles and images are not). Over the limit the answer is 429 with `Retry-After`. Requests are

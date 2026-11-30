@@ -1,0 +1,205 @@
+<script>
+	/**
+	 * One group of counts as a table: a label, the count, its share of the
+	 * reachable total, and a bar the length of the share. Every value is
+	 * text in the page (the gateway writes it in), so the table reads the
+	 * same with script off. The bar repeats the share for the eye and is
+	 * hidden from assistive technology.
+	 *
+	 * A row that needs explaining carries a note: a numbered marker after its
+	 * label that links to the note, printed under the table. The label cell
+	 * is described by the note (`aria-describedby`) and shows it as a
+	 * tooltip (`title`) too. The note is visible text, so it reaches touch
+	 * screens, screen readers and readers with script off alike.
+	 *
+	 * @typedef {object} Row
+	 * @property {string} key
+	 * @property {string} label
+	 * @property {string} [note]
+	 * @property {string} count  as written, `9,000`
+	 * @property {string} share  as written, `42.9%`, or `<0.1%`
+	 * @property {string} width  the bar's length: the share, never under `0.1%` for a count
+	 */
+
+	/**
+	 * @type {{
+	 *   id: string,
+	 *   labelledby: string,
+	 *   head: string,
+	 *   rows: Row[],
+	 *   foot?: Row[],
+	 *   quiet?: boolean,
+	 *   hideZero?: boolean
+	 * }}
+	 */
+	let { id, labelledby, head, rows, foot = [], quiet = false, hideZero = false } = $props();
+
+	const noted = $derived([...rows, ...foot].filter((r) => r.note));
+	/** @param {Row} row */
+	const mark = (row) => noted.indexOf(row) + 1;
+	/** @param {Row} row */
+	const noteId = (row) => `${id}-note-${row.key}`;
+</script>
+
+{#snippet line(/** @type {Row} */ row)}
+	<tr data-n={row.count}>
+		<th scope="row" aria-describedby={row.note ? noteId(row) : undefined}>
+			<span title={row.note}>{row.label}</span>{#if row.note}<a
+					class="mark"
+					href="#{noteId(row)}"
+					aria-hidden="true"
+					tabindex="-1">{mark(row)}</a
+				>{/if}
+		</th>
+		<td class="num">{row.count}</td>
+		<td class="share">{row.share}</td>
+		<td class="bar" aria-hidden="true">
+			<svg width="100%" height="6" focusable="false">
+				<rect class="track" x="0" y="2.5" width="100%" height="1" />
+				<rect class="fill" x="0" y="0" width={row.width} height="6" rx="3" />
+			</svg>
+		</td>
+	</tr>
+{/snippet}
+
+<table class="shares" class:quiet class:hide-zero={hideZero} aria-labelledby={labelledby}>
+	<thead>
+		<tr>
+			<th scope="col">{head}</th>
+			<th scope="col" class="num">Nodes</th>
+			<th scope="col" class="share">Share</th>
+			<td class="bar" aria-hidden="true"></td>
+		</tr>
+	</thead>
+	<tbody>
+		{#each rows as row (row.key)}
+			{@render line(row)}
+		{/each}
+	</tbody>
+	{#if foot.length}
+		<tfoot>
+			{#each foot as row (row.key)}
+				{@render line(row)}
+			{/each}
+		</tfoot>
+	{/if}
+</table>
+{#if noted.length}
+	<!-- Each note keeps its marker's number, so a note whose row is hidden
+	     (no nodes) leaves a gap rather than renumbering the rest. -->
+	<ol class="notes" class:hide-zero={hideZero}>
+		{#each noted as row (row.key)}
+			<li id={noteId(row)} value={mark(row)} data-n={row.count}>
+				<span class="label">{row.label}:</span>
+				{row.note}
+			</li>
+		{/each}
+	</ol>
+{/if}
+
+<style>
+	.shares {
+		width: 100%;
+		border-collapse: collapse;
+		font-variant-numeric: lining-nums tabular-nums;
+	}
+	th,
+	td {
+		padding: 0.5rem 0;
+		text-align: left;
+		vertical-align: baseline;
+		border-bottom: 1px solid var(--line);
+		font-weight: 400;
+	}
+	thead th {
+		font-size: var(--step--1);
+		color: var(--ink-faint);
+		padding-top: 0;
+	}
+	th[scope='row'] {
+		padding-right: 0.75rem;
+	}
+	.num {
+		text-align: right;
+		color: var(--slate);
+		white-space: nowrap;
+		padding-right: 0.75rem;
+	}
+	thead .num {
+		color: var(--ink-faint);
+	}
+	.share {
+		text-align: right;
+		font-size: var(--step--1);
+		color: var(--ink-soft);
+		white-space: nowrap;
+		width: 4.5rem;
+		padding-right: 1rem;
+	}
+	.bar {
+		width: 30%;
+		vertical-align: middle;
+	}
+	.bar svg {
+		display: block;
+		overflow: visible;
+	}
+	.track {
+		fill: var(--line);
+	}
+	.fill {
+		fill: var(--slate);
+	}
+	.quiet .fill {
+		fill: var(--ink-faint);
+	}
+	.quiet tbody .num {
+		color: var(--ink-soft);
+	}
+	tfoot th,
+	tfoot td {
+		border-bottom: 0;
+		color: var(--ink-soft);
+	}
+	tfoot .fill {
+		fill: var(--ink-faint);
+	}
+	.hide-zero :is(tr, li)[data-n='0'] {
+		display: none;
+	}
+	.mark {
+		font-size: 0.7em;
+		vertical-align: super;
+		line-height: 0;
+		margin-left: 0.15em;
+		color: var(--ink-faint);
+		text-decoration: none;
+	}
+	.notes {
+		margin: 0.75rem 0 0;
+		padding-left: 1.25rem;
+		font-size: var(--step--1);
+		line-height: 1.5;
+		color: var(--ink-faint);
+	}
+	.notes li + li {
+		margin-top: 0.25rem;
+	}
+	.notes li:target {
+		color: var(--ink);
+	}
+	.notes .label {
+		color: var(--ink-soft);
+	}
+
+	@media (max-width: 30rem) {
+		.bar {
+			width: 22%;
+		}
+	}
+	@media (forced-colors: active) {
+		.fill {
+			fill: CanvasText;
+		}
+	}
+</style>

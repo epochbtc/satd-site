@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use crate::config::SiteConfig;
+use crate::crawl::{Crawl, CrawlState, HeldBy};
 use crate::node::Method;
 use crate::status::Snapshot;
 
@@ -45,6 +46,80 @@ const SLOTS: &[&str] = &[
     "contact",
     // The node methods the gateway may call.
     "methods",
+    // The crawl (`crate::crawl`): its state, and for each count its share
+    // of the reachable total, as text (`_pct`) and as a bar's width (`_bar`).
+    "crawl",
+    "crawl_fresh",
+    "crawl_held",
+    "crawl_fetched",
+    "crawl_window",
+    "crawler_ua",
+    "has_crawler_addresses",
+    "crawler_addresses",
+    "reach_total",
+    "reach_ipv4",
+    "reach_ipv4_pct",
+    "reach_ipv4_bar",
+    "reach_ipv6",
+    "reach_ipv6_pct",
+    "reach_ipv6_bar",
+    "reach_onion",
+    "reach_onion_pct",
+    "reach_onion_bar",
+    "tr_v2_and_v1",
+    "tr_v2_and_v1_pct",
+    "tr_v2_and_v1_bar",
+    "tr_v2_only",
+    "tr_v2_only_pct",
+    "tr_v2_only_bar",
+    "tr_v2_unconfirmed",
+    "tr_v2_unconfirmed_pct",
+    "tr_v2_unconfirmed_bar",
+    "tr_v1_v2_untried",
+    "tr_v1_v2_untried_pct",
+    "tr_v1_v2_untried_bar",
+    "tr_v1_only",
+    "tr_v1_only_pct",
+    "tr_v1_only_bar",
+    "tr_v2_advertised",
+    "tr_v2_advertised_pct",
+    "tr_v2_advertised_bar",
+    "fam_core",
+    "fam_core_pct",
+    "fam_core_bar",
+    "fam_satd",
+    "fam_satd_pct",
+    "fam_satd_bar",
+    "fam_rbitcoin",
+    "fam_rbitcoin_pct",
+    "fam_rbitcoin_bar",
+    "fam_btcd",
+    "fam_btcd_pct",
+    "fam_btcd_bar",
+    "fam_bcoin",
+    "fam_bcoin_pct",
+    "fam_bcoin_bar",
+    "fam_libbitcoin",
+    "fam_libbitcoin_pct",
+    "fam_libbitcoin_bar",
+    "fam_other",
+    "fam_other_pct",
+    "fam_other_bar",
+    "fam_unknown",
+    "fam_unknown_pct",
+    "fam_unknown_bar",
+    "fam_claimed",
+    "fam_claimed_pct",
+    "fam_claimed_bar",
+    "fam_fake",
+    "fam_fake_pct",
+    "fam_fake_bar",
+    "fam_closed_early",
+    "fam_closed_early_pct",
+    "fam_closed_early_bar",
+    "mismatches",
+    "mismatches_pct",
+    "mismatches_bar",
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -236,6 +311,26 @@ pub struct Embedded<'a> {
     pub site: &'a SiteConfig,
     pub methods: Vec<&'static str>,
     pub status: Option<&'a Snapshot>,
+    /// The crawl's counts: `/api/v1/{network}/network`'s `crawl`.
+    pub crawl: Option<Crawl>,
+}
+
+impl<'a> Embedded<'a> {
+    pub fn new(
+        network: &'a str,
+        networks: Vec<&'a str>,
+        site: &'a SiteConfig,
+        status: Option<&'a Snapshot>,
+    ) -> Self {
+        Self {
+            network,
+            networks,
+            site,
+            methods: methods(),
+            status,
+            crawl: status.and_then(Snapshot::crawl_served),
+        }
+    }
 }
 
 /// The values for one page view.
@@ -258,6 +353,26 @@ impl Values {
         set("operator", site.operator.clone().unwrap_or_default());
         set("has_contact", yes_no(site.contact.is_some()));
         set("contact", site.contact.clone().unwrap_or_default());
+        set(
+            "has_crawler_addresses",
+            yes_no(!site.crawler_addresses.is_empty()),
+        );
+        set(
+            "crawler_addresses",
+            site.crawler_addresses
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(", "),
+        );
+        set(
+            "crawler_ua",
+            crawler_user_agent(embedded.status.map(|s| s.node.user_agent.as_str())),
+        );
+        match &embedded.crawl {
+            None => set("crawl", "none".into()),
+            Some(c) => crawl_values(c, &mut set),
+        }
         match embedded.status {
             None => {
                 set("fresh", "none".into());
@@ -293,6 +408,94 @@ impl Values {
     fn text(&self, name: &str) -> Option<&str> {
         self.text.get(name).map(String::as_str)
     }
+}
+
+/// The words for one crawl, under the slot names the network pages use.
+fn crawl_values(c: &Crawl, set: &mut impl FnMut(&'static str, String)) {
+    let state = match c.state {
+        CrawlState::Unsupported => "unsupported",
+        CrawlState::Off => "off",
+        CrawlState::Held => "held",
+        CrawlState::Stopped => "stopped",
+        CrawlState::Running if c.reachable.total == 0 => "starting",
+        CrawlState::Running => "counting",
+    };
+    set("crawl", state.into());
+    set("crawl_fresh", if c.stale { "stale" } else { "live" }.into());
+    set("crawl_held", held_by(&c.held_by));
+    set("crawl_fetched", datetime(c.fetched_at));
+    set("crawl_window", duration(c.liveness_secs));
+    let total = c.reachable.total;
+    let mut both = |name: &'static str, n: u64| {
+        set(name, count(n));
+        set(slot_name(name, "_pct"), percent(n, total));
+        set(slot_name(name, "_bar"), bar(n, total));
+    };
+    set_count_and_share(c, &mut both);
+    set("reach_total", count(total));
+}
+
+/// The slot `name` + `suffix`, which `SLOTS` must hold.
+fn slot_name(name: &str, suffix: &str) -> &'static str {
+    let full = format!("{name}{suffix}");
+    SLOTS
+        .iter()
+        .find(|s| **s == full)
+        .unwrap_or_else(|| panic!("no slot {full}"))
+}
+
+fn set_count_and_share(c: &Crawl, both: &mut impl FnMut(&'static str, u64)) {
+    let r = &c.reachable;
+    both("reach_ipv4", r.ipv4);
+    both("reach_ipv6", r.ipv6);
+    both("reach_onion", r.onion);
+    let t = &c.transport;
+    both("tr_v2_and_v1", t.v2_and_v1);
+    both("tr_v2_only", t.v2_only);
+    both("tr_v2_unconfirmed", t.v2_unconfirmed);
+    both("tr_v1_v2_untried", t.v1_v2_untried);
+    both("tr_v1_only", t.v1_only);
+    both("tr_v2_advertised", t.v2_advertised);
+    let f = &c.families;
+    both("fam_core", f.core);
+    both("fam_satd", f.satd);
+    both("fam_rbitcoin", f.rbitcoin);
+    both("fam_btcd", f.btcd);
+    both("fam_bcoin", f.bcoin);
+    both("fam_libbitcoin", f.libbitcoin);
+    both("fam_other", f.other);
+    both("fam_unknown", f.unknown);
+    both("fam_claimed", f.claimed);
+    both("fam_fake", f.fake);
+    both("fam_closed_early", f.closed_early);
+    both("mismatches", c.mismatches);
+}
+
+/// Why the crawl is held, as a clause: "the node is still syncing the chain".
+pub fn held_by(reasons: &[HeldBy]) -> String {
+    let words: Vec<&str> = reasons
+        .iter()
+        .map(|r| match r {
+            HeldBy::InitialBlockDownload => "the node is still syncing the chain",
+            HeldBy::Connect => "the node connects only to the peers it was given",
+            HeldBy::NetworkInactive => "the node's networking is switched off",
+        })
+        .collect();
+    if words.is_empty() {
+        "the node is holding it".into()
+    } else {
+        words.join(", and ")
+    }
+}
+
+/// The user agent the node's crawl declares, from the node's own:
+/// `/satd:0.8.0/` crawls as `/satd:0.8.0(crawler)/`.
+pub fn crawler_user_agent(node: Option<&str>) -> String {
+    let version = node
+        .and_then(|ua| ua.strip_prefix("/satd:"))
+        .and_then(|rest| rest.split(['(', '/']).next())
+        .filter(|v| !v.is_empty());
+    format!("/satd:{}(crawler)/", version.unwrap_or("<version>"))
 }
 
 pub fn methods() -> Vec<&'static str> {
@@ -336,6 +539,47 @@ pub fn duration(secs: u64) -> String {
         (0, 1.., 0) => h(),
         (0, 0, 1..) => m(),
         (0, 0, 0) => "less than a minute".into(),
+    }
+}
+
+/// `n` as a share of `total`, to a tenth of a percent, rounded half up:
+/// `42.9%`. A share too small to show as a tenth is `<0.1%`, not zero.
+pub fn percent(n: u64, total: u64) -> String {
+    if n == 0 || total == 0 {
+        return "0%".into();
+    }
+    let n = u128::from(n);
+    let total = u128::from(total);
+    let tenths = (n * 2000 + total) / (2 * total);
+    if tenths == 0 {
+        "<0.1%".into()
+    } else {
+        format!("{}.{}%", tenths / 10, tenths % 10)
+    }
+}
+
+/// A Unix time as `YYYY-MM-DD HH:MM UTC`.
+pub fn datetime(unix: u64) -> String {
+    // Days to a civil date (Howard Hinnant's `civil_from_days`).
+    let z = (unix / 86_400) as i64 + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02} {}", clock(unix))
+}
+
+/// `n`'s share of `total` as an SVG length for a bar: as `percent`, but a
+/// share under a tenth of a percent is `0.1%`, so a count that is there
+/// is drawn, and every value is a length.
+pub fn bar(n: u64, total: u64) -> String {
+    match percent(n, total).as_str() {
+        "<0.1%" => "0.1%".into(),
+        p => p.into(),
     }
 }
 
@@ -386,6 +630,8 @@ mod tests {
 
     fn snapshot(stale: bool, ibd: bool) -> Snapshot {
         Snapshot {
+            crawl: Some(Crawl::project(&crate::crawl::tests::info(), 1_795_000_000).unwrap()),
+            crawl_asked_at: 1_795_000_000,
             network: "main".into(),
             fetched_at: 1_795_000_000,
             stale,
@@ -406,13 +652,7 @@ mod tests {
     }
 
     fn embedded<'a>(site: &'a SiteConfig, status: Option<&'a Snapshot>) -> Embedded<'a> {
-        Embedded {
-            network: "main",
-            networks: vec!["main", "signet"],
-            site,
-            methods: methods(),
-            status,
-        }
+        Embedded::new("main", vec!["main", "signet"], site, status)
     }
 
     #[test]
@@ -439,6 +679,14 @@ mod tests {
         for (n, want) in cases("clock") {
             assert_eq!(clock(n), want, "clock({n})");
         }
+        for (n, want) in cases("datetime") {
+            assert_eq!(datetime(n), want, "datetime({n})");
+        }
+        for case in vectors["percent"].as_array().unwrap() {
+            let (n, total) = (case[0].as_u64().unwrap(), case[1].as_u64().unwrap());
+            assert_eq!(percent(n, total), case[2], "percent({n}, {total})");
+            assert_eq!(bar(n, total), case[3], "bar({n}, {total})");
+        }
     }
 
     #[test]
@@ -451,6 +699,7 @@ mod tests {
         let site = SiteConfig {
             operator: Some(r#"<script>alert("x")</script> & co"#.into()),
             contact: None,
+            ..Default::default()
         };
         let s = snapshot(false, false);
         let html = t.render(&Values::new(&embedded(&site, Some(&s))));
@@ -466,6 +715,7 @@ mod tests {
         let site = SiteConfig {
             operator: Some("__SATD_contact__".into()),
             contact: Some("c".into()),
+            ..Default::default()
         };
         assert_eq!(
             t.render(&Values::new(&embedded(&site, None))),
@@ -483,6 +733,7 @@ mod tests {
         let site = SiteConfig {
             operator: Some("</script><script>alert(1)</script><!--".into()),
             contact: None,
+            ..Default::default()
         };
         let html = t.render(&Values::new(&embedded(&site, None)));
         let inner = html
@@ -594,8 +845,111 @@ mod tests {
         assert_eq!(v.text("named"), Some("no"));
         assert_eq!(
             v.text("methods"),
-            Some("getblockchaininfo, getnetworkinfo, uptime")
+            Some("getblockchaininfo, getnetworkinfo, uptime, getcrawlinfo")
         );
+    }
+
+    #[test]
+    fn crawl_values_follow_the_crawl() {
+        let site = SiteConfig::default();
+        let v = Values::new(&embedded(&site, None));
+        assert_eq!(v.text("crawl"), Some("none"));
+        assert_eq!(v.text("reach_total"), None);
+        assert_eq!(v.text("crawler_ua"), Some("/satd:<version>(crawler)/"));
+
+        let mut s = snapshot(false, false);
+        let v = Values::new(&embedded(&site, Some(&s)));
+        assert_eq!(v.text("crawl"), Some("counting"));
+        assert_eq!(v.text("reach_total"), Some("21,000"));
+        assert_eq!(v.text("reach_onion_pct"), Some("28.1%"));
+        assert_eq!(v.text("tr_v2_only"), Some("40"));
+        assert_eq!(v.text("tr_v2_only_pct"), Some("0.2%"));
+        assert_eq!(v.text("fam_other"), Some("50"));
+        assert_eq!(v.text("fam_claimed"), Some("360"));
+        assert_eq!(v.text("crawl_window"), Some("2 hours"));
+        assert_eq!(v.text("crawler_ua"), Some("/satd:0.8.0(crawler)/"));
+        assert_eq!(v.text("has_crawler_addresses"), Some("no"));
+
+        let c = s.crawl.as_mut().unwrap();
+        c.reachable = Default::default();
+        let v = Values::new(&embedded(&site, Some(&s)));
+        assert_eq!(v.text("crawl"), Some("starting"));
+        assert_eq!(v.text("tr_v2_only_pct"), Some("0%"));
+
+        let c = s.crawl.as_mut().unwrap();
+        c.state = CrawlState::Held;
+        c.held_by = vec![HeldBy::InitialBlockDownload, HeldBy::NetworkInactive];
+        let v = Values::new(&embedded(&site, Some(&s)));
+        assert_eq!(v.text("crawl"), Some("held"));
+        assert_eq!(
+            v.text("crawl_held"),
+            Some("the node is still syncing the chain, and the node's networking is switched off")
+        );
+        s.crawl = Some(Crawl::unsupported(0));
+        let v = Values::new(&embedded(&site, Some(&s)));
+        assert_eq!(v.text("crawl"), Some("unsupported"));
+        assert_eq!(v.text("crawl_fresh"), Some("live"));
+        // The node did not answer the latest poll: its counts are stale too.
+        s.stale = true;
+        let v = Values::new(&embedded(&site, Some(&s)));
+        assert_eq!(v.text("crawl_fresh"), Some("stale"));
+        // Answered, but no crawl yet.
+        s.crawl = None;
+        let v = Values::new(&embedded(&site, Some(&s)));
+        assert_eq!(v.text("crawl"), Some("none"));
+    }
+
+    /// The gateway's words for a crawl are the frontend's
+    /// (`web/src/lib/crawl.js`): both are tested against these cases.
+    #[test]
+    fn crawl_values_match_the_frontends_vectors() {
+        let cases: Value =
+            serde_json::from_str(include_str!("../../web/src/lib/crawl-vectors.json")).unwrap();
+        let site = SiteConfig::default();
+        for case in cases.as_array().unwrap() {
+            let name = case["name"].as_str().unwrap();
+            let crawl = Crawl::project(&case["info"], case["fetched_at"].as_u64().unwrap())
+                .unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_eq!(
+                serde_json::to_value(&crawl).unwrap(),
+                case["crawl"],
+                "{name}"
+            );
+            let mut s = snapshot(false, false);
+            s.crawl = Some(crawl);
+            let v = Values::new(&embedded(&site, Some(&s)));
+            for (slot, want) in case["slots"].as_object().unwrap() {
+                assert_eq!(v.text(slot), want.as_str(), "{name}: {slot}");
+                assert!(SLOTS.contains(&slot.as_str()), "{name}: {slot} is no slot");
+            }
+        }
+    }
+
+    #[test]
+    fn the_crawlers_user_agent_comes_from_the_nodes() {
+        assert_eq!(
+            crawler_user_agent(Some("/satd:0.8.0/")),
+            "/satd:0.8.0(crawler)/"
+        );
+        assert_eq!(
+            crawler_user_agent(Some("/satd:0.8.0(home)/")),
+            "/satd:0.8.0(crawler)/"
+        );
+        assert_eq!(
+            crawler_user_agent(Some("/Satoshi:28.1.0/")),
+            "/satd:<version>(crawler)/"
+        );
+    }
+
+    #[test]
+    fn crawler_addresses_are_listed() {
+        let site = SiteConfig {
+            crawler_addresses: vec!["192.0.2.1".parse().unwrap(), "2001:db8::1".parse().unwrap()],
+            ..Default::default()
+        };
+        let v = Values::new(&embedded(&site, None));
+        assert_eq!(v.text("has_crawler_addresses"), Some("yes"));
+        assert_eq!(v.text("crawler_addresses"), Some("192.0.2.1, 2001:db8::1"));
     }
 
     #[test]

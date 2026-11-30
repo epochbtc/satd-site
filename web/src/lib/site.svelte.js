@@ -24,9 +24,10 @@ import { count, counted, duration, clock } from './format.js';
  * @typedef {object} SiteData
  * @property {string} network      the network this page is for
  * @property {string[]} networks   every network the gateway serves
- * @property {{ operator: string | null, contact: string | null }} site
+ * @property {{ operator: string | null, contact: string | null, crawler_addresses: string[] }} site
  * @property {string[]} methods  the node methods the gateway may call
  * @property {Snapshot | null} status
+ * @property {import('./crawl.js').Crawl | null} crawl
  */
 
 /**
@@ -60,8 +61,12 @@ export const site = $state({
 	contact: embedded?.site.contact ?? null,
 	/** @type {string[]} */
 	methods: embedded?.methods ?? [],
+	/** @type {string[]} */
+	crawlerAddresses: embedded?.site.crawler_addresses ?? [],
 	/** @type {Record<string, Snapshot | null>} */
-	status: embedded ? { [embedded.network]: embedded.status } : {}
+	status: embedded ? { [embedded.network]: embedded.status } : {},
+	/** @type {Record<string, import('./crawl.js').Crawl | null>} */
+	crawl: embedded ? { [embedded.network]: embedded.crawl } : {}
 });
 
 /**
@@ -89,13 +94,19 @@ export function statusSlots(s) {
 }
 
 const POLL_MS = 15_000;
+/** The gateway asks the node for the crawl once a minute. */
+const CRAWL_POLL_MS = 60_000;
 
 /**
- * Keep one network's snapshot current while the page is visible.
- * Returns a function that stops it.
- * @param {string} network
+ * Ask `url` every `everyMs` while the page is visible, the first time when
+ * what the page holds (from `fetchedAt`, Unix seconds) is due to be
+ * replaced. Returns a function that stops it.
+ * @param {string} url
+ * @param {number} everyMs
+ * @param {number | undefined} fetchedAt
+ * @param {(answer: any) => void} keep
  */
-export function follow(network) {
+function poller(url, everyMs, fetchedAt, keep) {
 	let stopped = false;
 	/** @type {ReturnType<typeof setTimeout> | undefined} */
 	let timer;
@@ -103,22 +114,48 @@ export function follow(network) {
 		if (stopped) return;
 		if (document.visibilityState === 'visible') {
 			try {
-				const res = await fetch(`/api/v1/${network}/status`, { cache: 'no-store' });
-				if (res.ok) site.status[network] = await res.json();
+				const res = await fetch(url, { cache: 'no-store' });
+				if (res.ok) keep(await res.json());
 			} catch {
 				// Keep what is shown; the next poll tries again.
 			}
 		}
-		if (!stopped) timer = setTimeout(poll, POLL_MS);
+		if (!stopped) timer = setTimeout(poll, everyMs);
 	}
-	// The first poll comes when the snapshot the page was served with is
-	// due to be replaced. A visitor's clock that runs ahead or behind the
-	// gateway's cannot push it past one interval.
-	const fresh = site.status[network];
-	const ageMs = fresh ? Date.now() - fresh.fetched_at * 1000 : Infinity;
-	timer = setTimeout(poll, Math.min(POLL_MS, Math.max(0, POLL_MS - ageMs)));
+	// A visitor's clock that runs ahead or behind the gateway's cannot push
+	// the first poll past one interval.
+	const ageMs = fetchedAt !== undefined ? Date.now() - fetchedAt * 1000 : Infinity;
+	timer = setTimeout(poll, Math.min(everyMs, Math.max(0, everyMs - ageMs)));
 	return () => {
 		stopped = true;
 		clearTimeout(timer);
 	};
+}
+
+/**
+ * Keep one network's snapshot current while the page is visible.
+ * Returns a function that stops it.
+ * @param {string} network
+ */
+export function follow(network) {
+	return poller(
+		`/api/v1/${network}/status`,
+		POLL_MS,
+		site.status[network]?.fetched_at,
+		(answer) => (site.status[network] = answer)
+	);
+}
+
+/**
+ * Keep one network's crawl counts current while the page is visible. They
+ * carry their own `stale`. Returns a function that stops it.
+ * @param {string} network
+ */
+export function followCrawl(network) {
+	return poller(
+		`/api/v1/${network}/network`,
+		CRAWL_POLL_MS,
+		site.crawl[network]?.fetched_at,
+		(answer) => (site.crawl[network] = answer.crawl)
+	);
 }
