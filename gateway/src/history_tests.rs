@@ -496,3 +496,27 @@ fn a_refused_export_says_what_the_token_lacks() {
     assert!(export_hint(&NodeError::Http(401)).is_some());
     assert!(export_hint(&NodeError::Transport("refused".into())).is_none());
 }
+
+/// The archive never holds one lock while it waits for another: a list
+/// asked for while an ingest holds the points leaves the sizes free for
+/// that ingest to take.
+#[test]
+fn the_archive_does_not_hold_the_sizes_while_waiting_for_the_points() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = std::sync::Arc::new(History::open(dir.path(), "main").unwrap());
+    let now = unix_now();
+    h.ingest(&keyed(now - 60), now).unwrap();
+    let points = h.points.write().unwrap();
+    let lister = {
+        let h = h.clone();
+        std::thread::spawn(move || h.archive().len())
+    };
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    // What an ingest takes next, with the points still held.
+    assert!(
+        h.sizes.try_write().is_ok(),
+        "the archive holds the sizes while it waits for the points"
+    );
+    drop(points);
+    assert_eq!(lister.join().unwrap(), 1);
+}

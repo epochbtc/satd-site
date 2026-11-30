@@ -243,10 +243,13 @@
 	.notes .label {
 		color: var(--ink-soft);
 	}
-	/* On a phone the height gives up its column to keep the rest in view. */
+	/* On a phone the height and size give up their columns to keep the
+	   time, the count and the link in view. */
 	@media (max-width: 30rem) {
 		.archive :global(td:nth-child(3)),
-		.archive thead th:nth-child(3) {
+		.archive :global(td:nth-child(4)),
+		.archive thead th:nth-child(3),
+		.archive thead th:nth-child(4) {
 			display: none;
 		}
 	}

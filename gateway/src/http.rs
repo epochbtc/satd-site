@@ -121,15 +121,23 @@ fn over_limit(state: &AppState, peer: SocketAddr, headers: &HeaderMap) -> Option
 const EVERYONE: ClientKey = ClientKey::V4([0; 4]);
 
 /// Charge one snapshot download to its client and to everyone's bucket:
-/// `Some` is the 429 to send instead.
+/// `Some` is the 429 to send instead. The client's own bucket is asked
+/// first, so a client over its own limit spends nothing of everyone's; a
+/// download everyone's bucket refuses gives the client's token back.
 fn over_download_limit(
     state: &AppState,
     peer: SocketAddr,
     headers: &HeaderMap,
 ) -> Option<Response> {
-    let addr = client_addr(peer.ip(), headers, &state.trusted_proxies);
-    limited(state.downloads.check(ClientKey::from(addr)))
-        .or_else(|| limited(state.downloads_global.check(EVERYONE)))
+    let client = ClientKey::from(client_addr(peer.ip(), headers, &state.trusted_proxies));
+    if let Some(refused) = limited(state.downloads.check(client)) {
+        return Some(refused);
+    }
+    let refused = limited(state.downloads_global.check(EVERYONE));
+    if refused.is_some() {
+        state.downloads.refund(client);
+    }
+    refused
 }
 
 fn limited(decision: Decision) -> Option<Response> {

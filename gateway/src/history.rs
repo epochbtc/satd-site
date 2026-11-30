@@ -716,6 +716,10 @@ impl History {
             .breakdown
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(breakdown);
+        *points = next;
+        drop(points);
+        // Not under the points' lock: no lock is taken while another is
+        // held (see `archive`).
         {
             let mut sizes = self
                 .sizes
@@ -724,8 +728,6 @@ impl History {
             sizes.insert(t, bytes.len() as u64);
             sizes.retain(|t, _| keep.contains(t));
         }
-        *points = next;
-        drop(points);
         for t in times.iter().filter(|t| !keep.contains(t)) {
             remove_if_there(&self.export_path(*t))?;
         }
@@ -737,11 +739,15 @@ impl History {
         if !self.is_kept() {
             return Vec::new();
         }
+        // The points are copied out and their lock released before the
+        // sizes' is taken: no lock here is held while another is waited
+        // for, so this cannot wait on an ingest that holds the points.
+        let points = self.points();
         let sizes = self
             .sizes
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        self.points()
+        points
             .iter()
             .rev()
             .map(|p| ArchiveEntry {

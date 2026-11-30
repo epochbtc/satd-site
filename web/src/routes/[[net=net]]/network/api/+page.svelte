@@ -19,14 +19,13 @@
 	/**
 	 * The survey's endpoints. `path` is under `/api/v1/<network>`; `node`
 	 * is what to ask your own satd for the same.
-	 * @type {{ path: string, gives: string, fields: string[], charged: string, node: string, note?: string }[]}
+	 * @type {{ path: string, gives: string, fields: string[], node: string, note?: string }[]}
 	 */
 	const ENDPOINTS = [
 		{
 			path: '/network',
 			gives: 'The crawl’s counts now',
 			fields: ['network', 'crawl'],
-			charged: 'Requests',
 			node: 'sat-cli getcrawlinfo',
 			note: '`crawl` is null until the node has answered once; `crawl.stale` says the counts are from `crawl.fetched_at`.'
 		},
@@ -34,36 +33,32 @@
 			path: '/network/history',
 			gives: 'The counts of each kept snapshot, oldest first',
 			fields: ['network', 'kept', 'points'],
-			charged: 'Requests',
-			node: 'sat-cli dumpcrawlsnapshot, each hour'
+			node: 'sat-cli dumpcrawlsnapshot (hourly)'
 		},
 		{
 			path: '/network/breakdown',
 			gives: 'The newest snapshot’s breakdown: implementations, claims, user agents, transport per network, autonomous systems',
 			fields: ['network', 'kept', 'breakdown'],
-			charged: 'Requests',
 			node: 'sat-cli dumpcrawlsnapshot'
 		},
 		{
 			path: '/network/snapshots',
 			gives: 'The kept snapshots, newest first, as Bitnodes lists its own',
 			fields: ['network', 'kept', 'count', 'next', 'previous', 'results'],
-			charged: 'Requests',
-			node: 'sat-cli dumpcrawlsnapshot, each hour',
+			node: 'sat-cli dumpcrawlsnapshot (hourly)',
 			note: '`next` and `previous` are always null: the list is one page. Each result’s `url` is a path on this site.'
 		},
 		{
 			path: '/network/snapshots/<timestamp>',
 			gives: 'One kept snapshot, in Bitnodes’ shape, gzip-encoded when the client takes it',
 			fields: ['timestamp', 'total_nodes', 'latest_height', 'nodes', 'satd'],
-			charged: 'Requests and downloads',
-			node: 'sat-cli dumpcrawlsnapshot'
+			node: 'sat-cli dumpcrawlsnapshot',
+			note: 'Charged to the download allowance as well as the request allowance (see the limits below). A `<timestamp>` is one the list gives.'
 		},
 		{
 			path: '/status',
 			gives: 'The node’s tip, version, peers and uptime',
 			fields: ['network', 'fetched_at', 'stale', 'node'],
-			charged: 'Requests',
 			node: 'sat-cli getblockchaininfo; sat-cli getnetworkinfo; sat-cli uptime'
 		}
 	];
@@ -96,14 +91,13 @@
 
 	<section aria-labelledby="endpoints">
 		<h2 id="endpoints">Endpoints</h2>
+		<p class="context">Each path is under <code>{api}</code>.</p>
 		<div class="fit">
 			<table aria-labelledby="endpoints">
 				<thead>
 					<tr>
 						<th scope="col">Endpoint</th>
 						<th scope="col">Gives</th>
-						<th scope="col">Fields</th>
-						<th scope="col">Charged to</th>
 						<th scope="col">From your own node</th>
 					</tr>
 				</thead>
@@ -111,7 +105,7 @@
 					{#each ENDPOINTS as e (e.path)}
 						<tr>
 							<th scope="row" aria-describedby={e.note ? noteId(e.path) : undefined}
-								><code title={e.note ? plain(e.note) : undefined}>{api}{e.path}</code
+								><code title={e.note ? plain(e.note) : undefined}>{e.path}</code
 								>{#if e.note}<a
 										class="mark"
 										href="#{noteId(e.path)}"
@@ -119,12 +113,15 @@
 										tabindex="-1">{mark(e.path)}</a
 									>{/if}</th
 							>
-							<td>{e.gives}</td>
-							<td class="fields">
-								{#each e.fields as f, i (f)}{#if i > 0}, {/if}<code>{f}</code>{/each}
+							<td>
+								{e.gives}
+								<span class="fields"
+									>{#each e.fields as f, i (f)}{#if i > 0}{', '}{/if}<code>{f}</code>{/each}</span
+								>
 							</td>
-							<td>{e.charged}</td>
-							<td class="cli"><code>{e.node}</code></td>
+							<td class="cli">
+								{#each e.node.split('; ') as c (c)}<code>{c}</code>{/each}
+							</td>
 						</tr>
 					{/each}
 				</tbody>
@@ -139,9 +136,8 @@
 			{/each}
 		</ol>
 		<p class="context">
-			<code>/api/v1/networks</code> lists the networks this site serves. A snapshot’s
-			<code>&lt;timestamp&gt;</code> is one of those the list gives; the
-			<a href="{prefix}/network/archive">archive</a> links each.
+			<code>/api/v1/networks</code> lists the networks this site serves. The
+			<a href="{prefix}/network/archive">archive</a> links each kept snapshot.
 		</p>
 	</section>
 
@@ -220,7 +216,12 @@
 		padding-top: 0;
 	}
 	th[scope='row'] code {
-		overflow-wrap: anywhere;
+		white-space: nowrap;
+	}
+	.fields {
+		display: block;
+		margin-top: 0.25rem;
+		color: var(--ink-faint);
 	}
 	td {
 		font-size: var(--step--1);
@@ -230,9 +231,8 @@
 		white-space: nowrap;
 		color: var(--slate);
 	}
-	.cli code,
-	.fields code {
-		white-space: nowrap;
+	.cli code {
+		display: block;
 	}
 	.mark {
 		font-size: 0.7em;
