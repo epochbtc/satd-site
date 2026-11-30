@@ -22,12 +22,25 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::crawl::{FAMILIES, Families, Reachable, Transport};
-use crate::node::ExportClient;
+use crate::node::{ExportClient, NodeError};
+
+/// Why one export was not kept: the node's answer, or the export itself.
+#[derive(Debug, thiserror::Error)]
+enum Fetch {
+    #[error(transparent)]
+    Node(NodeError),
+    #[error(transparent)]
+    History(HistoryError),
+}
 
 /// Every export of this many seconds back is kept...
 pub const KEEP_ALL_SECS: u64 = 7 * 86_400;
 /// ...then one a UTC day, back to this.
 pub const KEEP_DAILY_SECS: u64 = 90 * 86_400;
+/// An export stamped further ahead of the gateway's clock than this is
+/// refused: kept, it would never age out and no later export could follow
+/// it.
+pub const FUTURE_GRACE_SECS: u64 = 3600;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Refused {
@@ -186,7 +199,10 @@ fn project_node(node: &Value) -> Result<Value, Refused> {
 /// The export's own summary, field by field.
 fn project_summary(satd: &Map<String, Value>) -> Result<Value, Refused> {
     let get = |name: &str| satd.get(name).unwrap_or(&Value::Null);
-    let learned = get("learned_not_dialled");
+    let learned = match get("learned_not_dialled") {
+        v @ (Value::Null | Value::Object(_)) => v,
+        _ => return Err(refuse("learned_not_dialled is not a map")),
+    };
     let countries = match get("countries") {
         Value::Null => Value::Null,
         Value::Object(m) => {
@@ -331,6 +347,23 @@ pub fn kept(times: &[u64], now: u64) -> Vec<u64> {
     out
 }
 
+/// What became of one export.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ingested {
+    Kept,
+    /// No newer than the last kept: the node had not moved on, or its
+    /// clock went back.
+    NotNewer,
+}
+
+fn remove_if_there(path: &Path) -> Result<(), HistoryError> {
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(io(path)(e)),
+    }
+}
+
 /// One network's kept exports and series, on disk under `dir`:
 /// `exports/<timestamp>.json.gz` and `series.json`.
 #[derive(Debug)]
@@ -362,25 +395,86 @@ fn unix_now() -> u64 {
 }
 
 impl History {
-    /// Open, or create, the history under `data_dir/<network>`.
+    /// Open, or create, the history under `data_dir/<network>`, and make
+    /// the series agree with the export files: a file no point names is
+    /// counted in, a point whose file is gone is dropped, and a series file
+    /// that cannot be read is set aside and built again from the files.
+    /// An export file that no longer passes the check is set aside too.
     pub fn open(data_dir: &Path, network: &str) -> Result<Self, HistoryError> {
         let dir = data_dir.join(network);
         let exports = dir.join("exports");
         std::fs::create_dir_all(&exports).map_err(io(&exports))?;
         let series = dir.join("series.json");
-        let points = match std::fs::read(&series) {
-            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|source| HistoryError::Json {
-                path: series.clone(),
-                source,
-            })?,
+        let now = unix_now();
+        let read: Vec<Point> = match std::fs::read(&series) {
+            Ok(bytes) => match serde_json::from_slice(&bytes) {
+                Ok(points) => points,
+                Err(e) => {
+                    let aside = dir.join(format!("series.json.unreadable-{now}"));
+                    tracing::warn!(
+                        network, error = %e,
+                        "series.json unreadable; set aside and built again from the exports"
+                    );
+                    std::fs::rename(&series, &aside).map_err(io(&series))?;
+                    Vec::new()
+                }
+            },
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
             Err(e) => return Err(io(&series)(e)),
         };
-        Ok(Self {
+
+        // The export files' times; a leftover from an interrupted write
+        // is removed.
+        let mut files = Vec::new();
+        for entry in std::fs::read_dir(&exports).map_err(io(&exports))? {
+            let path = entry.map_err(io(&exports))?.path();
+            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            if name.ends_with(".tmp") {
+                remove_if_there(&path)?;
+            } else if let Some(t) = name.strip_suffix(".json.gz").and_then(|t| t.parse().ok()) {
+                files.push(t);
+            }
+        }
+        files.sort_unstable();
+
+        let mut points: Vec<Point> = read
+            .iter()
+            .filter(|p| files.binary_search(&p.t).is_ok())
+            .cloned()
+            .collect();
+        let mut changed = points.len() != read.len();
+        for &t in &files {
+            if points.iter().any(|p| p.t == t) {
+                continue;
+            }
+            changed = true;
+            let path = exports.join(format!("{t}.json.gz"));
+            let file = std::fs::File::open(&path).map_err(io(&path))?;
+            let export: Result<Value, _> =
+                serde_json::from_reader(flate2::read::GzDecoder::new(file));
+            match export.ok().map(|e| check(&e)) {
+                Some(Ok((_, point))) if point.t == t => points.push(point),
+                _ => {
+                    tracing::warn!(network, file = %path.display(), "export file set aside: it does not read as a kept export");
+                    std::fs::rename(&path, path.with_extension("gz.unreadable"))
+                        .map_err(io(&path))?;
+                }
+            }
+        }
+        // A point stamped ahead of the clock would wedge the series.
+        let before = points.len();
+        points.retain(|p| p.t <= now.saturating_add(FUTURE_GRACE_SECS));
+        changed |= points.len() != before;
+        points.sort_by_key(|p| p.t);
+        let history = Self {
             network: network.to_owned(),
             dir,
             points: RwLock::new(points),
-        })
+        };
+        if changed {
+            history.write_series(&history.points())?;
+        }
+        Ok(history)
     }
 
     pub fn network(&self) -> &str {
@@ -407,12 +501,14 @@ impl History {
     }
 
     /// Check, keep and count one export, then prune to the retention at
-    /// `now`. An export no newer than the last kept is skipped. Blocking:
-    /// run it off the async workers.
-    pub fn ingest(&self, export: &Value, now: u64) -> Result<bool, HistoryError> {
+    /// `now`. Blocking: run it off the async workers.
+    pub fn ingest(&self, export: &Value, now: u64) -> Result<Ingested, HistoryError> {
         let (projected, point) = check(export)?;
+        if point.t > now.saturating_add(FUTURE_GRACE_SECS) {
+            return Err(refuse("its timestamp is ahead of this gateway's clock").into());
+        }
         if self.latest().is_some_and(|t| point.t <= t) {
-            return Ok(false);
+            return Ok(Ingested::NotNewer);
         }
         let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
         let path = self.export_path(point.t);
@@ -427,24 +523,30 @@ impl History {
             .points
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        points.push(point);
-        let times: Vec<u64> = points.iter().map(|p| p.t).collect();
+        let mut next = points.clone();
+        next.push(point);
+        let times: Vec<u64> = next.iter().map(|p| p.t).collect();
         let keep = kept(&times, now);
+        next.retain(|p| keep.contains(&p.t));
+        // The series is written first: a crash after it leaves a file no
+        // point names, which the next start removes, never a point whose
+        // file is gone.
+        self.write_series(&next)?;
+        *points = next;
+        drop(points);
         for t in times.iter().filter(|t| !keep.contains(t)) {
-            let old = self.export_path(*t);
-            match std::fs::remove_file(&old) {
-                Ok(()) => {}
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => return Err(io(&old)(e)),
-            }
+            remove_if_there(&self.export_path(*t))?;
         }
-        points.retain(|p| keep.contains(&p.t));
-        let series = serde_json::to_vec(&*points).map_err(|source| HistoryError::Json {
-            path: self.dir.join("series.json"),
+        Ok(Ingested::Kept)
+    }
+
+    fn write_series(&self, points: &[Point]) -> Result<(), HistoryError> {
+        let path = self.dir.join("series.json");
+        let bytes = serde_json::to_vec(points).map_err(|source| HistoryError::Json {
+            path: path.clone(),
             source,
         })?;
-        write_atomic(&self.dir.join("series.json"), &series)?;
-        Ok(true)
+        write_atomic(&path, &bytes)
     }
 
     /// Take the export every `every`, the first at once unless the last
@@ -461,8 +563,8 @@ impl History {
         let mut failing = false;
         loop {
             ticker.tick().await;
-            let export = match client.dump_keyed().await {
-                Ok(export) => export,
+            let answer = match client.dump_keyed().await {
+                Ok(answer) => answer,
                 Err(e) => {
                     if !failing {
                         tracing::warn!(network = %self.network, error = %e, "crawl export failed");
@@ -476,10 +578,18 @@ impl History {
             }
             failing = false;
             let history = self.clone();
-            let kept =
-                tokio::task::spawn_blocking(move || history.ingest(&export, unix_now())).await;
+            // Parsed off the async workers: it runs to megabytes.
+            let kept = tokio::task::spawn_blocking(move || {
+                let export = answer.result().map_err(Fetch::Node)?;
+                history.ingest(&export, unix_now()).map_err(Fetch::History)
+            })
+            .await;
             match kept {
-                Ok(Ok(_)) => {}
+                Ok(Ok(Ingested::Kept)) => {}
+                Ok(Ok(Ingested::NotNewer)) => tracing::info!(
+                    network = %self.network,
+                    "crawl export no newer than the last kept; skipped"
+                ),
                 Ok(Err(e)) => {
                     tracing::warn!(network = %self.network, error = %e, "crawl export not kept")
                 }

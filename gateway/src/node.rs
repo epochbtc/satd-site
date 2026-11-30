@@ -133,9 +133,10 @@ impl ExportClient {
         }))
     }
 
-    /// `dumpcrawlsnapshot` with no parameters: the keyed export.
-    pub async fn dump_keyed(&self) -> Result<Value, NodeError> {
-        self.inner.call(Method::DumpCrawlSnapshot).await
+    /// `dumpcrawlsnapshot` with no parameters: the keyed export, read but
+    /// not parsed ([`RawAnswer::result`] parses it).
+    pub async fn dump_keyed(&self) -> Result<RawAnswer, NodeError> {
+        self.inner.call_raw(Method::DumpCrawlSnapshot).await
     }
 }
 
@@ -176,6 +177,12 @@ impl NodeClient {
     /// Call one allowlisted method with no parameters. The keyed export
     /// goes through [`ExportClient`] only.
     pub async fn call(&self, method: Method) -> Result<Value, NodeError> {
+        let answer = self.call_raw(method).await?;
+        answer.result()
+    }
+
+    /// Send the call and read the answer whole, unparsed.
+    async fn call_raw(&self, method: Method) -> Result<RawAnswer, NodeError> {
         let body = json!({"jsonrpc": "2.0", "id": 0, "method": method.name(), "params": []});
         let mut request = self.http.post(&self.url).json(&body);
         if let Some(value) = self.authorization().await? {
@@ -185,13 +192,29 @@ impl NodeClient {
             .send()
             .await
             .map_err(|e| NodeError::Transport(e.without_url().to_string()))?;
-        let status = response.status();
+        let status = response.status().as_u16();
+        let bytes = read_capped(response, self.max_bytes).await?;
+        Ok(RawAnswer { status, bytes })
+    }
+}
+
+/// A node's answer as read, before it is parsed. The keyed export's runs to
+/// megabytes, so it is parsed off the async workers.
+#[derive(Debug)]
+pub struct RawAnswer {
+    status: u16,
+    bytes: Vec<u8>,
+}
+
+impl RawAnswer {
+    /// The call's `result`, or its error.
+    pub fn result(&self) -> Result<Value, NodeError> {
+        let ok = (200..300).contains(&self.status);
         // Core answers an RPC error with a non-2xx status and a JSON body,
         // so the body is read first and the status judged after.
-        let bytes = read_capped(response, self.max_bytes).await?;
-        let answer: Value = match serde_json::from_slice(&bytes) {
+        let mut answer: Value = match serde_json::from_slice(&self.bytes) {
             Ok(v) => v,
-            Err(_) if !status.is_success() => return Err(NodeError::Http(status.as_u16())),
+            Err(_) if !ok => return Err(NodeError::Http(self.status)),
             Err(e) => return Err(NodeError::Malformed(e.to_string())),
         };
         if let Some(error) = answer.get("error").filter(|e| !e.is_null()) {
@@ -204,11 +227,11 @@ impl NodeClient {
                     .to_owned(),
             });
         }
-        if !status.is_success() {
-            return Err(NodeError::Http(status.as_u16()));
+        if !ok {
+            return Err(NodeError::Http(self.status));
         }
-        match answer.get("result") {
-            Some(result) => Ok(result.clone()),
+        match answer.get_mut("result") {
+            Some(result) => Ok(result.take()),
             None => Err(NodeError::Malformed("no result".into())),
         }
     }

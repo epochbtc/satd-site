@@ -26,8 +26,6 @@ pub enum StartError {
     Node(#[from] node::NodeError),
     #[error(transparent)]
     Page(#[from] page::PageError),
-    #[error(transparent)]
-    History(#[from] history::HistoryError),
     #[error("cannot listen on {addr}: {source}")]
     Listen {
         addr: SocketAddr,
@@ -57,13 +55,23 @@ pub async fn start(config: &Config) -> Result<Running, StartError> {
         if let (Some(export), Some(data_dir)) =
             (node::ExportClient::new(net)?, config.data_dir.as_deref())
         {
-            let history = Arc::new(history::History::open(data_dir, &net.name)?);
-            tokio::spawn(
-                history
-                    .clone()
-                    .run(export, Duration::from_secs(net.crawl_export_secs)),
-            );
-            histories.push(history);
+            // A history that cannot be opened is logged and left out: the
+            // rest of the site does not depend on it.
+            match history::History::open(data_dir, &net.name) {
+                Ok(history) => {
+                    let history = Arc::new(history);
+                    tokio::spawn(
+                        history
+                            .clone()
+                            .run(export, Duration::from_secs(net.crawl_export_secs)),
+                    );
+                    histories.push(history);
+                }
+                Err(e) => tracing::error!(
+                    network = %net.name, error = %e,
+                    "crawl history not kept: its directory cannot be opened"
+                ),
+            }
         }
         let client = node::NodeClient::new(net)?;
         let cache = Arc::new(status::StatusCache::with_crawl_every(

@@ -128,6 +128,104 @@ fn odd_fields_are_refused_not_kept() {
     let mut odd = keyed(1);
     odd["satd"]["countries"]["203.0.113.7"] = json!(1);
     assert!(check(&odd).is_err());
+    for bad in [json!(7), json!("many"), json!([1])] {
+        let mut odd = keyed(1);
+        odd["satd"]["learned_not_dialled"] = bad;
+        assert!(check(&odd).is_err());
+    }
+}
+
+#[test]
+fn an_export_stamped_ahead_of_the_clock_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = History::open(dir.path(), "main").unwrap();
+    let now = 1_800_000_000;
+    // Within the grace: a node whose clock runs a little ahead.
+    assert_eq!(h.ingest(&keyed(now + 1800), now).unwrap(), Ingested::Kept);
+    // Further: kept, it would never age out and nothing could follow it.
+    let e = h.ingest(&keyed(now + 3 * 3600), now).unwrap_err();
+    assert!(e.to_string().contains("ahead"), "{e}");
+    assert_eq!(h.points().len(), 1);
+    // An honest export after it is kept.
+    assert_eq!(
+        h.ingest(&keyed(now + 3600), now + 3600).unwrap(),
+        Ingested::Kept
+    );
+}
+
+#[test]
+fn open_makes_the_series_agree_with_the_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let now = unix_now();
+    let base = now - 10 * 3600;
+    {
+        let h = History::open(dir.path(), "main").unwrap();
+        for i in 0..4 {
+            h.ingest(&keyed(base + i * 3600), now).unwrap();
+        }
+    }
+    let main = dir.path().join("main");
+    let exports = main.join("exports");
+    // A crash between an export's file and the series: a file no point
+    // names. A file gone from under a point. A leftover write.
+    let orphan = base + 5 * 3600;
+    std::fs::copy(
+        exports.join(format!("{base}.json.gz")),
+        exports.join("x.tmp"),
+    )
+    .unwrap();
+    {
+        let h = History::open(dir.path(), "main").unwrap();
+        h.ingest(&keyed(orphan), now).unwrap();
+    }
+    let series: Vec<Point> =
+        serde_json::from_slice(&std::fs::read(main.join("series.json")).unwrap()).unwrap();
+    let without: Vec<&Point> = series.iter().filter(|p| p.t != orphan).collect();
+    std::fs::write(
+        main.join("series.json"),
+        serde_json::to_vec(&without).unwrap(),
+    )
+    .unwrap();
+    std::fs::remove_file(exports.join(format!("{base}.json.gz"))).unwrap();
+
+    let h = History::open(dir.path(), "main").unwrap();
+    let times: Vec<u64> = h.points().iter().map(|p| p.t).collect();
+    assert_eq!(times, [base + 3600, base + 7200, base + 3 * 3600, orphan]);
+    assert!(!exports.join("x.tmp").exists());
+    // The series on disk was rewritten to agree.
+    let again: Vec<Point> =
+        serde_json::from_slice(&std::fs::read(main.join("series.json")).unwrap()).unwrap();
+    assert_eq!(again, h.points());
+
+    // An unreadable series is set aside and built again from the files.
+    std::fs::write(main.join("series.json"), b"{not json").unwrap();
+    let h = History::open(dir.path(), "main").unwrap();
+    assert_eq!(h.points().len(), 4);
+    let aside = std::fs::read_dir(&main)
+        .unwrap()
+        .filter(|e| {
+            e.as_ref()
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with("series.json.unreadable-")
+        })
+        .count();
+    assert_eq!(aside, 1);
+
+    // An export file that does not read as one is set aside, not counted.
+    std::fs::write(
+        exports.join(format!("{}.json.gz", base + 8 * 3600)),
+        b"junk",
+    )
+    .unwrap();
+    let h = History::open(dir.path(), "main").unwrap();
+    assert_eq!(h.points().len(), 4);
+    assert!(
+        exports
+            .join(format!("{}.json.gz.unreadable", base + 8 * 3600))
+            .exists()
+    );
 }
 
 #[test]
@@ -172,7 +270,10 @@ fn ingest_keeps_prunes_and_reopens() {
         h.ingest(&keyed(d * day + 7200), now).unwrap();
     }
     // An export no newer than the last is skipped.
-    assert!(!h.ingest(&keyed(99 * day + 7200), now).unwrap());
+    assert_eq!(
+        h.ingest(&keyed(99 * day + 7200), now).unwrap(),
+        Ingested::NotNewer
+    );
     let points = h.points();
     assert!(points.iter().all(|p| now - p.t <= KEEP_DAILY_SECS));
     let files = std::fs::read_dir(dir.path().join("main/exports"))
