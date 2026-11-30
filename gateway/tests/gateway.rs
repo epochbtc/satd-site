@@ -1419,6 +1419,11 @@ async fn a_nodes_page_has_its_rows_fields_and_an_onion_is_found_by_its_address()
         listed.contains(r#"<option value="ipv6" selected>"#),
         "{listed}"
     );
+    // Its JSON link is the same list, filters and all.
+    assert!(
+        listed.contains(r#"href="/api/v1/regtest/network/nodes?network=ipv6""#),
+        "{listed}"
+    );
     // A name that is not a node's, and the built page at its own name.
     for path in [
         "/regtest/network/nodes/node",
@@ -1429,4 +1434,16 @@ async fn a_nodes_page_has_its_rows_fields_and_an_onion_is_found_by_its_address()
         assert_eq!(status, 404, "{path}");
         assert!(!body.contains("__SATD_"), "{path}");
     }
+    // Mainnet is not served here: its node pages go to the first network's,
+    // as every other mainnet page does.
+    let response = no_redirects()
+        .get(format!("http://{}/network/nodes/{onion}", gw.addr))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status().as_u16(), 302);
+    assert_eq!(
+        response.headers()["location"],
+        format!("/regtest/network/nodes/{onion}").as_str()
+    );
 }

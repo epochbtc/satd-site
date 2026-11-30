@@ -17,8 +17,9 @@ pub const NODE_HISTORY: &str = "node_history";
 pub const MARKUP: [&str; 4] = [NODE_ROWS, NODE_FILTERS, NODE_PAGER, NODE_HISTORY];
 
 /// The text markers of the list page.
-pub const LIST_SLOTS: [&str; 6] = [
+pub const LIST_SLOTS: [&str; 7] = [
     "nl_state",
+    "nl_query",
     "nl_total",
     "nl_matched",
     "nl_when",
@@ -414,6 +415,9 @@ pub fn list_slots(kept: bool, list: Option<&ListPage>, set: &mut impl FnMut(&'st
     };
     set("nl_state", state.into());
     if let Some(l) = list {
+        // The list's own query, for links to the same list elsewhere.
+        let q = l.filters.query(l.page);
+        set("nl_query", if q.is_empty() { q } else { format!("?{q}") });
         set("nl_total", count(l.total as u64));
         set("nl_matched", count(l.matched as u64));
         set("nl_page", count(l.page as u64));

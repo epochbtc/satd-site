@@ -408,6 +408,9 @@ export function listSlots(kept, list) {
 					: 'ready'
 	};
 	if (list) {
+		// The list's own query, for links to the same list elsewhere.
+		const q = filtersQuery(list.filters, list.page);
+		out.nl_query = q ? `?${q}` : '';
 		out.nl_total = count(list.total);
 		out.nl_matched = count(list.matched);
 		out.nl_page = count(list.page);

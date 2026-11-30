@@ -69,6 +69,7 @@
 			"pager": "<a rel=\"prev\" href=\"/network/nodes?network=ipv4&amp;ua=Sat%3Cb%3E%26%22%27\">Previous page</a><span>Page 2 of 3</span><a rel=\"next\" href=\"/network/nodes?network=ipv4&amp;ua=Sat%3Cb%3E%26%22%27&amp;page=3\">Next page</a>",
 			"slots": {
 				"nl_state": "ready",
+				"nl_query": "?network=ipv4&ua=Sat%3Cb%3E%26%22%27&page=2",
 				"nl_total": "21,000",
 				"nl_matched": "250",
 				"nl_page": "2",
@@ -103,6 +104,7 @@
 			"pager": "<span>Page 1 of 1</span>",
 			"slots": {
 				"nl_state": "nomatch",
+				"nl_query": "?height=tip&services=p2p_v2&transport=v2_only&implementation=closed_early&asn=AS1&seen=6h",
 				"nl_total": "40",
 				"nl_matched": "0",
 				"nl_page": "1",
@@ -131,6 +133,7 @@
 			"pager": "<span>Page 1 of 1</span>",
 			"slots": {
 				"nl_state": "empty",
+				"nl_query": "",
 				"nl_total": "0",
 				"nl_matched": "0",
 				"nl_page": "1",

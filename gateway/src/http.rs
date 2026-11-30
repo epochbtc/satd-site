@@ -673,9 +673,18 @@ async fn frontend(
             if let Some(limited) = over_limit(&state, peer, request.headers()) {
                 return limited;
             }
+            if state.network(network).is_none() {
+                // As any other page: mainnet's goes to the first network
+                // served when mainnet is not.
+                return match (network, state.networks.first()) {
+                    ("main", Some(first)) if valid_id(id) => {
+                        redirect(&format!("/{}", page::page_path(first.network(), page_name)))
+                    }
+                    _ => not_found_page(&state, frontend, path),
+                };
+            }
             let built = frontend.pages.get(&page::page_path(network, NODE_PAGE));
-            let (Some(template), true, Some(_)) = (built, valid_id(id), state.network(network))
-            else {
+            let (Some(template), true) = (built, valid_id(id)) else {
                 return not_found_page(&state, frontend, path);
             };
             let kept = state.history(network).is_some_and(|h| h.is_kept());

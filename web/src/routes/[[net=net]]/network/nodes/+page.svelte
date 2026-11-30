@@ -13,21 +13,33 @@
 	// A built page has no query; the gateway fills it for the one asked.
 	const search = $derived(building ? '' : page.url.search);
 	const key = $derived(`${net}${search}`);
-	const list = $derived(site.nodes[key]);
+	// While a new query is asked, the list shown before stays: a page
+	// reached with no list yet says it is loading, not that none is kept.
+	const asked = $derived(site.nodes[key]);
+	/** @type {import('#lib/nodes.js').ListPage | null | undefined} */
+	let last = $state(undefined);
+	$effect(() => {
+		if (asked !== undefined) last = asked;
+	});
+	const list = $derived(asked !== undefined ? asked : last);
 	const kept = $derived(site.history.kept[net]);
 
 	$effect(() => {
 		if (!(key in site.nodes)) fetchNodes(net, search);
 	});
 
-	const s = $derived(/** @type {Record<string, string | undefined>} */ (listSlots(kept, list)));
+	const s = $derived(
+		/** @type {Record<string, string | undefined>} */ (
+			list === undefined && !building ? { nl_state: 'loading' } : listSlots(kept, list)
+		)
+	);
 	/** @param {string} n */
 	const t = (n) => slot(n, s[n]);
 	// Undefined until the list is known: what the gateway wrote stays.
 	const rows = $derived(list ? nodeRows(net, list) : undefined);
 	const pager = $derived(list ? nodePager(net, list) : undefined);
 	const filters = $derived(building ? undefined : nodeFilters(list?.filters ?? parseFilters(search)));
-	const json = $derived(`/api/v1/${net}/network/nodes`);
+	const json = $derived(`/api/v1/${net}/network/nodes${t('nl_query')}`);
 
 	/** The columns that need a word, numbered in order. */
 	const NOTES = [
@@ -101,6 +113,7 @@
 	<p class="if-none context">
 		This site does not keep the crawl’s hourly snapshots for {name}, so it has no nodes to list.
 	</p>
+	<p class="if-loading context">Asking for the list.</p>
 	<p class="if-empty context">
 		No snapshot is kept yet. The first is taken within the hour the site starts keeping them.
 	</p>
@@ -174,6 +187,8 @@
 	[data-nl='none'] .if-list,
 	[data-nl]:not([data-nl='none']) .if-none,
 	[data-nl]:not([data-nl='empty']) .if-empty,
+	[data-nl]:not([data-nl='loading']) .if-loading,
+	[data-nl='loading'] .if-list,
 	[data-nl='empty'] .if-list,
 	[data-nl]:not([data-nl='nomatch']) .if-nomatch,
 	[data-nl]:not([data-nl='ready']) .if-ready {
