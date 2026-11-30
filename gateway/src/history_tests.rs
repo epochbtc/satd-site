@@ -154,6 +154,40 @@ fn an_export_stamped_ahead_of_the_clock_is_refused() {
 }
 
 #[test]
+fn open_removes_files_ahead_of_the_clock_or_past_the_retention() {
+    let dir = tempfile::tempdir().unwrap();
+    let now = unix_now();
+    let exports = dir.path().join("main/exports");
+    std::fs::create_dir_all(&exports).unwrap();
+    let write = |t: u64| {
+        let (projected, _) = check(&keyed(t)).unwrap();
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        serde_json::to_writer(&mut gz, &projected).unwrap();
+        std::fs::write(exports.join(format!("{t}.json.gz")), gz.finish().unwrap()).unwrap();
+    };
+    let ahead = now + 3 * 3600;
+    let old = now - KEEP_DAILY_SECS - 86_400;
+    let fine = now - 3600;
+    for t in [ahead, old, fine] {
+        write(t);
+    }
+    let h = History::new(dir.path(), "main").unwrap();
+    assert!(!h.is_kept(), "not kept until read");
+    h.reconcile().unwrap();
+    assert!(h.is_kept());
+    assert_eq!(h.points().iter().map(|p| p.t).collect::<Vec<_>>(), [fine]);
+    assert!(!exports.join(format!("{ahead}.json.gz")).exists());
+    assert!(!exports.join(format!("{old}.json.gz")).exists());
+    // A second start has nothing left to change.
+    let series = std::fs::read(dir.path().join("main/series.json")).unwrap();
+    History::open(dir.path(), "main").unwrap();
+    assert_eq!(
+        std::fs::read(dir.path().join("main/series.json")).unwrap(),
+        series
+    );
+}
+
+#[test]
 fn open_makes_the_series_agree_with_the_files() {
     let dir = tempfile::tempdir().unwrap();
     let now = unix_now();
@@ -263,15 +297,17 @@ fn ingest_keeps_prunes_and_reopens() {
     let dir = tempfile::tempdir().unwrap();
     let h = History::open(dir.path(), "main").unwrap();
     let day = 86_400;
-    let now = 100 * day;
-    // Two a day from day 0, then hourly for the last day.
+    // Real dates: reopening prunes against the clock.
+    let now = unix_now();
+    let start = now - 100 * day;
+    // Two a day for 100 days.
     for d in 0..100u64 {
-        h.ingest(&keyed(d * day + 60), now).unwrap();
-        h.ingest(&keyed(d * day + 7200), now).unwrap();
+        h.ingest(&keyed(start + d * day + 60), now).unwrap();
+        h.ingest(&keyed(start + d * day + 7200), now).unwrap();
     }
     // An export no newer than the last is skipped.
     assert_eq!(
-        h.ingest(&keyed(99 * day + 7200), now).unwrap(),
+        h.ingest(&keyed(start + 99 * day + 7200), now).unwrap(),
         Ingested::NotNewer
     );
     let points = h.points();

@@ -218,7 +218,8 @@ async fn history(State(state): State<Arc<AppState>>, Path(network): Path<String>
         return api_error(StatusCode::NOT_FOUND, "no such network");
     }
     let (kept, points) = match state.history(&network) {
-        Some(h) => (true, h.points()),
+        Some(h) if h.is_kept() => (true, h.points()),
+        Some(_) => (false, Vec::new()),
         None => (false, Vec::new()),
     };
     let mut response = Json(json!({
@@ -272,7 +273,7 @@ fn render(
         &state.site,
         snapshot.as_deref(),
     );
-    embedded.history = state.history(network).is_some();
+    embedded.history = state.history(network).is_some_and(|h| h.is_kept());
     html_response(status, template.render(&Values::new(&embedded)))
 }
 

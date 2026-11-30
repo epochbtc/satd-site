@@ -371,6 +371,9 @@ pub struct History {
     network: String,
     dir: PathBuf,
     points: RwLock<Vec<Point>>,
+    /// What is kept has been read: until then, or while it cannot be, the
+    /// network is served as keeping no history.
+    ready: std::sync::atomic::AtomicBool,
 }
 
 fn io(path: &Path) -> impl FnOnce(std::io::Error) -> HistoryError + '_ {
@@ -406,6 +409,7 @@ impl History {
             network: network.to_owned(),
             dir,
             points: RwLock::new(Vec::new()),
+            ready: std::sync::atomic::AtomicBool::new(false),
         })
     }
 
@@ -483,11 +487,17 @@ impl History {
                 }
             }
         }
-        // A point stamped ahead of the clock would wedge the series.
-        let before = points.len();
-        points.retain(|p| p.t <= now.saturating_add(FUTURE_GRACE_SECS));
-        changed |= points.len() != before;
+        // A point stamped ahead of the clock would wedge the series, and
+        // one past the retention is no longer kept: their files go too.
         points.sort_by_key(|p| p.t);
+        let times: Vec<u64> = points.iter().map(|p| p.t).collect();
+        let keep = kept(&times, now);
+        let before = points.len();
+        points.retain(|p| p.t <= now.saturating_add(FUTURE_GRACE_SECS) && keep.contains(&p.t));
+        changed |= points.len() != before;
+        for t in times.iter().filter(|t| !points.iter().any(|p| p.t == **t)) {
+            remove_if_there(&exports.join(format!("{t}.json.gz")))?;
+        }
         *self
             .points
             .write()
@@ -495,7 +505,13 @@ impl History {
         if changed {
             self.write_series(&self.points())?;
         }
+        self.ready.store(true, std::sync::atomic::Ordering::Release);
         Ok(())
+    }
+
+    /// Whether this network's history has been read and is being kept.
+    pub fn is_kept(&self) -> bool {
+        self.ready.load(std::sync::atomic::Ordering::Acquire)
     }
 
     pub fn network(&self) -> &str {
@@ -575,17 +591,27 @@ impl History {
     /// a refused export is logged every time, since it is never expected.
     pub async fn run(self: std::sync::Arc<Self>, client: ExportClient, every: Duration) {
         // Read what is kept before taking anything new. Until it is read the
-        // series is empty; if it cannot be read, no history is kept this run.
-        let history = self.clone();
-        match tokio::task::spawn_blocking(move || history.reconcile()).await {
-            Ok(Ok(())) => {}
-            Ok(Err(e)) => {
-                tracing::error!(network = %self.network, error = %e, "crawl history not kept: it cannot be read");
-                return;
-            }
-            Err(e) => {
-                tracing::error!(network = %self.network, error = %e, "crawl history not kept: its read failed");
-                return;
+        // network is served as keeping no history; a read that fails is
+        // tried again each interval, logged once.
+        let mut failing = false;
+        loop {
+            let history = self.clone();
+            let read = match tokio::task::spawn_blocking(move || history.reconcile()).await {
+                Ok(read) => read.map_err(|e| e.to_string()),
+                Err(e) => Err(e.to_string()),
+            };
+            match read {
+                Ok(()) => break,
+                Err(e) => {
+                    if !failing {
+                        tracing::error!(
+                            network = %self.network, error = %e,
+                            "crawl history cannot be read; not kept until it can"
+                        );
+                    }
+                    failing = true;
+                    tokio::time::sleep(every).await;
+                }
             }
         }
         let since = self
