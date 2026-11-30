@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { within, seriesOf, scale } from './history.js';
+import { within, seriesOf, scale, keepAnswer, nextAsk, HISTORY_SOON_MS, HISTORY_POLL_MS } from './history.js';
 
 /** @param {number} t @param {number} n */
 const point = (t, n) => ({
@@ -36,4 +36,29 @@ test('the scale brackets the values on round steps', () => {
 	assert.deepEqual(scale([0, 0]), { lo: 0, hi: 1, ticks: [0, 1] });
 	assert.deepEqual(scale([0, 3]), { lo: 0, hi: 3, ticks: [0, 1, 2, 3] });
 	assert.deepEqual(scale([100, 100_000]), { lo: 0, hi: 100_000, ticks: [0, 50_000, 100_000] });
+});
+
+test('each network keeps its own history state', () => {
+	// The first page was mainnet's, served with history kept.
+	/** @type {import('./history.js').HistoryStore} */
+	const store = { kept: { main: true }, points: {} };
+	keepAnswer(store, 'main', { kept: true, points: [point(0, 5)] });
+	// The visitor switches to signet, which keeps none.
+	keepAnswer(store, 'signet', { kept: false, points: [] });
+	assert.equal(store.kept.signet, false);
+	assert.equal(store.points.signet, null);
+	assert.equal(store.kept.main, true);
+	assert.equal(store.points.main?.length, 1);
+	assert.equal(nextAsk(store, 'signet'), HISTORY_SOON_MS);
+	assert.equal(nextAsk(store, 'main'), HISTORY_POLL_MS);
+});
+
+test('a page served while the history was being read learns it is kept', () => {
+	/** @type {import('./history.js').HistoryStore} */
+	const store = { kept: { main: false }, points: {} };
+	assert.equal(nextAsk(store, 'main'), HISTORY_SOON_MS);
+	keepAnswer(store, 'main', { kept: true, points: [point(0, 5), point(3600, 6)] });
+	assert.equal(store.kept.main, true);
+	assert.equal(store.points.main?.length, 2);
+	assert.equal(nextAsk(store, 'main'), HISTORY_POLL_MS);
 });

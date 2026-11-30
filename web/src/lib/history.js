@@ -78,3 +78,40 @@ export function scale(values) {
 	for (let v = from; v <= to + step / 2; v += step) ticks.push(v);
 	return { lo: from, hi: to, ticks };
 }
+
+/**
+ * Which networks keep a history, and their points, as the app knows them.
+ * Each network has its own entry: one page's flag says nothing of another
+ * network the visitor then switches to, and a page served while the
+ * gateway was still reading its history learns it is kept from the
+ * gateway's next answer.
+ *
+ * @typedef {object} HistoryStore
+ * @property {Record<string, boolean>} kept
+ * @property {Record<string, Point[] | null>} points
+ */
+
+/**
+ * Keep one network's answer from /api/v1/{network}/network/history.
+ * @param {HistoryStore} store
+ * @param {string} network
+ * @param {{ kept: boolean, points: Point[] }} answer
+ */
+export function keepAnswer(store, network, answer) {
+	store.kept[network] = answer.kept === true;
+	store.points[network] = answer.kept === true ? answer.points : null;
+}
+
+/** Ask again soon while a network's history is not (yet) kept. */
+export const HISTORY_SOON_MS = 60_000;
+/** A new point comes once an hour; once kept, ask every ten minutes. */
+export const HISTORY_POLL_MS = 600_000;
+
+/**
+ * When to ask for a network's history next.
+ * @param {HistoryStore} store
+ * @param {string} network
+ */
+export function nextAsk(store, network) {
+	return store.kept[network] ? HISTORY_POLL_MS : HISTORY_SOON_MS;
+}

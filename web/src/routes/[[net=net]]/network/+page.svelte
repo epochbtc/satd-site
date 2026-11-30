@@ -16,12 +16,16 @@
 	const method = $derived(`${net === 'main' ? '' : `/${net}`}/network/method`);
 
 	$effect(() => followCrawl(net));
-	$effect(() => (site.hasHistory ? followHistory(net) : undefined));
+	// Always followed: the gateway's answer says whether this network keeps
+	// a history, so a network switched to, or a page served while the
+	// gateway was still reading its history, shows it once it is kept.
+	$effect(() => followHistory(net));
+	const kept = $derived(site.history.kept[net] === true);
 
 	/** The chosen range; a week to start with. */
 	let range = $state('7d');
 	const points = $derived.by(() => {
-		const all = site.history[net];
+		const all = site.history.points[net];
 		const secs = RANGES.find((r) => r.key === range)?.secs ?? 0;
 		return all ? within(all, secs) : [];
 	});
@@ -147,7 +151,7 @@
 	<section
 		class="if-counting history"
 		aria-labelledby="history"
-		data-history={slot('has_history', site.hasHistory ? 'yes' : 'no')}
+		data-history={slot('has_history', kept ? 'yes' : 'no')}
 	>
 		<h2 id="history">Over time</h2>
 		<noscript>

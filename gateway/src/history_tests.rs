@@ -332,3 +332,34 @@ fn ingest_keeps_prunes_and_reopens() {
     assert_eq!(kept["satd"]["export"], "keyed");
     assert!(!kept.to_string().contains("a_new_field"));
 }
+
+/// A stored export that cannot be opened (its permissions, a disk error)
+/// is skipped like one whose contents are wrong; the others are read.
+#[cfg(unix)]
+#[test]
+fn an_export_file_that_cannot_be_opened_is_skipped_not_fatal() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let now = unix_now();
+    {
+        let h = History::open(dir.path(), "main").unwrap();
+        h.ingest(&keyed(now - 7200), now).unwrap();
+        h.ingest(&keyed(now - 3600), now).unwrap();
+    }
+    let main = dir.path().join("main");
+    // Lose the series, so every file is read, and make one unreadable.
+    std::fs::remove_file(main.join("series.json")).unwrap();
+    let locked = main.join(format!("exports/{}.json.gz", now - 7200));
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+    if std::fs::File::open(&locked).is_ok() {
+        // Running as root: permissions do not stop a read.
+        eprintln!("skipped: this user can read a file with mode 000");
+        return;
+    }
+    let h = History::open(dir.path(), "main").unwrap();
+    assert!(h.is_kept());
+    assert_eq!(
+        h.points().iter().map(|p| p.t).collect::<Vec<_>>(),
+        [now - 3600]
+    );
+}

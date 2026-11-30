@@ -456,7 +456,11 @@ impl History {
             let path = entry.map_err(io(&exports))?.path();
             let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
             if name.ends_with(".tmp") {
-                remove_if_there(&path)?;
+                // Best effort: a leftover is never read, so one that cannot
+                // be removed is only logged.
+                if let Err(e) = remove_if_there(&path) {
+                    tracing::warn!(network, file = %name, error = %e, "leftover not removed");
+                }
             } else if let Some(t) = name.strip_suffix(".json.gz").and_then(|t| t.parse().ok()) {
                 files.push(t);
             }
@@ -474,16 +478,27 @@ impl History {
                 continue;
             }
             changed = true;
-            let path = exports.join(format!("{t}.json.gz"));
-            let file = std::fs::File::open(&path).map_err(io(&path))?;
-            let export: Result<Value, _> =
-                serde_json::from_reader(flate2::read::GzDecoder::new(file));
-            match export.ok().map(|e| check(&e)) {
-                Some(Ok((_, point))) if point.t == t => points.push(point),
-                _ => {
-                    tracing::warn!(network, file = %path.display(), "export file set aside: it does not read as a kept export");
-                    std::fs::rename(&path, path.with_extension("gz.unreadable"))
-                        .map_err(io(&path))?;
+            let name = format!("{t}.json.gz");
+            let path = exports.join(&name);
+            // One file that cannot be opened or read, or whose contents are
+            // not a kept export, is skipped: the rest are still read. It is
+            // set aside if it can be; logged by its name only either way.
+            let point = std::fs::File::open(&path)
+                .ok()
+                .and_then(|file| {
+                    serde_json::from_reader::<_, Value>(flate2::read::GzDecoder::new(file)).ok()
+                })
+                .and_then(|export| check(&export).ok())
+                .map(|(_, point)| point)
+                .filter(|point| point.t == t);
+            match point {
+                Some(point) => points.push(point),
+                None => {
+                    let aside = std::fs::rename(&path, path.with_extension("gz.unreadable"));
+                    tracing::warn!(
+                        network, file = %name, set_aside = aside.is_ok(),
+                        "export file skipped: it does not read as a kept export"
+                    );
                 }
             }
         }

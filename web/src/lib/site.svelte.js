@@ -1,5 +1,6 @@
 import { browser } from '$app/env';
 import { count, counted, duration, clock } from './format.js';
+import { keepAnswer, nextAsk } from './history.js';
 
 /**
  * @typedef {object} NodeStatus
@@ -68,10 +69,15 @@ export const site = $state({
 	status: embedded ? { [embedded.network]: embedded.status } : {},
 	/** @type {Record<string, import('./crawl.js').Crawl | null>} */
 	crawl: embedded ? { [embedded.network]: embedded.crawl } : {},
-	/** Whether the page's network has a kept history, as the gateway said. */
-	hasHistory: embedded?.history ?? false,
-	/** @type {Record<string, import('./history.js').Point[] | null>} */
-	history: {}
+	/**
+	 * Which networks keep a history and their points, per network: seeded
+	 * from the page the gateway served, then from each history answer.
+	 * @type {import('./history.js').HistoryStore}
+	 */
+	history: {
+		kept: embedded ? { [embedded.network]: embedded.history } : {},
+		points: {}
+	}
 });
 
 /**
@@ -103,15 +109,16 @@ const POLL_MS = 15_000;
 const CRAWL_POLL_MS = 60_000;
 
 /**
- * Ask `url` every `everyMs` while the page is visible, the first time when
+ * Ask `url` every `every` while the page is visible, the first time when
  * what the page holds (from `fetchedAt`, Unix seconds) is due to be
  * replaced. Returns a function that stops it.
  * @param {string} url
- * @param {number} everyMs
+ * @param {number | (() => number)} every  milliseconds, or a function giving them before each wait
  * @param {number | undefined} fetchedAt
  * @param {(answer: any) => void} keep
  */
-function poller(url, everyMs, fetchedAt, keep) {
+function poller(url, every, fetchedAt, keep) {
+	const everyMs = () => (typeof every === 'function' ? every() : every);
 	let stopped = false;
 	/** @type {ReturnType<typeof setTimeout> | undefined} */
 	let timer;
@@ -125,12 +132,12 @@ function poller(url, everyMs, fetchedAt, keep) {
 				// Keep what is shown; the next poll tries again.
 			}
 		}
-		if (!stopped) timer = setTimeout(poll, everyMs);
+		if (!stopped) timer = setTimeout(poll, everyMs());
 	}
 	// A visitor's clock that runs ahead or behind the gateway's cannot push
 	// the first poll past one interval.
 	const ageMs = fetchedAt !== undefined ? Date.now() - fetchedAt * 1000 : Infinity;
-	timer = setTimeout(poll, Math.min(everyMs, Math.max(0, everyMs - ageMs)));
+	timer = setTimeout(poll, Math.min(everyMs(), Math.max(0, everyMs() - ageMs)));
 	return () => {
 		stopped = true;
 		clearTimeout(timer);
@@ -151,18 +158,20 @@ export function follow(network) {
 	);
 }
 
-/** A new history point comes once an hour; ask every ten minutes. */
-const HISTORY_POLL_MS = 600_000;
-
 /**
  * Keep one network's crawl history current while the page is visible, the
- * first time at once. Returns a function that stops it.
+ * first time at once: every ten minutes once the gateway says it is kept,
+ * every minute until then (a network that keeps none, or a gateway still
+ * reading what it kept). Returns a function that stops it.
  * @param {string} network
  */
 export function followHistory(network) {
-	return poller(`/api/v1/${network}/network/history`, HISTORY_POLL_MS, undefined, (answer) => {
-		site.history[network] = answer.kept ? answer.points : null;
-	});
+	return poller(
+		`/api/v1/${network}/network/history`,
+		() => nextAsk(site.history, network),
+		undefined,
+		(answer) => keepAnswer(site.history, network, answer)
+	);
 }
 
 /**
