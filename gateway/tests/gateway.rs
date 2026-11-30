@@ -761,6 +761,21 @@ async fn the_built_frontend_is_filled_in_on_every_page() {
     assert!(network.contains("21,000"), "{network}");
     // v2 and v1: 9,000 of 21,000.
     assert!(network.contains("42.9%"), "{network}");
+    // The counts are tables, and each note is text in the page that its
+    // row's label points at, for touch screens and screen readers.
+    assert_eq!(network.matches("<table").count(), 4, "{network}");
+    assert!(
+        network.contains(r#"aria-describedby="transport-note-tr_v2_only""#),
+        "{network}"
+    );
+    assert!(
+        network.contains(r#"<li id="transport-note-tr_v2_only""#),
+        "{network}"
+    );
+    assert!(
+        network.contains(r#"<th scope="col" class="num"#),
+        "{network}"
+    );
     assert!(!network.contains("knotsnext"), "{network}");
     let (_, _, method) = get(gw.addr, "/regtest/network/method").await;
     assert!(method.contains("/satd:0.8.0(crawler)/"), "{method}");

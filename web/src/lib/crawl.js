@@ -83,7 +83,6 @@ export function crawlSlots(c) {
 	out.crawl_held = heldBy(c.held_by);
 	out.crawl_fetched = datetime(c.fetched_at);
 	out.crawl_window = duration(c.liveness_secs);
-	out.mismatches = count(c.mismatches);
 	out.reach_total = count(total);
 	/** @param {string} name @param {number} n */
 	const both = (name, n) => {
@@ -98,5 +97,6 @@ export function crawlSlots(c) {
 		both(`tr_${t}`, c.transport[/** @type {keyof Crawl['transport']} */ (t)]);
 	}
 	for (const f of [...FAMILIES, ...UNTOLD]) both(`fam_${f}`, c.families[f]);
+	both('mismatches', c.mismatches);
 	return out;
 }

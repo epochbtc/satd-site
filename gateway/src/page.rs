@@ -118,6 +118,8 @@ const SLOTS: &[&str] = &[
     "fam_closed_early_pct",
     "fam_closed_early_bar",
     "mismatches",
+    "mismatches_pct",
+    "mismatches_bar",
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -423,7 +425,6 @@ fn crawl_values(c: &Crawl, set: &mut impl FnMut(&'static str, String)) {
     set("crawl_held", held_by(&c.held_by));
     set("crawl_fetched", datetime(c.fetched_at));
     set("crawl_window", duration(c.liveness_secs));
-    set("mismatches", count(c.mismatches));
     let total = c.reachable.total;
     let mut both = |name: &'static str, n: u64| {
         set(name, count(n));
@@ -467,6 +468,7 @@ fn set_count_and_share(c: &Crawl, both: &mut impl FnMut(&'static str, u64)) {
     both("fam_claimed", f.claimed);
     both("fam_fake", f.fake);
     both("fam_closed_early", f.closed_early);
+    both("mismatches", c.mismatches);
 }
 
 /// Why the crawl is held, as a clause: "the node is still syncing the chain".
