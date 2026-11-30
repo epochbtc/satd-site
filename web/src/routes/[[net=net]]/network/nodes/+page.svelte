@@ -18,8 +18,8 @@
 	const asked = $derived(site.nodes[key]);
 	// The list shown before, with its network: it stands in only for a
 	// list of the same network.
-	/** @type {{ net: string, list: import('#lib/nodes.js').ListPage | null } | undefined} */
-	let last = $state(undefined);
+	/** @typedef {{ net: string, list: import('#lib/nodes.js').ListPage | null }} Shown */
+	let last = $state(/** @type {Shown | undefined} */ (undefined));
 	$effect(() => {
 		if (asked !== undefined) last = { net, list: asked };
 	});
