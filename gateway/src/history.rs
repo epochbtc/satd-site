@@ -395,15 +395,37 @@ fn unix_now() -> u64 {
 }
 
 impl History {
-    /// Open, or create, the history under `data_dir/<network>`, and make
-    /// the series agree with the export files: a file no point names is
-    /// counted in, a point whose file is gone is dropped, and a series file
-    /// that cannot be read is set aside and built again from the files.
-    /// An export file that no longer passes the check is set aside too.
-    pub fn open(data_dir: &Path, network: &str) -> Result<Self, HistoryError> {
+    /// The history under `data_dir/<network>`, created if need be, with no
+    /// points yet: [`History::reconcile`] reads them, off the async workers
+    /// ([`History::run`] does so first).
+    pub fn new(data_dir: &Path, network: &str) -> Result<Self, HistoryError> {
         let dir = data_dir.join(network);
         let exports = dir.join("exports");
         std::fs::create_dir_all(&exports).map_err(io(&exports))?;
+        Ok(Self {
+            network: network.to_owned(),
+            dir,
+            points: RwLock::new(Vec::new()),
+        })
+    }
+
+    /// [`History::new`], then [`History::reconcile`].
+    pub fn open(data_dir: &Path, network: &str) -> Result<Self, HistoryError> {
+        let history = Self::new(data_dir, network)?;
+        history.reconcile()?;
+        Ok(history)
+    }
+
+    /// Read the series and make it agree with the export files: a file no
+    /// point names is counted in, a point whose file is gone is dropped,
+    /// and a series file that cannot be read is set aside and built again
+    /// from the files. An export file that no longer passes the check is
+    /// set aside too. Blocking, and after a lost series it reads every
+    /// kept export: run it off the async workers.
+    pub fn reconcile(&self) -> Result<(), HistoryError> {
+        let dir = &self.dir;
+        let network = self.network.as_str();
+        let exports = dir.join("exports");
         let series = dir.join("series.json");
         let now = unix_now();
         let read: Vec<Point> = match std::fs::read(&series) {
@@ -466,15 +488,14 @@ impl History {
         points.retain(|p| p.t <= now.saturating_add(FUTURE_GRACE_SECS));
         changed |= points.len() != before;
         points.sort_by_key(|p| p.t);
-        let history = Self {
-            network: network.to_owned(),
-            dir,
-            points: RwLock::new(points),
-        };
+        *self
+            .points
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = points;
         if changed {
-            history.write_series(&history.points())?;
+            self.write_series(&self.points())?;
         }
-        Ok(history)
+        Ok(())
     }
 
     pub fn network(&self) -> &str {
@@ -553,6 +574,20 @@ impl History {
     /// kept one is younger than that. Failures are logged once per outage;
     /// a refused export is logged every time, since it is never expected.
     pub async fn run(self: std::sync::Arc<Self>, client: ExportClient, every: Duration) {
+        // Read what is kept before taking anything new. Until it is read the
+        // series is empty; if it cannot be read, no history is kept this run.
+        let history = self.clone();
+        match tokio::task::spawn_blocking(move || history.reconcile()).await {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => {
+                tracing::error!(network = %self.network, error = %e, "crawl history not kept: it cannot be read");
+                return;
+            }
+            Err(e) => {
+                tracing::error!(network = %self.network, error = %e, "crawl history not kept: its read failed");
+                return;
+            }
+        }
         let since = self
             .latest()
             .map_or(u64::MAX, |t| unix_now().saturating_sub(t));

@@ -270,8 +270,10 @@ async fn the_crawl_is_served_with_named_counts_only() {
     assert_eq!(c["families"]["closed_early"], 240);
     for absent in [
         "knotsnext",
+        // The proxy's failure count (77) is checked by its key: a bare
+        // number can turn up in a timestamp.
         "proxy",
-        "77",
+        "failures",
         "book",
         "61234",
         "countries",
@@ -447,6 +449,32 @@ async fn the_keyed_export_is_kept_and_its_counts_served() {
         .unwrap()
         .collect();
     assert_eq!(files.len(), 1);
+}
+
+#[tokio::test]
+async fn a_restarted_gateway_reads_its_kept_history() {
+    let (_node, node_addr) = fake_node().await;
+    let dir = tempfile::tempdir().unwrap();
+    let config = with_history(node_addr, dir.path());
+    let first = satd_site::start(&config).await.unwrap();
+    wait_for(first.addr, "/api/v1/regtest/network/history", |_, b| {
+        b.contains("\"t\":")
+    })
+    .await;
+    first.server.abort();
+    // The second reads what the first kept, and its own first export is an
+    // hour away: the point it serves is the kept one.
+    let (node2, node2_addr) = fake_node().await;
+    let mut again = config.clone();
+    again.networks[0].rpc_url = format!("http://{node2_addr}/");
+    let second = satd_site::start(&again).await.unwrap();
+    let body = wait_for(second.addr, "/api/v1/regtest/network/history", |_, b| {
+        b.contains("\"t\":")
+    })
+    .await;
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["points"].as_array().unwrap().len(), 1);
+    assert!(node2.exports.lock().unwrap().is_empty());
 }
 
 #[tokio::test]

@@ -55,9 +55,10 @@ pub async fn start(config: &Config) -> Result<Running, StartError> {
         if let (Some(export), Some(data_dir)) =
             (node::ExportClient::new(net)?, config.data_dir.as_deref())
         {
-            // A history that cannot be opened is logged and left out: the
-            // rest of the site does not depend on it.
-            match history::History::open(data_dir, &net.name) {
+            // A history whose directory cannot be made is logged and left
+            // out: the rest of the site does not depend on it. What it holds
+            // is read by its task, off the async workers.
+            match history::History::new(data_dir, &net.name) {
                 Ok(history) => {
                     let history = Arc::new(history);
                     tokio::spawn(
