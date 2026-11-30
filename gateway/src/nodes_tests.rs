@@ -307,3 +307,21 @@ fn the_index_is_its_own_round_trip() {
     let back: NodeIndex = serde_json::from_str(&json).unwrap();
     assert_eq!(back, index);
 }
+
+#[test]
+fn rows_go_with_the_export_they_are_from() {
+    let mut index = NodeIndex::default();
+    index.add(&projected(100, &[n(A)]), 100);
+    index.add(&projected(200, &[n(B)]), 200);
+    // The newest export is dropped: its rows are not shown as the older one's.
+    index.retain(&[100]);
+    assert_eq!(index.latest(), Some(100));
+    assert!(index.rows.is_empty());
+    assert_eq!(index.latest_height, None);
+    let list = index.list(&Filters::parse(""));
+    assert_eq!(list.matched, 0);
+    // Retention that keeps the newest keeps its rows.
+    index.add(&projected(300, &[n(A)]), 300);
+    index.retain(&[300]);
+    assert_eq!(index.rows.len(), 1);
+}

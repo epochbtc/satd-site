@@ -216,6 +216,7 @@ impl NodeIndex {
     /// exports it spans and is dropped when it spans none; two runs left
     /// with no kept export between them and nothing changed are one.
     pub fn retain(&mut self, keep: &[u64]) {
+        let latest = self.latest();
         self.times.retain(|t| keep.binary_search(t).is_ok());
         let times = &self.times;
         self.runs.retain(|_, runs| {
@@ -245,7 +246,9 @@ impl NodeIndex {
             *runs = merged;
             !runs.is_empty()
         });
-        if self.latest().is_none() {
+        // The rows are the latest export's: when it is no longer kept, they
+        // describe nothing the index covers, and go until the next export.
+        if self.latest() != latest {
             self.rows.clear();
             self.latest_height = None;
         }
