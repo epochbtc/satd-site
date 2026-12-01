@@ -75,8 +75,11 @@ for _ in $(seq 60); do
 done
 docker logs "$container" 2>&1 | tail -5
 
+# Skipped: Caddy's admin port, which listens on loopback only and so is
+# seen here but not from outside, and the runner's own SSH server, as an
+# operator skips theirs.
 check=("$here/check-exposure.sh" --cacert "$root"
-	--skip "2019" --forbid "hidden-app.example")
+	--skip "2019 22" --forbid "hidden-app.example")
 
 echo "== the Caddyfile serves the site's names only (HOST given as a name)"
 "${check[@]}" localhost site.test www.site.test
