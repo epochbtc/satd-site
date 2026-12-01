@@ -3,7 +3,8 @@
 #
 #   deploy/check-exposure.sh [options] HOST NAME...
 #
-# HOST is the server's public IP address (or a name that resolves to it);
+# HOST is the server's public IP address, or a name that resolves to it
+# (resolved once, IPv4 first);
 # each NAME is one of the site's names. Run it from another machine after
 # every change to the host's firewall, Caddy or listeners.
 #
@@ -69,6 +70,25 @@ names=("$@")
 for tool in curl openssl timeout; do
 	command -v "$tool" >/dev/null || { echo "needs $tool" >&2; exit 2; }
 done
+
+# curl's --resolve needs an address: resolve a name once, IPv4 first.
+case "$host" in
+*:* | *[!0-9.]*)
+	case "$host" in
+	*:*) ;;
+	*)
+		addr=$(getent ahostsv4 "$host" 2>/dev/null | awk 'NR==1 {print $1}')
+		[ -n "$addr" ] || addr=$(getent ahosts "$host" 2>/dev/null | awk 'NR==1 {print $1}')
+		if [ -z "$addr" ]; then
+			echo "cannot resolve $host" >&2
+			exit 2
+		fi
+		echo "$host is $addr"
+		host=$addr
+		;;
+	esac
+	;;
+esac
 
 failures=0
 pass() { printf 'PASS  %s\n' "$*"; }
@@ -214,7 +234,7 @@ header_hosts_ok() {
 			*) is_site_name "$h" || fail "$what: a header points to $h" ;;
 			esac
 		done
-	done < <(grep -iE '^(location|link|alt-svc|onion-location|content-location|refresh|access-control-allow-origin):' "$file")
+	done < <(tr -d '\r' <"$file" | grep -iE '^(location|link|alt-svc|onion-location|content-location|refresh|access-control-allow-origin):')
 }
 
 for name in "${names[@]}"; do

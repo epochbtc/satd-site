@@ -15,23 +15,38 @@ gateway_pid=""
 container=""
 
 cleanup() {
-	[ -n "$container" ] && docker rm -f "$container" >/dev/null 2>&1 || true
-	[ -n "$gateway_pid" ] && kill "$gateway_pid" 2>/dev/null || true
+	if [ -n "$container" ]; then docker rm -f "$container" >/dev/null 2>&1 || true; fi
+	if [ -n "$gateway_pid" ]; then kill "$gateway_pid" 2>/dev/null || true; fi
 	rm -rf "$work" 2>/dev/null || true
 }
 trap cleanup EXIT
 
-# The stand-in gateway: a static server with a file at each path
-# check-exposure.sh fetches.
-mkdir -p "$work/site/network/method" "$work/site/api/v1" "$work/site/about"
-for f in index.html about/index.html network/index.html network/method/index.html healthz; do
-	printf 'stand-in gateway page\n' >"$work/site/$f"
-done
-printf '["main"]\n' >"$work/site/api/v1/networks"
-python3 -m http.server 8380 --bind 127.0.0.1 --directory "$work/site" >"$work/gateway.log" 2>&1 &
+# The stand-in gateway: answers 200 to every GET, as the real gateway does
+# at each path check-exposure.sh fetches, with a header that names the
+# site's own origin (a bare origin with no path, ending its line).
+cat >"$work/gateway.py" <<'PY'
+import http.server
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        body = b"stand-in gateway page\n"
+        self.send_response(200)
+        self.send_header("Content-Type", "text/plain")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Access-Control-Allow-Origin", "https://site.test")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+http.server.ThreadingHTTPServer(("127.0.0.1", 8380), Handler).serve_forever()
+PY
+python3 -I "$work/gateway.py" &
 gateway_pid=$!
 
 # The Caddyfile as deployed, plus Caddy's own CA instead of a public one.
+# shellcheck disable=SC2016 # the $ is Caddy's placeholder, matched literally
 sed 's/^\temail {\$ACME_EMAIL}$/\temail {$ACME_EMAIL}\n\tlocal_certs/' "$here/Caddyfile" >"$work/Caddyfile"
 grep -q local_certs "$work/Caddyfile"
 cat >"$work/site.env" <<'EOF'
@@ -63,8 +78,8 @@ docker logs "$container" 2>&1 | tail -5
 check=("$here/check-exposure.sh" --cacert "$root"
 	--skip "2019" --forbid "hidden-app.example")
 
-echo "== the Caddyfile serves the site's names only"
-"${check[@]}" 127.0.0.1 site.test www.site.test
+echo "== the Caddyfile serves the site's names only (HOST given as a name)"
+"${check[@]}" localhost site.test www.site.test
 
 echo "== check-exposure.sh catches a string it must not find"
 if "${check[@]}" --forbid "stand-in gateway" 127.0.0.1 site.test www.site.test >"$work/leak.log" 2>&1; then
