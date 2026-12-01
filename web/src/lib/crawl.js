@@ -19,6 +19,7 @@ import { count, duration, datetime, percent, bar } from './format.js';
  * @property {Record<'v2_and_v1' | 'v2_only' | 'v2_unconfirmed' | 'v1_v2_untried' | 'v1_only' | 'v2_advertised', number>} transport
  * @property {Record<'core' | 'satd' | 'rbitcoin' | 'btcd' | 'bcoin' | 'libbitcoin' | 'other' | 'unknown' | 'claimed' | 'fake' | 'closed_early', number>} families
  * @property {number} mismatches
+ * @property {import('./countries.js').Countries | null} [countries]  per country, with a country file
  */
 
 /** @type {Record<HeldBy, string>} */

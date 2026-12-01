@@ -136,7 +136,8 @@
 				"fake": 140,
 				"closed_early": 100
 			},
-			"mismatches": 12
+			"mismatches": 12,
+			"countries": null
 		},
 		"slots": {
 			"crawl": "counting",
@@ -357,7 +358,8 @@
 				"fake": 140,
 				"closed_early": 100
 			},
-			"mismatches": 12
+			"mismatches": 12,
+			"countries": null
 		},
 		"slots": {
 			"crawl": "held",

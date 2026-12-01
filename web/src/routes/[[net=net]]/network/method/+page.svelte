@@ -84,6 +84,14 @@
 			which its operator publishes to be dialled. An export that lists anything else is refused
 			whole. Each kept export is in the <a href="{prefix}/network/archive">archive</a>.
 		</p>
+		<p class="prose">
+			Countries are totals the node counts itself, from a country file, with every country under its
+			minimum folded into one row: no node is given a country, so a country cannot single one out
+			(<a href="{prefix}/network/countries">countries</a>). The
+			<a href="{prefix}/network/check">check form</a> shows the crawl’s record of an address, and its
+			ID, only to a visitor browsing from that address’s own IP; anyone else sees a live dial of it
+			and nothing from the crawl.
+		</p>
 	</section>
 
 	<section

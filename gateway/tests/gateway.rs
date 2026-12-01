@@ -33,6 +33,8 @@ struct FakeNode {
     calls: Mutex<Vec<String>>,
     /// Each `dumpcrawlsnapshot` call's parameters and credential.
     exports: Mutex<Vec<(Value, String)>>,
+    /// Each `checkcrawlnode` call's parameters and credential.
+    checks: Mutex<Vec<(Value, String)>>,
     authorizations: Mutex<Vec<String>>,
 }
 
@@ -79,6 +81,22 @@ async fn rpc(
                 .unwrap()
                 .push((body["params"].clone(), auth));
             keyed_export(node.export.load(Ordering::SeqCst) == 1)
+        }
+        "checkcrawlnode" => {
+            let auth = headers
+                .get("authorization")
+                .map(|a| a.to_str().unwrap().to_owned())
+                .unwrap_or_default();
+            node.checks
+                .lock()
+                .unwrap()
+                .push((body["params"].clone(), auth));
+            match check_answer(&body["params"]) {
+                Ok(answer) => answer,
+                Err(error) => {
+                    return Json(json!({"result": null, "error": error, "id": 0})).into_response();
+                }
+            }
         }
         "getcrawlinfo" if node.plant.load(Ordering::SeqCst) => {
             let mut info = crawl_info();
@@ -146,6 +164,41 @@ fn crawl_info() -> Value {
 
 const PLANTED: &str = "198.51.100.23:8333";
 
+/// An address a visitor checks.
+const CHECKED: &str = "203.0.113.50:8333";
+
+/// An address the stand-in node says was checked too recently.
+const TOO_SOON: &str = "192.0.2.99";
+
+/// `checkcrawlnode` as satd answers it: the record and ID only when the
+/// requester is the address's IP; the address itself in the answer, as the
+/// node puts it there.
+fn check_answer(params: &Value) -> Result<Value, Value> {
+    let address = params[0].as_str().unwrap_or("");
+    let requester = params[1].as_str().unwrap_or("");
+    if address.starts_with(TOO_SOON) {
+        return Err(json!({"code": -1,
+            "message": "This address was checked recently: try again in 412 s",
+            "data": {"retry_after_secs": 412}}));
+    }
+    let host = address
+        .rsplit_once(':')
+        .map_or(address, |(h, _)| h)
+        .trim_matches(['[', ']']);
+    let own = host == requester;
+    let record = own.then(|| {
+        json!({"id": "3f0c00112233445566778899aabbccdd", "counted": true,
+               "last_reachable": 1795000000, "last_dialled": 1795000060,
+               "transport": "v2_and_v1", "family": "core", "fingerprint": "core/high",
+               "user_agent": "/Satoshi:32.1.0(my node)/", "height": 150,
+               "address": address})
+    });
+    Ok(json!({"address": address, "network": "ipv4", "own": own,
+              "check": {"reachable": true, "transport": "v2", "v2_advertised": true,
+                        "family": "core", "fingerprint": "core/high"},
+              "record": record}))
+}
+
 /// A keyed export of three nodes, or with `planted` a fourth listed by its
 /// clearnet address.
 fn keyed_export(planted: bool) -> Value {
@@ -209,6 +262,7 @@ fn config(node: SocketAddr) -> Config {
             crawl_poll_secs: 60,
             crawl_export_token_file: None,
             crawl_export_secs: 3600,
+            crawl_check_token_file: None,
         }],
     }
 }
@@ -284,6 +338,11 @@ async fn the_crawl_is_served_with_named_counts_only() {
     assert_eq!(c["families"]["other"], 50);
     assert_eq!(c["families"]["claimed"], 360);
     assert_eq!(c["families"]["closed_early"], 240);
+    // Countries are served: totals by code, nothing per node.
+    assert_eq!(
+        c["countries"],
+        json!({"by_country": [{"code": "ZZ", "count": 4100}], "other": 0, "unknown": 0, "onion": 0})
+    );
     for absent in [
         "knotsnext",
         // The proxy's failure count (77) is checked by its key: a bare
@@ -292,8 +351,6 @@ async fn the_crawl_is_served_with_named_counts_only() {
         "failures",
         "book",
         "61234",
-        "countries",
-        "ZZ",
         "sessions",
         "totalbytes",
         "retries",
@@ -808,7 +865,7 @@ async fn a_page_is_sent_with_its_markers_filled_from_the_cache() {
     assert!(body.contains("by Example &lt;Ops&gt;"), "{body}");
     assert!(
         body.contains(
-            "methods getblockchaininfo, getnetworkinfo, uptime, getcrawlinfo, dumpcrawlsnapshot"
+            "methods getblockchaininfo, getnetworkinfo, uptime, getcrawlinfo, dumpcrawlsnapshot, checkcrawlnode"
         ),
         "{body}"
     );
@@ -985,6 +1042,8 @@ async fn the_built_frontend_is_filled_in_on_every_page() {
         "/regtest/network/software",
         "/regtest/network/transport",
         "/regtest/network/networks",
+        "/regtest/network/countries",
+        "/regtest/network/check",
         "/regtest/network/archive",
         "/regtest/network/api",
         "/regtest/network/nodes",
@@ -998,6 +1057,16 @@ async fn the_built_frontend_is_filled_in_on_every_page() {
     }
     let (_, _, home) = get(gw.addr, "/regtest").await;
     assert!(home.contains(r#">150</span>"#), "{home}");
+    // The countries' rows are in the page, for a visitor with script off.
+    let (_, _, countries) = get(gw.addr, "/regtest/network/countries").await;
+    assert!(countries.contains(r#"data-co="ready""#), "{countries}");
+    assert!(
+        countries.contains(r#"<span class="cc">ZZ</span>"#),
+        "{countries}"
+    );
+    // No check token: the check page says the site offers none.
+    let (_, _, check) = get(gw.addr, "/regtest/network/check").await;
+    assert!(check.contains(r#"data-offered="no""#), "{check}");
     assert!(home.contains("10 peers"), "{home}");
     // The survey's numbers are in the page itself, for a visitor with
     // script off.
@@ -1240,6 +1309,9 @@ async fn no_survey_route_carries_a_planted_address() {
     if let Some(build) = std::env::var_os("SATD_SITE_WEB_BUILD") {
         config.static_dir = Some(build.into());
     }
+    let check_token = dir.path().join("check.token");
+    std::fs::write(&check_token, "check-secret\n").unwrap();
+    config.networks[0].crawl_check_token_file = Some(check_token);
     let gw = satd_site::start(&config).await.unwrap();
     wait_for(gw.addr, "/api/v1/regtest/network/snapshots", |_, b| {
         b.contains("\"count\":1")
@@ -1313,6 +1385,8 @@ async fn no_survey_route_carries_a_planted_address() {
             "/network/software",
             "/network/transport",
             "/network/networks",
+            "/network/countries",
+            "/network/check",
             "/network/archive",
             "/network/api",
             "/network/nodes",
@@ -1320,6 +1394,15 @@ async fn no_survey_route_carries_a_planted_address() {
         ] {
             routes.push(format!("/regtest{page}"));
         }
+        // The check shows the address a visitor gives back to them, in the
+        // page answering their form: no other address is in it (the
+        // node's own, the crawl's proxy), and the address given is in no
+        // other answer, checked below with the planted one.
+        let (status, _, answer) = post_check(gw.addr, CHECKED, &[]).await;
+        assert_eq!(status, 200, "{answer}");
+        assert!(answer.contains(r#"data-ck="answer""#), "{answer}");
+        assert!(answer.contains(CHECKED), "{answer}");
+        assert!(!answer.contains(address), "{answer}");
     }
     for route in &routes {
         for gzip in [false, true] {
@@ -1331,6 +1414,7 @@ async fn no_survey_route_carries_a_planted_address() {
                 String::from_utf8(body).unwrap()
             };
             assert!(!text.contains(address), "{route}: {text}");
+            assert!(!text.contains(CHECKED), "{route}: {text}");
         }
     }
     // Nor anything the gateway keeps on disk.
@@ -1457,4 +1541,229 @@ async fn a_nodes_page_has_its_rows_fields_and_an_onion_is_found_by_its_address()
         response.headers()["location"],
         format!("/regtest/network/nodes/{onion}").as_str()
     );
+}
+
+/// A built frontend with the one page the check answers on, carrying the
+/// check's markers, so the check's tests run without a build.
+fn check_frontend() -> tempfile::TempDir {
+    let dir = fixture_frontend();
+    std::fs::create_dir_all(dir.path().join("regtest/network")).unwrap();
+    std::fs::write(
+        dir.path().join("regtest/network/check.html"),
+        r#"<!doctype html><html data-served="__SATD_served__"><title>check</title>
+<article data-offered="__SATD_ck_offered__" data-ck="__SATD_ck_state__" data-reason="__SATD_ck_reason__" data-record="__SATD_ck_record__">
+<form method="post"><input name="address" value="__SATD_ck_address__"></form>
+<td class="addr">__SATD_ck_address__</td><td>__SATD_ck_id__</td><td>__SATD_ck_retry__</td><td>__SATD_ck_rec_ua__</td>
+</article>
+<script type="application/json" id="satd-data">__SATD_data__</script></html>"#,
+    )
+    .unwrap();
+    dir
+}
+
+/// A gateway with the check offered for regtest, its frontend and its
+/// token under `dir`.
+fn with_check(node: SocketAddr, dir: &std::path::Path, frontend: &std::path::Path) -> Config {
+    let token = dir.join("check.token");
+    std::fs::write(&token, "check-secret\n").unwrap();
+    let mut config = config(node);
+    config.static_dir = Some(frontend.to_owned());
+    config.networks[0].crawl_check_token_file = Some(token);
+    config
+}
+
+/// Post the check form, with extra headers.
+async fn post_check(
+    addr: SocketAddr,
+    address: &str,
+    headers: &[(&str, &str)],
+) -> (u16, HeaderMap, String) {
+    let mut request = reqwest::Client::new()
+        .post(format!("http://{addr}/regtest/network/check"))
+        .form(&[("address", address)]);
+    for (k, v) in headers {
+        request = request.header(*k, *v);
+    }
+    let response = request.send().await.unwrap();
+    let status = response.status().as_u16();
+    let headers = response.headers().clone();
+    (status, headers, response.text().await.unwrap())
+}
+
+/// What a tracing subscriber writes, for a test to read.
+#[derive(Clone, Default)]
+struct Captured(Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for Captured {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Captured {
+    type Writer = Captured;
+    fn make_writer(&'a self) -> Self::Writer {
+        self.clone()
+    }
+}
+
+/// The plan's "done when": the check answers for a node on the visitor's
+/// own address, with its record and ID, and nothing of it is logged at any
+/// level. The visitor's address is taken from the socket.
+#[tokio::test(flavor = "current_thread")]
+async fn the_check_answers_for_the_visitors_own_node_and_logs_nothing() {
+    let log = Captured::default();
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::TRACE)
+        .with_writer(log.clone())
+        .with_ansi(false)
+        .finish();
+    let _guard = tracing::subscriber::set_default(subscriber);
+
+    let (node, node_addr) = fake_node().await;
+    let dir = tempfile::tempdir().unwrap();
+    let frontend = check_frontend();
+    let gw = satd_site::start(&with_check(node_addr, dir.path(), frontend.path()))
+        .await
+        .unwrap();
+    wait_for(gw.addr, "/api/v1/regtest/status", |s, _| s == 200).await;
+
+    // The visitor's own node: the test connects from 127.0.0.1.
+    let (status, headers, page) = post_check(gw.addr, "127.0.0.1:8333", &[]).await;
+    assert_eq!(status, 200, "{page}");
+    assert!(page.contains(r#"data-ck="answer""#), "{page}");
+    assert!(page.contains(r#"data-record="present""#), "{page}");
+    assert!(
+        page.contains(">3f0c00112233445566778899aabbccdd<"),
+        "{page}"
+    );
+    // The comment an operator writes in their user agent is dropped.
+    assert!(page.contains(">/Satoshi:32.1.0/<"), "{page}");
+    assert!(!page.contains("my node"), "{page}");
+    assert!(page.contains(r#"value="127.0.0.1:8333""#), "{page}");
+    assert_eq!(headers["cache-control"], "private, no-store");
+    let checks = node.checks.lock().unwrap().clone();
+    assert_eq!(checks.len(), 1);
+    assert_eq!(checks[0].0, json!(["127.0.0.1:8333", "127.0.0.1"]));
+    // The check's own token, not the status poll's credential.
+    assert_eq!(checks[0].1, "Bearer check-secret");
+
+    // Someone else's address: the dial only, no record, no ID.
+    let (status, _, page) = post_check(gw.addr, PLANTED, &[]).await;
+    assert_eq!(status, 200, "{page}");
+    assert!(page.contains(r#"data-record="none""#), "{page}");
+    assert!(!page.contains("3f0c00112233445566778899aabbccdd"), "{page}");
+    assert_eq!(
+        node.checks.lock().unwrap()[1].0,
+        json!([PLANTED, "127.0.0.1"])
+    );
+    // A refusal says when to come back.
+    let (_, _, page) = post_check(gw.addr, TOO_SOON, &[]).await;
+    assert!(page.contains(r#"data-reason="too_soon""#), "{page}");
+    assert!(page.contains(">6 minutes<"), "{page}");
+
+    drop(_guard);
+    let log = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+    let planted = PLANTED.split(':').next().unwrap();
+    for absent in [planted, "127.0.0.1:8333", TOO_SOON, "3f0c0011"] {
+        assert!(!log.contains(absent), "{absent} logged:\n{log}");
+    }
+}
+
+/// A header the visitor sets does not name the requester: only a trusted
+/// proxy's does.
+#[tokio::test]
+async fn the_requester_is_the_socket_unless_a_trusted_proxy_says_otherwise() {
+    let (node, node_addr) = fake_node().await;
+    let dir = tempfile::tempdir().unwrap();
+    let frontend = check_frontend();
+    let planted = PLANTED.split(':').next().unwrap();
+    let forwarded = [("x-forwarded-for", planted)];
+
+    let untrusted = satd_site::start(&with_check(node_addr, dir.path(), frontend.path()))
+        .await
+        .unwrap();
+    let (_, _, page) = post_check(untrusted.addr, PLANTED, &forwarded).await;
+    assert!(page.contains(r#"data-record="none""#), "{page}");
+    assert_eq!(node.checks.lock().unwrap()[0].0[1], "127.0.0.1");
+
+    let mut config = with_check(node_addr, dir.path(), frontend.path());
+    config.trusted_proxies = vec!["127.0.0.1".parse().unwrap()];
+    let behind_proxy = satd_site::start(&config).await.unwrap();
+    let (_, _, page) = post_check(behind_proxy.addr, PLANTED, &forwarded).await;
+    assert_eq!(node.checks.lock().unwrap()[1].0[1], planted);
+    assert!(page.contains(r#"data-record="present""#), "{page}");
+}
+
+/// What the node is never asked: a form from another site, an address
+/// that is not one, a network the site offers no check for, and a client
+/// over its own limit.
+#[tokio::test]
+async fn a_check_the_gateway_refuses_never_reaches_the_node() {
+    let (node, node_addr) = fake_node().await;
+    let dir = tempfile::tempdir().unwrap();
+    let frontend = check_frontend();
+    let mut limited = with_check(node_addr, dir.path(), frontend.path());
+    limited.limits.check = Bucket {
+        per_minute: 1,
+        burst: 1,
+    };
+    let gw = satd_site::start(&limited).await.unwrap();
+
+    for headers in [
+        vec![("origin", "https://elsewhere.example")],
+        vec![("sec-fetch-site", "cross-site")],
+        vec![("sec-fetch-site", "same-site")],
+        // Another site's page with a no-referrer policy: its Origin says
+        // nothing, its Sec-Fetch-Site does.
+        vec![("origin", "null"), ("sec-fetch-site", "cross-site")],
+    ] {
+        let (status, _, page) = post_check(gw.addr, "127.0.0.1", &headers).await;
+        assert_eq!(status, 403, "{headers:?}");
+        assert!(page.contains(r#"data-reason="cross_site""#), "{page}");
+    }
+    let (status, _, page) = post_check(gw.addr, r#"<script>"x"</script>"#, &[]).await;
+    assert_eq!(status, 400);
+    assert!(page.contains(r#"data-reason="invalid""#), "{page}");
+    assert!(!page.contains("<script>\"x\""), "{page}");
+    assert!(page.contains("&lt;script&gt;&quot;x&quot;"), "{page}");
+    assert!(node.checks.lock().unwrap().is_empty());
+
+    // This site's own form, as a browser sends it under the site's
+    // no-referrer policy: asked.
+    let same = [("origin", "null"), ("sec-fetch-site", "same-origin")];
+    let (status, _, _) = post_check(gw.addr, "127.0.0.1", &same).await;
+    assert_eq!(status, 200);
+    // The client's one check is spent.
+    let (status, headers, page) = post_check(gw.addr, "127.0.0.1", &same).await;
+    assert_eq!(status, 429);
+    assert!(headers.contains_key("retry-after"), "{headers:?}");
+    assert!(page.contains(r#"data-reason="limited""#), "{page}");
+    assert_eq!(node.checks.lock().unwrap().len(), 1);
+
+    // No token: no check offered, and nothing asked.
+    let plain = satd_site::start(&Config {
+        static_dir: Some(frontend.path().to_owned()),
+        ..config(node_addr)
+    })
+    .await
+    .unwrap();
+    let (_, _, page) = get(plain.addr, "/regtest/network/check").await;
+    assert!(page.contains(r#"data-offered="no""#), "{page}");
+    let (status, _, page) = post_check(plain.addr, "127.0.0.1", &[]).await;
+    assert_eq!(status, 404);
+    assert!(page.contains(r#"data-reason="not_offered""#), "{page}");
+    assert_eq!(node.checks.lock().unwrap().len(), 1);
+    // A POST anywhere else is not a check.
+    let response = reqwest::Client::new()
+        .post(format!("http://{}/regtest/network", gw.addr))
+        .form(&[("address", "127.0.0.1")])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status().as_u16(), 405);
 }

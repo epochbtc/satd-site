@@ -11,8 +11,9 @@ listen = "127.0.0.1:8080"
 # from them (one directory per network). Needed for crawl_export_token_file.
 # data_dir = "/var/lib/satd-site"
 
-# Proxies whose X-Forwarded-For is believed when limiting clients. A request
-# from any other peer is limited by its own address.
+# Proxies whose X-Forwarded-For is believed when limiting clients, and for
+# the visitor's address a node check names. A request from any other peer is
+# taken to come from its own address, whatever header it sends.
 trusted_proxies = ["127.0.0.1", "::1"]
 
 # Shown on the about page as plain text. Both optional.
@@ -23,6 +24,9 @@ trusted_proxies = ["127.0.0.1", "::1"]
 # -crawlproxy the proxy host's), shown on the survey's method page so other
 # operators can tell the crawler in their logs. The node does not report them.
 # crawler_addresses = ["192.0.2.1", "2001:db8::1"]
+# The credit the node's country file asks for, under the countries table.
+# DB-IP's free file asks published counts to name it.
+# country_credit = "IP to Country Lite by DB-IP"
 
 [limits]
 # A client is an IPv4 address or an IPv6 /64. `burst` requests at once,
@@ -33,6 +37,10 @@ page = { per_minute = 60, burst = 30 }
 # `download_global`, for all clients together.
 download = { per_minute = 2, burst = 6 }
 download_global = { per_minute = 60, burst = 60 }
+# Node checks from the survey's check form, per client, as well as `page`.
+# The node adds its own: one check of an address every ten minutes, four at
+# once.
+check = { per_minute = 1, burst = 3 }
 idle_secs = 600
 max_clients = 100000
 
@@ -55,6 +63,13 @@ crawl_poll_secs = 60
 # Without it, the pages show the counts now only.
 # crawl_export_token_file = "/etc/satd-site/main-export.token"
 # crawl_export_secs = 3600
+# The survey's "is my node counted?" form (checkcrawlnode, satd 0.8.0 and
+# later). Give it a token of its own with only the crawl:check permission and
+# a rate_limit. The node cannot verify the visitor's address the gateway
+# names with each check, so whoever holds this token can learn the node ID of
+# any address: keep it as private as the node's export key. Without it, the
+# check page says the site offers no check.
+# crawl_check_token_file = "/etc/satd-site/main-check.token"
 
 # [[network]]
 # name = "signet"

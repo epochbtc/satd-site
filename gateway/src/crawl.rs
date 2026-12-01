@@ -18,7 +18,7 @@ const METHOD_NOT_FOUND: i64 = -32601;
 /// family the node reports that is not here is counted under `other`.
 pub const FAMILIES: [&str; 6] = ["core", "satd", "rbitcoin", "btcd", "bcoin", "libbitcoin"];
 
-#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum CrawlState {
     /// The node has no `getcrawlinfo`.
@@ -34,7 +34,7 @@ pub enum CrawlState {
 
 /// Why sessions are held, as the node names it. A reason this gateway does
 /// not know is not passed on.
-#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum HeldBy {
     InitialBlockDownload,
@@ -96,7 +96,7 @@ impl Families {
     }
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Crawl {
     /// When the node last answered `getcrawlinfo`, Unix seconds.
     pub fetched_at: u64,
@@ -113,6 +113,66 @@ pub struct Crawl {
     /// Reachable addresses whose user agent names one family and whose
     /// handshake shows another.
     pub mismatches: u64,
+    /// The reachable nodes per country, when the node has a country file
+    /// (`-countryfile`); null without one, and on a node too old to count
+    /// them.
+    pub countries: Option<Countries>,
+}
+
+/// The reachable nodes per country: totals only. The node folds every
+/// country with fewer nodes than its export's minimum into `other`, so no
+/// count here singles out a handful of nodes. These add up to
+/// `reachable.total`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Countries {
+    /// Each country with its own count, most nodes first, then by code.
+    pub by_country: Vec<CountryCount>,
+    /// The countries under the node's minimum, together.
+    pub other: u64,
+    /// IPv4 and IPv6 nodes the country file has no country for.
+    pub unknown: u64,
+    /// Onion nodes, which have no country.
+    pub onion: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CountryCount {
+    /// An ISO 3166-1 alpha-2 code, uppercase.
+    pub code: String,
+    pub count: u64,
+}
+
+/// Whether `key` has the shape of an ISO 3166-1 alpha-2 code.
+pub fn is_country_code(key: &str) -> bool {
+    key.len() == 2 && key.bytes().all(|b| b.is_ascii_uppercase())
+}
+
+impl Countries {
+    /// `getcrawlinfo`'s `countries`. A key that is neither a code nor one of
+    /// the three named totals is counted under `other`, never served by
+    /// its name.
+    fn project(map: &Map<String, Value>) -> Result<Self, NodeError> {
+        let mut out = Countries::default();
+        for (key, n) in counts(map, "countries")? {
+            let slot = match key.as_str() {
+                "other" => &mut out.other,
+                "unknown" => &mut out.unknown,
+                "onion" => &mut out.onion,
+                code if is_country_code(code) => {
+                    out.by_country.push(CountryCount {
+                        code: code.to_owned(),
+                        count: n,
+                    });
+                    continue;
+                }
+                _ => &mut out.other,
+            };
+            *slot = slot.saturating_add(n);
+        }
+        out.by_country
+            .sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.code.cmp(&b.code)));
+        Ok(out)
+    }
 }
 
 fn malformed(what: impl std::fmt::Display) -> NodeError {
@@ -161,6 +221,7 @@ impl Crawl {
             transport: Transport::default(),
             families: Families::default(),
             mismatches: 0,
+            countries: None,
         }
     }
 
@@ -240,6 +301,13 @@ impl Crawl {
         families.fake = total("fake")?;
         let closed = Value::Object(object(info, "closed_early")?.clone());
         families.closed_early = count_at(&closed, "count", "closed_early.count")?;
+        // Null without a country file; absent on a satd before country
+        // totals. Either way there is nothing to show.
+        let countries = match info.get("countries") {
+            None | Some(Value::Null) => None,
+            Some(Value::Object(map)) => Some(Countries::project(map)?),
+            Some(_) => return Err(malformed("countries is not an object")),
+        };
 
         Ok(Self {
             fetched_at,
@@ -251,6 +319,7 @@ impl Crawl {
             transport,
             families,
             mismatches: count_at(info, "mismatches", "mismatches")?,
+            countries,
         })
     }
 
@@ -323,14 +392,20 @@ pub(crate) mod tests {
         assert_eq!(crawl.families.fake, 140);
         assert_eq!(crawl.families.closed_early, 100);
         assert_eq!(crawl.mismatches, 12);
+        let countries = crawl.countries.as_ref().unwrap();
+        assert_eq!(
+            countries.by_country,
+            [CountryCount {
+                code: "DE".into(),
+                count: 4100
+            }]
+        );
         let served = serde_json::to_string(&crawl).unwrap();
         for absent in [
             "knotsnext",
             "proxy",
             "failures",
             "book",
-            "countries",
-            "DE",
             "sessions",
             "totalbytes",
             "retries",
@@ -339,6 +414,37 @@ pub(crate) mod tests {
         ] {
             assert!(!served.contains(absent), "{absent} in {served}");
         }
+    }
+
+    #[test]
+    fn countries_are_codes_and_three_named_totals() {
+        let mut i = info();
+        i["countries"] = json!({
+            "US": {"count": 3900, "share": 0.18}, "DE": {"count": 4100, "share": 0.19},
+            "FR": {"count": 3900, "share": 0.18},
+            "other": {"count": 310, "share": 0.01}, "unknown": {"count": 20, "share": 0.001},
+            "onion": {"count": 5900, "share": 0.28},
+            // Not a code: counted under other, never served by its name.
+            "de": {"count": 1, "share": 0.0}, "USA": {"count": 2, "share": 0.0},
+            "198.51.100.23": {"count": 3, "share": 0.0}
+        });
+        let c = Crawl::project(&i, 7).unwrap().countries.unwrap();
+        let codes: Vec<_> = c.by_country.iter().map(|c| c.code.as_str()).collect();
+        assert_eq!(codes, ["DE", "FR", "US"]);
+        assert_eq!((c.other, c.unknown, c.onion), (316, 20, 5900));
+        let served = serde_json::to_string(&c).unwrap();
+        for absent in ["198.51.100.23", "USA", "\"de\"", "share"] {
+            assert!(!served.contains(absent), "{absent} in {served}");
+        }
+        // No country file: null. A satd before country totals: no key.
+        i["countries"] = json!(null);
+        assert_eq!(Crawl::project(&i, 7).unwrap().countries, None);
+        i.as_object_mut().unwrap().remove("countries");
+        assert_eq!(Crawl::project(&i, 7).unwrap().countries, None);
+        i["countries"] = json!({"DE": {"count": "many"}});
+        assert!(Crawl::project(&i, 7).is_err());
+        i["countries"] = json!([1]);
+        assert!(Crawl::project(&i, 7).is_err());
     }
 
     #[test]

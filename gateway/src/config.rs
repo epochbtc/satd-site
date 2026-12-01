@@ -72,6 +72,11 @@ pub struct SiteConfig {
     /// whether a bind address or a proxy is set), so they are given here.
     #[serde(default)]
     pub crawler_addresses: Vec<IpAddr>,
+    /// The credit the node's country file asks for, shown as text under
+    /// the countries table: DB-IP's free file, for one, asks published
+    /// counts to name it ("IP to Country Lite by DB-IP").
+    #[serde(default)]
+    pub country_credit: Option<String>,
 }
 
 /// The longest `operator` or `contact` accepted.
@@ -112,6 +117,14 @@ pub struct NetworkConfig {
     /// How often the keyed export is taken, in seconds.
     #[serde(default = "default_crawl_export_secs")]
     pub crawl_export_secs: u64,
+    /// A bearer token for the node check (`checkcrawlnode`, satd 0.8.0 and
+    /// later), read at startup; it needs only `crawl:check`. Without it the
+    /// check page says the site offers no check. The node cannot verify the
+    /// visitor's address the gateway passes with each check, so whoever
+    /// holds this token can learn the node ID of any address: keep it as
+    /// private as the node's export key.
+    #[serde(default)]
+    pub crawl_check_token_file: Option<PathBuf>,
 }
 
 /// The shortest `crawl_export_secs`: the node builds the whole export for
@@ -137,6 +150,10 @@ pub struct Limits {
     /// Snapshot downloads by every client together: one bucket.
     #[serde(default = "default_download_global")]
     pub download_global: Bucket,
+    /// Node checks, per client, charged as well as `page`. The node adds
+    /// its own: one check of an address every ten minutes, four at once.
+    #[serde(default = "default_check")]
+    pub check: Bucket,
     /// Buckets idle this long are dropped, in seconds.
     #[serde(default = "default_idle_secs")]
     pub idle_secs: u64,
@@ -168,6 +185,11 @@ impl Limits {
     pub fn download_idle(&self) -> std::time::Duration {
         std::time::Duration::from_secs(self.idle_secs.max(self.download.refill_secs()))
     }
+
+    /// The same for a client's check bucket.
+    pub fn check_idle(&self) -> std::time::Duration {
+        std::time::Duration::from_secs(self.idle_secs.max(self.check.refill_secs()))
+    }
 }
 
 impl Default for Limits {
@@ -176,6 +198,7 @@ impl Default for Limits {
             page: default_page(),
             download: default_download(),
             download_global: default_download_global(),
+            check: default_check(),
             idle_secs: default_idle_secs(),
             max_clients: default_max_clients(),
         }
@@ -213,6 +236,14 @@ fn default_download_global() -> Bucket {
     Bucket {
         per_minute: 60,
         burst: 60,
+    }
+}
+/// A check takes up to a minute of the node's time: three in a row, then
+/// one a minute.
+fn default_check() -> Bucket {
+    Bucket {
+        per_minute: 1,
+        burst: 3,
     }
 }
 fn default_idle_secs() -> u64 {
@@ -291,6 +322,7 @@ impl Config {
             expand(&mut net.rpc_cookie_file)?;
             expand(&mut net.rpc_token_file)?;
             expand(&mut net.crawl_export_token_file)?;
+            expand(&mut net.crawl_check_token_file)?;
         }
         Ok(())
     }
@@ -361,6 +393,7 @@ impl Config {
         for (key, value) in [
             ("site.operator", &self.site.operator),
             ("site.contact", &self.site.contact),
+            ("site.country_credit", &self.site.country_credit),
         ] {
             if let Some(v) = value
                 && (v.trim().is_empty()
@@ -386,6 +419,7 @@ impl Config {
             ("page", l.page),
             ("download", l.download),
             ("download_global", l.download_global),
+            ("check", l.check),
         ] {
             if b.per_minute == 0 || b.burst == 0 {
                 return invalid(format!(
@@ -396,8 +430,9 @@ impl Config {
         // A bucket dropped as idle comes back full. If that could happen
         // before an emptied bucket has refilled by itself, going quiet would
         // be a way to get the burst back early, and at zero every sweep
-        // would empty the table. The download buckets keep their own idle
-        // time (`Limits::download_idle`), so they add nothing here.
+        // would empty the table. The download and check buckets keep their
+        // own idle time (`Limits::download_idle`, `Limits::check_idle`), so
+        // they add nothing here.
         let refill_secs = l.page.refill_secs();
         if self.limits.idle_secs < refill_secs.max(1) {
             return invalid(format!(

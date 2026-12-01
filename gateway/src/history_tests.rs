@@ -486,11 +486,13 @@ fn a_refused_export_says_what_the_token_lacks() {
     let denied = NodeError::Rpc {
         code: -32004,
         message: "method dumpcrawlsnapshot requires crawl:export".into(),
+        data: None,
     };
     assert!(export_hint(&denied).unwrap().contains("crawl:export"));
     let missing = NodeError::Rpc {
         code: -32601,
         message: "Method not found".into(),
+        data: None,
     };
     assert!(export_hint(&missing).unwrap().contains("0.8.0"));
     assert!(export_hint(&NodeError::Http(401)).is_some());
