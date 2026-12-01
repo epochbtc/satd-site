@@ -1,0 +1,277 @@
+{
+	"cases": [
+		{
+			"name": "before the crawl answers",
+			"crawl": null,
+			"rows": "",
+			"slots": {
+				"co_state": "none"
+			}
+		},
+		{
+			"name": "a node without the crawl",
+			"crawl": {
+				"fetched_at": 1795000000,
+				"stale": false,
+				"state": "unsupported",
+				"held_by": [],
+				"liveness_secs": 7200,
+				"reachable": {
+					"total": 0,
+					"ipv4": 0,
+					"ipv6": 0,
+					"onion": 0
+				},
+				"transport": {
+					"v2_and_v1": 9000,
+					"v2_only": 40,
+					"v2_unconfirmed": 460,
+					"v1_v2_untried": 10000,
+					"v1_only": 1500,
+					"v2_advertised": 9400
+				},
+				"families": {
+					"core": 19810,
+					"satd": 300,
+					"rbitcoin": 0,
+					"btcd": 0,
+					"bcoin": 0,
+					"libbitcoin": 0,
+					"other": 50,
+					"unknown": 100,
+					"claimed": 360,
+					"fake": 140,
+					"closed_early": 240
+				},
+				"mismatches": 12,
+				"countries": null
+			},
+			"rows": "",
+			"slots": {
+				"co_fetched": "2026-11-18 11:06 UTC",
+				"co_state": "off"
+			}
+		},
+		{
+			"name": "a crawl that is off",
+			"crawl": {
+				"fetched_at": 1795000000,
+				"stale": false,
+				"state": "off",
+				"held_by": [],
+				"liveness_secs": 7200,
+				"reachable": {
+					"total": 21000,
+					"ipv4": 12500,
+					"ipv6": 2600,
+					"onion": 5900
+				},
+				"transport": {
+					"v2_and_v1": 9000,
+					"v2_only": 40,
+					"v2_unconfirmed": 460,
+					"v1_v2_untried": 10000,
+					"v1_only": 1500,
+					"v2_advertised": 9400
+				},
+				"families": {
+					"core": 19810,
+					"satd": 300,
+					"rbitcoin": 0,
+					"btcd": 0,
+					"bcoin": 0,
+					"libbitcoin": 0,
+					"other": 50,
+					"unknown": 100,
+					"claimed": 360,
+					"fake": 140,
+					"closed_early": 240
+				},
+				"mismatches": 12,
+				"countries": null
+			},
+			"rows": "",
+			"slots": {
+				"co_fetched": "2026-11-18 11:06 UTC",
+				"co_state": "off"
+			}
+		},
+		{
+			"name": "no country file",
+			"crawl": {
+				"fetched_at": 1795000000,
+				"stale": false,
+				"state": "running",
+				"held_by": [],
+				"liveness_secs": 7200,
+				"reachable": {
+					"total": 21000,
+					"ipv4": 12500,
+					"ipv6": 2600,
+					"onion": 5900
+				},
+				"transport": {
+					"v2_and_v1": 9000,
+					"v2_only": 40,
+					"v2_unconfirmed": 460,
+					"v1_v2_untried": 10000,
+					"v1_only": 1500,
+					"v2_advertised": 9400
+				},
+				"families": {
+					"core": 19810,
+					"satd": 300,
+					"rbitcoin": 0,
+					"btcd": 0,
+					"bcoin": 0,
+					"libbitcoin": 0,
+					"other": 50,
+					"unknown": 100,
+					"claimed": 360,
+					"fake": 140,
+					"closed_early": 240
+				},
+				"mismatches": 12,
+				"countries": null
+			},
+			"rows": "",
+			"slots": {
+				"co_fetched": "2026-11-18 11:06 UTC",
+				"co_state": "nofile"
+			}
+		},
+		{
+			"name": "countries",
+			"crawl": {
+				"fetched_at": 1795000000,
+				"stale": false,
+				"state": "running",
+				"held_by": [],
+				"liveness_secs": 7200,
+				"reachable": {
+					"total": 21000,
+					"ipv4": 12500,
+					"ipv6": 2600,
+					"onion": 5900
+				},
+				"transport": {
+					"v2_and_v1": 9000,
+					"v2_only": 40,
+					"v2_unconfirmed": 460,
+					"v1_v2_untried": 10000,
+					"v1_only": 1500,
+					"v2_advertised": 9400
+				},
+				"families": {
+					"core": 19810,
+					"satd": 300,
+					"rbitcoin": 0,
+					"btcd": 0,
+					"bcoin": 0,
+					"libbitcoin": 0,
+					"other": 50,
+					"unknown": 100,
+					"claimed": 360,
+					"fake": 140,
+					"closed_early": 240
+				},
+				"mismatches": 12,
+				"countries": {
+					"by_country": [
+						{
+							"code": "US",
+							"count": 5200
+						},
+						{
+							"code": "DE",
+							"count": 4100
+						},
+						{
+							"code": "QZ",
+							"count": 12
+						}
+					],
+					"other": 5768,
+					"unknown": 20,
+					"onion": 5900
+				}
+			},
+			"rows": "<tr><th scope=\"row\">United States <span class=\"cc\">US</span></th><td class=\"num\">5,200</td><td class=\"share\">24.8%</td><td class=\"bar\" aria-hidden=\"true\"><svg width=\"100%\" height=\"6\" focusable=\"false\"><rect class=\"track\" x=\"0\" y=\"2.5\" width=\"100%\" height=\"1\"></rect><rect class=\"fill\" x=\"0\" y=\"0\" width=\"24.8%\" height=\"6\" rx=\"3\"></rect></svg></td></tr><tr><th scope=\"row\">Germany <span class=\"cc\">DE</span></th><td class=\"num\">4,100</td><td class=\"share\">19.5%</td><td class=\"bar\" aria-hidden=\"true\"><svg width=\"100%\" height=\"6\" focusable=\"false\"><rect class=\"track\" x=\"0\" y=\"2.5\" width=\"100%\" height=\"1\"></rect><rect class=\"fill\" x=\"0\" y=\"0\" width=\"19.5%\" height=\"6\" rx=\"3\"></rect></svg></td></tr><tr><th scope=\"row\">QZ <span class=\"cc\">QZ</span></th><td class=\"num\">12</td><td class=\"share\">0.1%</td><td class=\"bar\" aria-hidden=\"true\"><svg width=\"100%\" height=\"6\" focusable=\"false\"><rect class=\"track\" x=\"0\" y=\"2.5\" width=\"100%\" height=\"1\"></rect><rect class=\"fill\" x=\"0\" y=\"0\" width=\"0.1%\" height=\"6\" rx=\"3\"></rect></svg></td></tr>",
+			"slots": {
+				"co_fetched": "2026-11-18 11:06 UTC",
+				"co_state": "ready",
+				"co_total": "21,000",
+				"co_listed": "3",
+				"co_other": "5,768",
+				"co_other_pct": "27.5%",
+				"co_other_bar": "27.5%",
+				"co_unknown": "20",
+				"co_unknown_pct": "0.1%",
+				"co_unknown_bar": "0.1%",
+				"co_onion": "5,900",
+				"co_onion_pct": "28.1%",
+				"co_onion_bar": "28.1%"
+			}
+		},
+		{
+			"name": "countries, none listed",
+			"crawl": {
+				"fetched_at": 1795000000,
+				"stale": false,
+				"state": "running",
+				"held_by": [],
+				"liveness_secs": 7200,
+				"reachable": {
+					"total": 21000,
+					"ipv4": 12500,
+					"ipv6": 2600,
+					"onion": 5900
+				},
+				"transport": {
+					"v2_and_v1": 9000,
+					"v2_only": 40,
+					"v2_unconfirmed": 460,
+					"v1_v2_untried": 10000,
+					"v1_only": 1500,
+					"v2_advertised": 9400
+				},
+				"families": {
+					"core": 19810,
+					"satd": 300,
+					"rbitcoin": 0,
+					"btcd": 0,
+					"bcoin": 0,
+					"libbitcoin": 0,
+					"other": 50,
+					"unknown": 100,
+					"claimed": 360,
+					"fake": 140,
+					"closed_early": 240
+				},
+				"mismatches": 12,
+				"countries": {
+					"by_country": [],
+					"other": 15100,
+					"unknown": 0,
+					"onion": 5900
+				}
+			},
+			"rows": "",
+			"slots": {
+				"co_fetched": "2026-11-18 11:06 UTC",
+				"co_state": "ready",
+				"co_total": "21,000",
+				"co_listed": "0",
+				"co_other": "15,100",
+				"co_other_pct": "71.9%",
+				"co_other_bar": "71.9%",
+				"co_unknown": "0",
+				"co_unknown_pct": "0%",
+				"co_unknown_bar": "0%",
+				"co_onion": "5,900",
+				"co_onion_pct": "28.1%",
+				"co_onion_bar": "28.1%"
+			}
+		}
+	]
+}

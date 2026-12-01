@@ -47,7 +47,8 @@ the built pages once, at startup: restart it after every frontend build.
 | `GET /api/v1/{network}/network/snapshots/{timestamp}` | one kept export, in Bitnodes' snapshot shape; gzip-encoded when the client accepts it |
 | `GET /api/v1/{network}/network/nodes` | one page (100) of the newest kept export's nodes, by ID, filtered by `network`, `ua`, `height`, `services`, `transport`, `implementation`, `asn`, `seen`; `page` |
 | `GET /api/v1/{network}/network/nodes/{id}` | one node by its ID (an onion by its address), and its history across the kept exports |
-| `GET /`, `/about`, `/network`, `/network/software`, `/network/transport`, `/network/networks`, `/network/nodes`, `/network/nodes/{id}`, `/network/method`, `/network/archive`, `/network/api` | mainnet's pages; `/signet`, `/signet/network` and so on for the others |
+| `GET /`, `/about`, `/network`, `/network/software`, `/network/transport`, `/network/networks`, `/network/countries`, `/network/nodes`, `/network/nodes/{id}`, `/network/check`, `/network/method`, `/network/archive`, `/network/api` | mainnet's pages; `/signet`, `/signet/network` and so on for the others |
+| `POST /network/check`, `/signet/network/check`, ... | the node check: the check page with the node's answer |
 
 The network pages need a satd node of 0.8 or later running its crawl
 (`-crawl=1`); the gateway asks it for `getcrawlinfo` once a minute. A node
@@ -104,6 +105,14 @@ the last 7 days, then the first of each UTC day, back to 90 days.
   about 30 MB a network for 20,000 nodes and a heavy churn over the 90
   days. A node is looked up only by the name an export lists it under, so
   nothing here turns an address into an ID.
+- **Countries.** `/network/countries` shows the reachable nodes per
+  country from `getcrawlinfo`, when the node has a country file
+  (`-countryfile`): totals only, every country under the node's minimum
+  folded into one row, and no node given a country anywhere. With script, a
+  map shades each country by its count; its outlines (Natural Earth's
+  1:110m countries, public domain, as world-atlas redistributes them) are
+  one file under `web/static`, fetched by that page alone. Credit the
+  country file's source with `[site] country_credit` if its licence asks.
 - **Without it**, `/network` shows the counts now and no history, and the
   detail pages show what `getcrawlinfo` gives and say the rest needs the
   export.
@@ -113,6 +122,34 @@ address or an IPv6 /64 (scripts, styles and images are not). Over the limit the 
 answered from a snapshot the gateway refreshes on a timer and never reach
 the node; when the node is down the last snapshot is served, marked
 `stale`.
+
+### The node check
+
+`/network/check` answers "is my node counted?". A visitor gives an
+address; with a network's `crawl_check_token_file` set, the gateway asks
+the node `checkcrawlnode address requester` and shows the answer. The
+requester is the visitor's own address as the gateway sees it: the
+socket's peer, or the `X-Forwarded-For` entry a trusted proxy added
+(`trusted_proxies`), never a header the visitor can set. The node shows
+its crawl record of an address, and its ID, only when the requester is
+that address's IP; anyone else, and any onion, gets a live dial and
+nothing from the crawl. So nobody can turn someone else's address into an
+ID through the form.
+
+- **The token.** Give it the `crawl:check` permission and nothing else
+  (satd 0.8.0 and later), with a `rate_limit`. The node cannot verify the
+  requester, so whoever holds the token can name any IP as one: it is as
+  sensitive as the node's export key and stays on the gateway's host.
+- **Limits.** The node allows one check of an IP (or onion) every ten
+  minutes, any port, and four at once; the gateway adds `[limits] check`
+  per client on top of the request limit.
+- **Nothing kept.** The address is shown back in the page that answers
+  the form, sent `Cache-Control: private, no-store`, and nowhere else: the
+  gateway logs nothing of a check at any level, and the node logs no
+  address for one. The form is a plain `POST`, so it works with script
+  off; one sent from another site's page is refused (by its
+  `Sec-Fetch-Site`, or, from a browser too old to send that, by an
+  `Origin` that is not this host).
 
 ## How a page is served
 

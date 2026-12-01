@@ -27,15 +27,22 @@ pub enum Method {
     /// which is the keyed form; the raw form (`raw=true`) cannot be asked
     /// for. Every answer is checked before it is kept (`crate::history`).
     DumpCrawlSnapshot,
+    /// "Is my node counted?" (satd 0.8 and later): a live dial of one
+    /// address, and the crawl book's record of it when the visitor's own
+    /// address is that address's IP. Sent only by [`CheckClient`], with the
+    /// visitor's address and the visitor's IP; the node writes nothing for
+    /// it. Its answer is projected field by field (`crate::check`).
+    CheckCrawlNode,
 }
 
 impl Method {
-    pub const ALL: [Method; 5] = [
+    pub const ALL: [Method; 6] = [
         Method::GetBlockchainInfo,
         Method::GetNetworkInfo,
         Method::Uptime,
         Method::GetCrawlInfo,
         Method::DumpCrawlSnapshot,
+        Method::CheckCrawlNode,
     ];
 
     pub fn name(self) -> &'static str {
@@ -45,6 +52,7 @@ impl Method {
             Method::Uptime => "uptime",
             Method::GetCrawlInfo => "getcrawlinfo",
             Method::DumpCrawlSnapshot => "dumpcrawlsnapshot",
+            Method::CheckCrawlNode => "checkcrawlnode",
         }
     }
 }
@@ -58,7 +66,13 @@ pub enum NodeError {
     #[error("node answered HTTP {0}")]
     Http(u16),
     #[error("node error {code}: {message}")]
-    Rpc { code: i64, message: String },
+    Rpc {
+        code: i64,
+        message: String,
+        /// The error's `data`, when it has one: a check refused as too soon
+        /// says when to try again there.
+        data: Option<Value>,
+    },
     #[error("node answer malformed: {0}")]
     Malformed(String),
 }
@@ -140,6 +154,53 @@ impl ExportClient {
     }
 }
 
+/// The client for the node check, and nothing else.
+///
+/// The node cannot verify the requester a check names: whoever holds this
+/// token can learn the node ID of any clearnet address by naming its IP.
+/// So the token is a credential of its own (`crawl_check_token_file`, which
+/// needs only `crawl:check`), held only by this client, and this client has
+/// one call. Its caller passes the visitor's address as the gateway saw it
+/// ([`crate::http::client_addr`]), never one the visitor wrote.
+#[derive(Debug, Clone)]
+pub struct CheckClient {
+    inner: NodeClient,
+}
+
+/// A check is bounded by the crawl's session cap: the node answers within
+/// a minute.
+const CHECK_TIMEOUT: Duration = Duration::from_secs(90);
+
+impl CheckClient {
+    /// `None` when the network has no check token: the site offers no check.
+    pub fn new(net: &NetworkConfig) -> Result<Option<Self>, NodeError> {
+        let Some(path) = &net.crawl_check_token_file else {
+            return Ok(None);
+        };
+        Ok(Some(Self {
+            inner: NodeClient {
+                http: http_client(CHECK_TIMEOUT)?,
+                url: net.rpc_url.clone(),
+                auth: Auth::Bearer(read_token(path)?),
+                max_bytes: MAX_ANSWER_BYTES,
+            },
+        }))
+    }
+
+    /// `checkcrawlnode address requester`.
+    pub async fn check(
+        &self,
+        address: &str,
+        requester: std::net::IpAddr,
+    ) -> Result<Value, NodeError> {
+        let params = json!([address, requester.to_canonical().to_string()]);
+        self.inner
+            .call_raw_with(Method::CheckCrawlNode, params)
+            .await?
+            .result()
+    }
+}
+
 impl NodeClient {
     pub fn new(net: &NetworkConfig) -> Result<Self, NodeError> {
         let auth = match (&net.rpc_cookie_file, &net.rpc_token_file) {
@@ -183,7 +244,11 @@ impl NodeClient {
 
     /// Send the call and read the answer whole, unparsed.
     async fn call_raw(&self, method: Method) -> Result<RawAnswer, NodeError> {
-        let body = json!({"jsonrpc": "2.0", "id": 0, "method": method.name(), "params": []});
+        self.call_raw_with(method, json!([])).await
+    }
+
+    async fn call_raw_with(&self, method: Method, params: Value) -> Result<RawAnswer, NodeError> {
+        let body = json!({"jsonrpc": "2.0", "id": 0, "method": method.name(), "params": params});
         let mut request = self.http.post(&self.url).json(&body);
         if let Some(value) = self.authorization().await? {
             request = request.header(reqwest::header::AUTHORIZATION, value);
@@ -225,6 +290,7 @@ impl RawAnswer {
                     .and_then(Value::as_str)
                     .unwrap_or("")
                     .to_owned(),
+                data: error.get("data").filter(|d| !d.is_null()).cloned(),
             });
         }
         if !ok {
@@ -256,13 +322,14 @@ async fn read_capped(mut response: reqwest::Response, max: usize) -> Result<Vec<
 mod tests {
     use super::*;
 
-    /// The allowlist holds read-only methods, and the crawl's keyed export,
-    /// which only `ExportClient` sends and only in its keyed form. A method
-    /// that changes the node, or one whose answer the gateway does not
-    /// check and project, must not be added without changing this test
-    /// deliberately.
+    /// The allowlist holds read-only methods, the crawl's keyed export,
+    /// which only `ExportClient` sends and only in its keyed form, and the
+    /// node check, which only `CheckClient` sends and which writes nothing
+    /// on the node. A method that changes the node, or one whose answer the
+    /// gateway does not check and project, must not be added without
+    /// changing this test deliberately.
     #[test]
-    fn allowlist_is_the_read_only_methods_and_the_keyed_export() {
+    fn allowlist_is_the_read_only_methods_the_keyed_export_and_the_check() {
         let names: Vec<_> = Method::ALL.iter().map(|m| m.name()).collect();
         assert_eq!(
             names,
@@ -271,7 +338,8 @@ mod tests {
                 "getnetworkinfo",
                 "uptime",
                 "getcrawlinfo",
-                "dumpcrawlsnapshot"
+                "dumpcrawlsnapshot",
+                "checkcrawlnode"
             ]
         );
     }

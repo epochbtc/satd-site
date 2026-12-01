@@ -142,6 +142,10 @@ const SLOTS: &[&str] = &[
     "lim_page",
     "lim_download",
     "lim_download_global",
+    "lim_check",
+    // Whom the countries page credits for its country data, from `[site]`.
+    "has_country_credit",
+    "country_credit",
 ];
 
 /// The one marker filled with markup rather than text: the archive's
@@ -161,6 +165,9 @@ fn all_slots() -> &'static [&'static str] {
             .chain(explorer::LIST_SLOTS)
             .chain(explorer::NODE_SLOTS)
             .chain(explorer::MARKUP)
+            .chain(crate::countries::SLOTS.iter().copied())
+            .chain([crate::countries::COUNTRY_ROWS])
+            .chain(crate::check::SLOTS.iter().copied())
             .chain(
                 breakdown_slots()
                     .into_iter()
@@ -331,6 +338,10 @@ impl Template {
                 Part::Text(t) => out.push_str(t),
                 Part::Slot("data") => out.push_str(&script_json(&values.data)),
                 Part::Slot(ARCHIVE_ROWS) => out.push_str(&values.archive_rows),
+                // The countries' rows, every value in them escaped.
+                Part::Slot(crate::countries::COUNTRY_ROWS) => {
+                    out.push_str(&values.country_rows);
+                }
                 // Markup the explorer writes, every value in it escaped.
                 Part::Slot(name) if explorer::MARKUP.contains(name) => {
                     out.push_str(values.markup.get(name).map_or("", String::as_str));
@@ -474,6 +485,12 @@ pub struct Embedded<'a> {
     /// One node and its history: on a node's page only.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub node: Option<NodeView>,
+    /// Whether this site offers the node check for the network.
+    pub check_offered: bool,
+    /// The check a visitor just asked for, on the page that answers their
+    /// form only, and only to them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub check: Option<crate::check::CheckView>,
 }
 
 impl<'a> Embedded<'a> {
@@ -497,6 +514,8 @@ impl<'a> Embedded<'a> {
             nodes: None,
             filters: Filters::default(),
             node: None,
+            check_offered: false,
+            check: None,
         }
     }
 }
@@ -508,6 +527,8 @@ pub struct Values {
     data: String,
     /// Markup: [`archive_rows`].
     archive_rows: String,
+    /// Markup: [`crate::countries::country_rows`].
+    country_rows: String,
     /// Markup: the explorer's ([`explorer::MARKUP`]).
     markup: HashMap<&'static str, String>,
 }
@@ -529,6 +550,11 @@ impl Values {
         set("named", yes_no(site.operator.is_some()));
         set("operator", site.operator.clone().unwrap_or_default());
         set("has_contact", yes_no(site.contact.is_some()));
+        set("has_country_credit", yes_no(site.country_credit.is_some()));
+        set(
+            "country_credit",
+            site.country_credit.clone().unwrap_or_default(),
+        );
         set("contact", site.contact.clone().unwrap_or_default());
         set(
             "has_crawler_addresses",
@@ -581,6 +607,7 @@ impl Values {
             set("lim_page", rate(l.page));
             set("lim_download", rate(l.download));
             set("lim_download_global", rate(l.download_global));
+            set("lim_check", rate(l.check));
         }
         let archive = embedded.archive.as_deref().unwrap_or_default();
         set(
@@ -598,6 +625,8 @@ impl Values {
             set("ar_oldest", datetime(oldest.timestamp));
         }
         let archive_rows = archive_rows(embedded.network, archive);
+        let country_rows = crate::countries::values(embedded.crawl.as_ref(), &mut set);
+        crate::check::values(embedded.check_offered, embedded.check.as_ref(), &mut set);
         explorer::list_slots(embedded.history, embedded.nodes.as_ref(), &mut set);
         explorer::node_slots(embedded.history, embedded.node.as_ref(), &mut set);
         let mut markup = HashMap::new();
@@ -624,6 +653,7 @@ impl Values {
             text,
             data,
             archive_rows,
+            country_rows,
             markup,
         }
     }
@@ -1301,7 +1331,9 @@ mod tests {
         assert_eq!(v.text("named"), Some("no"));
         assert_eq!(
             v.text("methods"),
-            Some("getblockchaininfo, getnetworkinfo, uptime, getcrawlinfo, dumpcrawlsnapshot")
+            Some(
+                "getblockchaininfo, getnetworkinfo, uptime, getcrawlinfo, dumpcrawlsnapshot, checkcrawlnode"
+            )
         );
     }
 

@@ -26,7 +26,7 @@ import { keepNodeAnswer } from './nodes.js';
  * @typedef {object} SiteData
  * @property {string} network      the network this page is for
  * @property {string[]} networks   every network the gateway serves
- * @property {{ operator: string | null, contact: string | null, crawler_addresses: string[] }} site
+ * @property {{ operator: string | null, contact: string | null, crawler_addresses: string[], country_credit?: string | null }} site
  * @property {string[]} methods  the node methods the gateway may call
  * @property {Snapshot | null} status
  * @property {import('./crawl.js').Crawl | null} crawl
@@ -36,9 +36,11 @@ import { keepNodeAnswer } from './nodes.js';
  * @property {Limits | null} [limits]  the request limits in force
  * @property {import('./nodes.js').ListPage} [nodes]  one page of the node explorer's list, on its page only
  * @property {import('./nodes.js').NodeView} [node]  one node and its history, on its page only
+ * @property {boolean} [check_offered]  whether the site offers the node check for the network
+ * @property {import('./check.js').CheckView} [check]  the check the visitor just asked for, on the page answering their form
  *
  * @typedef {{ per_minute: number, burst: number }} Bucket
- * @typedef {{ page: Bucket, download: Bucket, download_global: Bucket }} Limits
+ * @typedef {{ page: Bucket, download: Bucket, download_global: Bucket, check?: Bucket }} Limits
  */
 
 /**
@@ -74,6 +76,8 @@ export const site = $state({
 	methods: embedded?.methods ?? [],
 	/** @type {string[]} */
 	crawlerAddresses: embedded?.site.crawler_addresses ?? [],
+	/** @type {string | null} */
+	countryCredit: embedded?.site.country_credit ?? null,
 	/** @type {Record<string, Snapshot | null>} */
 	status: embedded ? { [embedded.network]: embedded.status } : {},
 	/** @type {Record<string, import('./crawl.js').Crawl | null>} */
@@ -101,6 +105,12 @@ export const site = $state({
 	/** @type {Limits | null} */
 	limits: embedded?.limits ?? null,
 	/**
+	 * Whether the site offers the node check, per network: seeded from the
+	 * page the gateway served. A network not seen yet is unknown.
+	 * @type {Record<string, boolean>}
+	 */
+	checkOffered: embedded ? { [embedded.network]: embedded.check_offered ?? false } : {},
+	/**
 	 * Pages of the node explorer's list, by network and query string
 	 * (`main?network=ipv4`): seeded from the page the gateway served.
 	 * @type {Record<string, import('./nodes.js').ListPage | null>}
@@ -119,6 +129,21 @@ export const site = $state({
 	 */
 	failed: {}
 });
+
+/**
+ * The check the gateway answered a form with, for the check page to show
+ * once: the page served with it shows it, and a later visit to the page
+ * within the app does not.
+ * @type {import('./check.js').CheckView | null}
+ */
+let pendingCheck = embedded?.check ?? null;
+
+/** Take the check this page was served with, if any. */
+export function takeCheck() {
+	const c = pendingCheck;
+	pendingCheck = null;
+	return c;
+}
 
 /**
  * The words a page shows for one network's snapshot, under the slot names

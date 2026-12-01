@@ -1,0 +1,298 @@
+{
+	"cases": [
+		{
+			"name": "no check asked",
+			"offered": true,
+			"view": null,
+			"slots": {
+				"ck_offered": "yes",
+				"ck_state": "none"
+			}
+		},
+		{
+			"name": "not offered, none asked",
+			"offered": false,
+			"view": null,
+			"slots": {
+				"ck_offered": "no",
+				"ck_state": "none"
+			}
+		},
+		{
+			"name": "own address, recorded",
+			"offered": true,
+			"view": {
+				"address": "192.0.2.7:8333",
+				"answer": {
+					"network": "ipv4",
+					"own": true,
+					"check": {
+						"reachable": true,
+						"transport": "v2",
+						"v2_advertised": true,
+						"family": "core",
+						"confidence": "high"
+					},
+					"record": {
+						"id": "3f0c00112233445566778899aabbccdd",
+						"counted": true,
+						"last_reachable": 1795000000,
+						"last_dialled": 1795000060,
+						"transport": "v2_and_v1",
+						"family": "core",
+						"confidence": "high",
+						"user_agent": "/Satoshi:32.1.0/",
+						"height": 925000
+					}
+				},
+				"refusal": null,
+				"retry_after_secs": null
+			},
+			"slots": {
+				"ck_offered": "yes",
+				"ck_address": "192.0.2.7:8333",
+				"ck_state": "answer",
+				"ck_network": "IPv4",
+				"ck_own": "yes",
+				"ck_reachable": "yes",
+				"ck_transport": "v2 (BIP 324)",
+				"ck_v2adv": "yes",
+				"ck_family": "Bitcoin Core",
+				"ck_confidence": "high",
+				"ck_record": "present",
+				"ck_has_id": "yes",
+				"ck_id": "3f0c00112233445566778899aabbccdd",
+				"ck_counted": "yes",
+				"ck_last_reachable": "2026-11-18 11:06 UTC",
+				"ck_last_dialled": "2026-11-18 11:07 UTC",
+				"ck_rec_transport": "v2 and v1",
+				"ck_rec_family": "Bitcoin Core",
+				"ck_rec_confidence": "high",
+				"ck_rec_ua": "/Satoshi:32.1.0/",
+				"ck_rec_height": "925,000"
+			}
+		},
+		{
+			"name": "own address, no ID, not counted",
+			"offered": true,
+			"view": {
+				"address": "192.0.2.7:8333",
+				"answer": {
+					"network": "ipv4",
+					"own": true,
+					"check": {
+						"reachable": true,
+						"transport": "v2",
+						"v2_advertised": true,
+						"family": "core",
+						"confidence": "high"
+					},
+					"record": {
+						"id": null,
+						"counted": false,
+						"last_reachable": null,
+						"last_dialled": 1795000060,
+						"transport": null,
+						"family": null,
+						"confidence": null,
+						"user_agent": null,
+						"height": null
+					}
+				},
+				"refusal": null,
+				"retry_after_secs": null
+			},
+			"slots": {
+				"ck_offered": "yes",
+				"ck_address": "192.0.2.7:8333",
+				"ck_state": "answer",
+				"ck_network": "IPv4",
+				"ck_own": "yes",
+				"ck_reachable": "yes",
+				"ck_transport": "v2 (BIP 324)",
+				"ck_v2adv": "yes",
+				"ck_family": "Bitcoin Core",
+				"ck_confidence": "high",
+				"ck_record": "present",
+				"ck_has_id": "no",
+				"ck_id": "",
+				"ck_counted": "no",
+				"ck_last_reachable": "never",
+				"ck_last_dialled": "2026-11-18 11:07 UTC",
+				"ck_rec_transport": "none",
+				"ck_rec_family": "Not told apart",
+				"ck_rec_confidence": "",
+				"ck_rec_ua": "none",
+				"ck_rec_height": "none"
+			}
+		},
+		{
+			"name": "own address, no record",
+			"offered": true,
+			"view": {
+				"address": "192.0.2.7:8333",
+				"answer": {
+					"network": "ipv4",
+					"own": true,
+					"check": {
+						"reachable": true,
+						"transport": "v2",
+						"v2_advertised": true,
+						"family": "core",
+						"confidence": "high"
+					},
+					"record": null
+				},
+				"refusal": null,
+				"retry_after_secs": null
+			},
+			"slots": {
+				"ck_offered": "yes",
+				"ck_address": "192.0.2.7:8333",
+				"ck_state": "answer",
+				"ck_network": "IPv4",
+				"ck_own": "yes",
+				"ck_reachable": "yes",
+				"ck_transport": "v2 (BIP 324)",
+				"ck_v2adv": "yes",
+				"ck_family": "Bitcoin Core",
+				"ck_confidence": "high",
+				"ck_record": "missing"
+			}
+		},
+		{
+			"name": "another address, unreached",
+			"offered": true,
+			"view": {
+				"address": "[2001:db8::1]:8333",
+				"answer": {
+					"network": "ipv6",
+					"own": false,
+					"check": {
+						"reachable": false,
+						"transport": null,
+						"v2_advertised": false,
+						"family": null,
+						"confidence": null
+					},
+					"record": null
+				},
+				"refusal": null,
+				"retry_after_secs": null
+			},
+			"slots": {
+				"ck_offered": "yes",
+				"ck_address": "[2001:db8::1]:8333",
+				"ck_state": "answer",
+				"ck_network": "IPv6",
+				"ck_own": "no",
+				"ck_reachable": "no",
+				"ck_transport": "none",
+				"ck_v2adv": "no",
+				"ck_family": "Not told apart",
+				"ck_confidence": "",
+				"ck_record": "none"
+			}
+		},
+		{
+			"name": "an onion, another family",
+			"offered": true,
+			"view": {
+				"address": "pg6mmjiyjmcrsslvykfwnntlaru7p5svn6y2ymmju6nubxndf4pscryd.onion",
+				"answer": {
+					"network": "onion",
+					"own": false,
+					"check": {
+						"reachable": true,
+						"transport": "v1",
+						"v2_advertised": false,
+						"family": "other",
+						"confidence": "low"
+					},
+					"record": null
+				},
+				"refusal": null,
+				"retry_after_secs": null
+			},
+			"slots": {
+				"ck_offered": "yes",
+				"ck_address": "pg6mmjiyjmcrsslvykfwnntlaru7p5svn6y2ymmju6nubxndf4pscryd.onion",
+				"ck_state": "answer",
+				"ck_network": "Onion",
+				"ck_own": "no",
+				"ck_reachable": "yes",
+				"ck_transport": "v1",
+				"ck_v2adv": "no",
+				"ck_family": "Other",
+				"ck_confidence": "low",
+				"ck_record": "none"
+			}
+		},
+		{
+			"name": "too soon",
+			"offered": true,
+			"view": {
+				"address": "192.0.2.7",
+				"answer": null,
+				"refusal": "too_soon",
+				"retry_after_secs": 412
+			},
+			"slots": {
+				"ck_offered": "yes",
+				"ck_address": "192.0.2.7",
+				"ck_state": "refused",
+				"ck_reason": "too_soon",
+				"ck_retry": "6 minutes"
+			}
+		},
+		{
+			"name": "limited, seconds",
+			"offered": true,
+			"view": {
+				"address": "192.0.2.7",
+				"answer": null,
+				"refusal": "limited",
+				"retry_after_secs": 20
+			},
+			"slots": {
+				"ck_offered": "yes",
+				"ck_address": "192.0.2.7",
+				"ck_state": "refused",
+				"ck_reason": "limited",
+				"ck_retry": "1 minute"
+			}
+		},
+		{
+			"name": "invalid, shown back as given",
+			"offered": true,
+			"view": {
+				"address": "<b>not an address",
+				"answer": null,
+				"refusal": "invalid",
+				"retry_after_secs": null
+			},
+			"slots": {
+				"ck_offered": "yes",
+				"ck_address": "<b>not an address",
+				"ck_state": "refused",
+				"ck_reason": "invalid"
+			}
+		},
+		{
+			"name": "not dialled",
+			"offered": true,
+			"view": {
+				"address": "10.0.0.1",
+				"answer": null,
+				"refusal": "not_dialled",
+				"retry_after_secs": null
+			},
+			"slots": {
+				"ck_offered": "yes",
+				"ck_address": "10.0.0.1",
+				"ck_state": "refused",
+				"ck_reason": "not_dialled"
+			}
+		}
+	]
+}

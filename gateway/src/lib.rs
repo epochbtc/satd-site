@@ -6,7 +6,9 @@
 //! rate limits ([`limit`]). A page view never reaches the node.
 
 pub mod breakdown;
+pub mod check;
 pub mod config;
+pub mod countries;
 pub mod crawl;
 pub mod explorer;
 pub mod history;
@@ -54,6 +56,7 @@ pub async fn start(config: &Config) -> Result<Running, StartError> {
     };
     let mut networks = Vec::new();
     let mut histories = Vec::new();
+    let mut checks = Vec::new();
     for net in &config.networks {
         if let (Some(export), Some(data_dir)) =
             (node::ExportClient::new(net)?, config.data_dir.as_deref())
@@ -76,6 +79,9 @@ pub async fn start(config: &Config) -> Result<Running, StartError> {
                     "crawl history not kept: its directory cannot be opened"
                 ),
             }
+        }
+        if let Some(check) = node::CheckClient::new(net)? {
+            checks.push((net.name.clone(), check));
         }
         let client = node::NodeClient::new(net)?;
         let cache = Arc::new(status::StatusCache::with_crawl_every(
@@ -100,6 +106,12 @@ pub async fn start(config: &Config) -> Result<Running, StartError> {
         // since it is never swept.
         downloads_global: limit::RateLimiter::new(config.limits.download_global, idle, 1),
         trusted_proxies: config.trusted_proxies.clone(),
+        checks,
+        check_limiter: limit::RateLimiter::new(
+            config.limits.check,
+            config.limits.check_idle(),
+            config.limits.max_clients,
+        ),
         site: config.site.clone(),
         frontend,
     });
@@ -111,6 +123,7 @@ pub async fn start(config: &Config) -> Result<Running, StartError> {
             let now = std::time::Instant::now();
             sweeper.limiter.sweep_at(now);
             sweeper.downloads.sweep_at(now);
+            sweeper.check_limiter.sweep_at(now);
         }
     });
 

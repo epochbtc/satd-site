@@ -15,13 +15,15 @@
 //! | `GET /api/v1/{network}/network/nodes/{id}` | one node by its ID or onion, and its history across the kept exports |
 //! | `GET /`, `/about`, `/signet`, `/signet/about`, ... | a page of the built frontend, filled in from the cache ([`crate::page`]) |
 //! | `GET /network/nodes/{id}`, `/signet/network/nodes/{id}`, ... | one node's page: the built page for nodes, filled in for that node |
+//! | `POST /network/check`, `/signet/network/check`, ... | the node check's form: the page, with the node's answer ([`crate::check`]) |
 //! | `GET /_app/...` and other files | the built frontend's scripts, styles and images |
 //!
 //! Every `/api/` request and every page is charged to its client's bucket;
 //! scripts and styles are not, since each page view needs them. A snapshot
 //! download is charged to a stricter bucket as well, and to one bucket all
-//! clients share. No request reaches the node: handlers read the snapshot
-//! cache and the kept exports only.
+//! clients share. No request reaches the node but a check: handlers read
+//! the snapshot cache and the kept exports only. A check is charged to a
+//! bucket of its own as well, and its answer is never cached or logged.
 
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
@@ -41,6 +43,7 @@ use serde_json::json;
 use tower::ServiceExt as _;
 use tower_http::services::ServeDir;
 
+use crate::check::{CheckView, Refusal};
 use crate::config::SiteConfig;
 use crate::explorer;
 use crate::history::{History, HistoryError};
@@ -62,6 +65,10 @@ pub struct AppState {
     /// Snapshot downloads by every client together, under one key.
     pub downloads_global: RateLimiter,
     pub trusted_proxies: Vec<IpAddr>,
+    /// The networks this site offers the node check for.
+    pub checks: Vec<(String, crate::node::CheckClient)>,
+    /// Node checks, per client: charged as well as `limiter`.
+    pub check_limiter: RateLimiter,
     pub site: SiteConfig,
     /// The built frontend, when one is configured.
     pub frontend: Option<Frontend>,
@@ -80,6 +87,10 @@ impl AppState {
 
     fn history(&self, name: &str) -> Option<&Arc<History>> {
         self.histories.iter().find(|h| h.network() == name)
+    }
+
+    fn check_client(&self, name: &str) -> Option<&crate::node::CheckClient> {
+        self.checks.iter().find(|(n, _)| n == name).map(|(_, c)| c)
     }
 }
 
@@ -528,11 +539,13 @@ fn html_response(status: StatusCode, html: String) -> Response {
     response
 }
 
-/// What a page view asks of the explorer: the list's query, or a node.
-#[derive(Debug, Clone, Copy, Default)]
+/// What a page view asks of the explorer, the list's query or a node, or
+/// the check a visitor just asked for.
+#[derive(Debug, Clone, Default)]
 struct Ask<'a> {
     query: Option<&'a str>,
     node: Option<&'a str>,
+    check: Option<CheckView>,
 }
 
 fn render(
@@ -561,6 +574,8 @@ fn render_asked(
     embedded.history = state.history(network).is_some_and(|h| h.is_kept());
     embedded.breakdown = state.history(network).and_then(|h| h.breakdown());
     embedded.limits = Some(state.limits);
+    embedded.check_offered = state.check_client(network).is_some();
+    embedded.check = ask.check;
     // Only the archive lists the kept exports.
     if template.uses(page::ARCHIVE_ROWS) {
         embedded.archive = Some(
@@ -640,6 +655,9 @@ async fn frontend(
     let Some(frontend) = &state.frontend else {
         return (StatusCode::NOT_FOUND, "not found\n").into_response();
     };
+    if request.method() == Method::POST {
+        return check_post(state.clone(), peer, request).await;
+    }
     if request.method() != Method::GET && request.method() != Method::HEAD {
         return StatusCode::METHOD_NOT_ALLOWED.into_response();
     }
@@ -710,8 +728,8 @@ async fn frontend(
                 network,
                 status,
                 Ask {
-                    query: None,
                     node: Some(id),
+                    ..Ask::default()
                 },
             );
         }
@@ -743,7 +761,7 @@ async fn frontend(
             StatusCode::OK,
             Ask {
                 query: uri.query(),
-                node: None,
+                ..Ask::default()
             },
         );
     }
@@ -777,6 +795,130 @@ async fn frontend(
             .insert(CACHE_CONTROL, HeaderValue::from_static(cache));
     }
     response
+}
+
+/// The page every check is answered on.
+pub const CHECK_PAGE: &str = "network/check";
+
+/// Whether a form came from this site. A browser says where a request
+/// comes from: `Sec-Fetch-Site`, and `Origin` on a POST. Another site's page
+/// could otherwise post the form from a visitor's browser and spend that
+/// visitor's checks (it could not read the answer). `Sec-Fetch-Site`, which
+/// every current browser sends, decides when present. Without it, an
+/// `Origin` must be this host; `Origin: null` says nothing, since a browser
+/// sends it for this site's own form under the site's `no-referrer` policy.
+/// A client that sends neither (a script, an old browser) is let through.
+fn same_origin(headers: &HeaderMap) -> bool {
+    let header = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
+    if let Some(site) = header("sec-fetch-site") {
+        return matches!(site, "same-origin" | "none");
+    }
+    match header("origin") {
+        None | Some("null") => true,
+        Some(origin) => {
+            let authority = origin
+                .strip_prefix("http://")
+                .or_else(|| origin.strip_prefix("https://"));
+            match (authority, header("host")) {
+                (Some(a), Some(host)) => a.eq_ignore_ascii_case(host),
+                _ => false,
+            }
+        }
+    }
+}
+
+/// `POST {network}/network/check`: check the address the form gives, and
+/// answer with the check's page. Nothing of the check is logged at any
+/// level, kept, or cached: the address is shown back in this one answer.
+async fn check_post(state: Arc<AppState>, peer: SocketAddr, request: Request) -> Response {
+    let Some(frontend) = &state.frontend else {
+        return (StatusCode::NOT_FOUND, "not found\n").into_response();
+    };
+    let path = request.uri().path().trim_start_matches('/').to_owned();
+    let (network, page_name) = page::split_network(&path);
+    let network = network.to_owned();
+    let template = frontend.pages.get(&page::page_path(&network, CHECK_PAGE));
+    let (Some(template), true, true) = (
+        template,
+        page_name == CHECK_PAGE,
+        state.network(&network).is_some(),
+    ) else {
+        return StatusCode::METHOD_NOT_ALLOWED.into_response();
+    };
+    let headers = request.headers().clone();
+    if let Some(limited) = over_limit(&state, peer, &headers) {
+        return limited;
+    }
+    let answer = |status: StatusCode, view: CheckView| {
+        let mut response = render_asked(
+            &state,
+            template,
+            &network,
+            status,
+            Ask {
+                check: Some(view),
+                ..Ask::default()
+            },
+        );
+        // The answer is this visitor's alone.
+        response
+            .headers_mut()
+            .insert(CACHE_CONTROL, HeaderValue::from_static("private, no-store"));
+        response
+    };
+    let body = axum::body::to_bytes(request.into_body(), crate::check::BODY_MAX).await;
+    let Ok(body) = body else {
+        return answer(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            CheckView::refused("", Refusal::Invalid, None),
+        );
+    };
+    let address = crate::check::form_address(&body).unwrap_or_default();
+    if !same_origin(&headers) {
+        return answer(
+            StatusCode::FORBIDDEN,
+            CheckView::refused(&address, Refusal::CrossSite, None),
+        );
+    }
+    if !crate::check::plausible(&address) {
+        return answer(
+            StatusCode::BAD_REQUEST,
+            CheckView::refused(&address, Refusal::Invalid, None),
+        );
+    }
+    let Some(client) = state.check_client(&network) else {
+        return answer(
+            StatusCode::NOT_FOUND,
+            CheckView::refused(&address, Refusal::NotOffered, None),
+        );
+    };
+    let visitor = client_addr(peer.ip(), &headers, &state.trusted_proxies);
+    if let Decision::Limited { retry_after } = state.check_limiter.check(ClientKey::from(visitor)) {
+        return answer(
+            StatusCode::TOO_MANY_REQUESTS,
+            CheckView::refused(
+                &address,
+                Refusal::Limited,
+                Some(retry_after.as_secs_f64().ceil() as u64),
+            ),
+        );
+    }
+    let view = match client.check(&address, visitor).await {
+        Ok(value) => match crate::check::Answer::project(&value) {
+            Ok(a) => CheckView {
+                address: address.clone(),
+                answer: Some(a),
+                refusal: None,
+                retry_after_secs: None,
+            },
+            Err(_) => CheckView::refused(&address, Refusal::Unavailable, None),
+        },
+        Err(e) => {
+            let (refusal, retry) = crate::check::refusal(&e);
+            CheckView::refused(&address, refusal, retry)
+        }
+    };
+    answer(StatusCode::OK, view)
 }
 
 pub fn router(state: Arc<AppState>) -> Router {

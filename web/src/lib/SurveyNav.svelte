@@ -1,7 +1,7 @@
 <script>
 	/** The network survey's pages, for the network the visitor is on. */
 
-	/** @type {{ net: string, current: '' | 'software' | 'transport' | 'networks' | 'nodes' | 'archive' | 'api' | 'method' }} */
+	/** @type {{ net: string, current: '' | 'software' | 'transport' | 'networks' | 'countries' | 'nodes' | 'check' | 'archive' | 'api' | 'method' }} */
 	let { net, current } = $props();
 
 	const PAGES = /** @type {const} */ ([
@@ -9,7 +9,9 @@
 		['software', 'Software'],
 		['transport', 'Transport'],
 		['networks', 'Networks'],
+		['countries', 'Countries'],
 		['nodes', 'Nodes'],
+		['check', 'Check my node'],
 		['archive', 'Archive'],
 		['api', 'API'],
 		['method', 'How it is counted']

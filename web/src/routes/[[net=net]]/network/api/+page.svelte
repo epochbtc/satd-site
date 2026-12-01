@@ -10,7 +10,7 @@
 	const prefix = $derived(net === 'main' ? '' : `/${net}`);
 	const api = $derived(`/api/v1/${net}`);
 
-	/** @param {'page' | 'download' | 'download_global'} k */
+	/** @param {'page' | 'download' | 'download_global' | 'check'} k */
 	const limit = (k) => {
 		const b = site.limits?.[k];
 		return slot(`lim_${k}`, b ? rate(b.per_minute, b.burst) : undefined);
@@ -27,7 +27,7 @@
 			gives: 'The crawl’s counts now',
 			fields: ['network', 'crawl'],
 			node: 'sat-cli getcrawlinfo',
-			note: '`crawl` is null until the node has answered once; `crawl.stale` says the counts are from `crawl.fetched_at`.'
+			note: '`crawl` is null until the node has answered once; `crawl.stale` says the counts are from `crawl.fetched_at`. `crawl.countries` is the per-country totals, null when the node has no country file.'
 		},
 		{
 			path: '/network/history',
@@ -101,6 +101,8 @@
 	<p class="context">
 		Every number on these pages comes from these endpoints, as JSON, for {name}. Each is
 		<code>GET</code>, needs no key, and is answered from what the site holds, never by asking the node.
+		The node check has no JSON form: it is <a href="{prefix}/network/check">a form</a>, for a visitor
+		checking their own node.
 	</p>
 
 	<section aria-labelledby="endpoints">
@@ -180,6 +182,14 @@
 					<th scope="row">Downloads, everyone</th>
 					<td class="num">{limit('download_global')}</td>
 					<td>Each snapshot, for all clients together</td>
+				</tr>
+				<tr>
+					<th scope="row">Node checks</th>
+					<td class="num">{limit('check')}</td>
+					<td>
+						Each check of the <a href="{prefix}/network/check">check form</a>, per client, as well as
+						the request
+					</td>
 				</tr>
 			</tbody>
 		</table>
