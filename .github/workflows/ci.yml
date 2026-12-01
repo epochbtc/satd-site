@@ -65,6 +65,22 @@ jobs:
         env:
           SATD_SITE_WEB_BUILD: ${{ github.workspace }}/web/build
 
+  deploy:
+    name: deploy kit (shellcheck, nftables, Caddy)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: ShellCheck
+        run: shellcheck deploy/*.sh deploy/firewall/*.sh deploy/ci/*.sh
+      - name: nftables syntax
+        run: |
+          command -v nft >/dev/null || sudo apt-get install -y --no-install-recommends nftables
+          sudo nft -c -f deploy/firewall/nftables.conf
+      # Runs deploy/Caddyfile in Caddy's container in front of a stand-in
+      # gateway and checks it from outside with deploy/check-exposure.sh.
+      - name: Caddy answers for the site's names only
+        run: deploy/ci/caddy-exposure-test.sh
+
   deny:
     name: cargo-deny
     runs-on: ubuntu-24.04

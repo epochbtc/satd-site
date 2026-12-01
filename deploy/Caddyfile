@@ -1,0 +1,87 @@
+# Caddy in front of the satd-site gateway.
+#
+# Every host-specific value comes from the environment (see site.env.example
+# and systemd/caddy-satd-site.conf), so this file carries nothing about the
+# host it runs on.
+#
+# The rule this file keeps: the server answers for the site's own names and
+# nothing else. A request for any other name, or for the bare IP address,
+# gets no page and no certificate:
+#
+#   - HTTPS: a certificate is only ever obtained for the names in
+#     SITE_HOSTS, and on-demand TLS is never configured, so a handshake for
+#     any other name (or none, as for the bare IP) fails before HTTP starts.
+#   - HTTPS with the site's name in SNI but another Host header: refused
+#     with 421 (strict_sni_host).
+#   - HTTP on port 80: the site's names redirect to HTTPS; anything else is
+#     closed without a response.
+#
+# Never add `log` (the site keeps no request log), `on_demand_tls`, a
+# `default_sni` or `fallback_sni`, or a site block that proxies to anything
+# but the gateway. deploy/check-exposure.sh checks this from outside.
+
+{
+	email {$ACME_EMAIL}
+	servers {
+		strict_sni_host on
+		# HTTP/1.1 and HTTP/2 only: HTTP/3 needs UDP 443, which the
+		# firewall examples do not open, so it is not advertised.
+		protocols h1 h2
+	}
+}
+
+# The site, over HTTPS. SITE_HOSTS is one or more names, comma-separated:
+# "example.org, www.example.org".
+{$SITE_HOSTS} {
+	encode zstd gzip
+	header {
+		# The gateway sets Content-Security-Policy, X-Frame-Options,
+		# Referrer-Policy and X-Content-Type-Options on its pages; they are
+		# not repeated here.
+		Strict-Transport-Security "max-age=31536000"
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+		Cross-Origin-Opener-Policy "same-origin"
+		Onion-Location "http://{$SITE_ONION}{uri}"
+		-Server
+	}
+	# Caddy is the gateway's only trusted proxy (its trusted_proxies is
+	# loopback). With no trusted_proxies of its own, Caddy replaces any
+	# X-Forwarded-For a client sends with the client's real address.
+	reverse_proxy {$GATEWAY_ADDR}
+}
+
+# The onion service. tor forwards the onion's port 80 here (deploy/torrc).
+# No TLS, no HSTS, no Onion-Location: the onion address is its own
+# authentication. Every onion visitor reaches the gateway from loopback, so
+# they share one client bucket until circuit-keyed limits exist.
+http://{$SITE_ONION}:{$ONION_PORT} {
+	bind 127.0.0.1
+	encode zstd gzip
+	header {
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+		Cross-Origin-Opener-Policy "same-origin"
+		-Server
+	}
+	reverse_proxy {$GATEWAY_ADDR}
+}
+
+# The explorer (plan D12), off until it is deployed: a subdomain with its own
+# certificate, proxied to the explorer's own loopback port.
+# space.{$SITE_DOMAIN} {
+# 	encode zstd gzip
+# 	reverse_proxy 127.0.0.1:EXPLORER_PORT
+# }
+
+# Anything else on port 80 (another name, the bare IP): close the connection
+# without a response. The site's own names still redirect to HTTPS, and ACME
+# HTTP challenges for them are still answered: Caddy places both ahead of
+# this block.
+:80 {
+	abort
+}
+
+# Anything else on the onion listener.
+http://:{$ONION_PORT} {
+	bind 127.0.0.1
+	abort
+}
