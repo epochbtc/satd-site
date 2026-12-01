@@ -67,7 +67,9 @@ probes every TCP port.
 
 Run the **signed release** of satd. The site needs satd 0.8.0 or later for
 the crawl's export and node check permissions (`crawl:export`,
-`crawl:check`).
+`crawl:check`). Until 0.8.0 is released they exist only on satd's
+`master`: build from source to try the site, and switch to the signed
+release before the site goes public.
 
 Verify the tarball before installing it, against the minisign keys in
 satd's [`SECURITY.md`](https://github.com/epochbtc/satd/blob/master/SECURITY.md):

@@ -80,8 +80,19 @@ case "$host" in
 	case "$host" in
 	*:*) ;;
 	*)
-		addr=$(getent ahostsv4 "$host" 2>/dev/null | awk 'NR==1 {print $1}')
-		[ -n "$addr" ] || addr=$(getent ahosts "$host" 2>/dev/null | awk 'NR==1 {print $1}')
+		addr=""
+		if command -v getent >/dev/null; then
+			addr=$(getent ahostsv4 "$host" 2>/dev/null | awk 'NR==1 {print $1}')
+			[ -n "$addr" ] || addr=$(getent ahosts "$host" 2>/dev/null | awk 'NR==1 {print $1}')
+		elif command -v python3 >/dev/null; then
+			addr=$(python3 -I -c 'import socket, sys
+infos = socket.getaddrinfo(sys.argv[1], None)
+infos.sort(key=lambda i: i[0] != socket.AF_INET)
+print(infos[0][4][0])' "$host" 2>/dev/null)
+		else
+			echo "needs getent or python3 to resolve $host; or give its IP address" >&2
+			exit 2
+		fi
 		if [ -z "$addr" ]; then
 			echo "cannot resolve $host" >&2
 			exit 2
@@ -262,7 +273,11 @@ for name in "${names[@]}"; do
 		for s in $sans; do
 			is_site_name "$s" || bad+=" $s"
 		done
-		if [ -z "$bad" ]; then
+		if [ -z "$sans" ]; then
+			# No names read: an openssl without -ext, or a certificate with
+			# no SANs. Either way the check cannot vouch for it.
+			fail "could not read the names in the certificate for $name"
+		elif [ -z "$bad" ]; then
 			pass "the certificate for $name names only the site (${sans//$'\n'/ })"
 		else
 			fail "the certificate for $name also names:$bad"
