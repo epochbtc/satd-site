@@ -1,0 +1,31 @@
+# The site's onion service. Include it from /etc/tor/torrc:
+#
+#   %include /etc/tor/torrc.d/satd-site.conf
+#
+# Needs tor 0.4.8 or later for the proof-of-work defence.
+#
+# tor forwards to Caddy (deploy/Caddyfile's onion block), not straight to
+# the gateway, so the onion gets the same headers, compression and host
+# filtering as the clearnet site, and so the gateway keeps one trusted proxy.
+#
+# The service's keys are generated on first start in HiddenServiceDir. Back
+# up hs_ed25519_secret_key offline (it IS the onion address; whoever holds
+# it can serve the site's onion); never copy it to a host that publishes it.
+
+HiddenServiceDir /var/lib/tor/satd-site/
+HiddenServicePort 80 127.0.0.1:8381
+
+# Denial-of-service defences (plan §7).
+# Rate-limit introductions at the introduction points.
+HiddenServiceEnableIntroDoSDefense 1
+# Clients solve a proof of work when the service is under load; tor raises
+# the difficulty on its own as the queue grows.
+HiddenServicePoWDefensesEnabled 1
+# Bound streams per circuit, and close a circuit that asks for more.
+HiddenServiceMaxStreams 64
+HiddenServiceMaxStreamsCloseCircuit 1
+
+# Circuit-keyed limits (plan §7 item 3) are not on yet: they need
+# `HiddenServiceExportCircuitID haproxy`, a PROXY-protocol listener in
+# Caddy, and a gateway that keys onion clients by circuit. Until then every
+# onion visitor shares the gateway's one loopback client bucket.

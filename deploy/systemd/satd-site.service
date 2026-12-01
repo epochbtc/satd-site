@@ -1,0 +1,67 @@
+# The satd-site gateway. Install to /etc/systemd/system/satd-site.service.
+#
+# Expects (deploy/README.md):
+#   - the system user satd-site (satd-site.sysusers);
+#   - the binary at /usr/local/bin/satd-site and the built pages at
+#     /usr/local/share/satd-site/web;
+#   - /etc/satd-site/satd-site.toml and the token files beside it, owned
+#     root:satd-site, mode 0640, in a directory of mode 0750;
+#   - `listen` on loopback and `data_dir = "/var/lib/satd-site"`.
+
+[Unit]
+Description=satd-site gateway
+Documentation=https://github.com/epochbtc/satd-site/blob/master/deploy/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=exec
+User=satd-site
+Group=satd-site
+ExecStartPre=/usr/local/bin/satd-site --config /etc/satd-site/satd-site.toml --check
+ExecStart=/usr/local/bin/satd-site --config /etc/satd-site/satd-site.toml
+Restart=on-failure
+RestartSec=5
+Environment=RUST_LOG=info
+
+# The only place it writes: the crawl's kept exports and their history.
+StateDirectory=satd-site
+StateDirectoryMode=0750
+UMask=0077
+
+# Network: loopback only. The gateway talks to the node and to Caddy and
+# nothing else. If the node's RPC is on another address, add that address
+# (IPAddressAllow=) rather than lifting the deny.
+IPAddressDeny=any
+IPAddressAllow=localhost
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+# Hardening.
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateUsers=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+
+[Install]
+WantedBy=multi-user.target

@@ -164,6 +164,14 @@ No page loads anything from another origin: no fonts, scripts, images or
 analytics from elsewhere. The build checks this (`web/scripts/check-build.js`)
 and every page carries a Content-Security-Policy that enforces it.
 
+## Deploy
+
+[`deploy/`](deploy/README.md) has what a public site needs: a hardened
+systemd unit for the gateway, a Caddyfile that answers for the site's names
+and nothing else, a tor onion service, firewall examples, and
+`deploy/check-exposure.sh`, which checks from outside that the host shows
+the world the site and nothing more.
+
 ## Develop
 
 ```sh
@@ -183,6 +191,7 @@ real build.
 |---|---|
 | `gateway/` | The Rust server: node clients, snapshot cache, rate limits, JSON API, static file serving |
 | `web/` | The SvelteKit frontend, built to static files the gateway serves |
+| `deploy/` | Deployment: systemd, Caddy, tor and firewall examples, and an exposure check |
 
 ## License
 

@@ -1,0 +1,3 @@
+# The gateway's system user. Install to /usr/lib/sysusers.d/satd-site.conf
+# (or /etc/sysusers.d/) and run `systemd-sysusers`.
+u satd-site - "satd-site gateway" /var/lib/satd-site

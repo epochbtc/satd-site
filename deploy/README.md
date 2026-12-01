@@ -1,0 +1,228 @@
+# Deploying satd-site
+
+How to run the site on a server of your own: the gateway behind Caddy, an
+onion service through tor, and a satd node beside them. Everything here is
+an example to adapt. Host-specific values (names, the onion address, ports)
+go in files you write on the host from the examples and keep there.
+
+```text
+ clearnet 80/443 ── Caddy ──┐
+                            ├── gateway (loopback) ── satd JSON-RPC (loopback)
+ onion 80 ── tor ── Caddy ──┘
+                 (loopback)
+ P2P ports ────────────────────────────────────────── satd
+```
+
+| File | Goes to |
+|---|---|
+| `systemd/satd-site.service` | `/etc/systemd/system/satd-site.service` |
+| `systemd/satd-site.sysusers` | `/etc/sysusers.d/satd-site.conf` |
+| `Caddyfile` | `/etc/caddy/Caddyfile` |
+| `site.env.example` | `/etc/caddy/satd-site.env`, filled in |
+| `systemd/caddy-satd-site.conf` | `/etc/systemd/system/caddy.service.d/satd-site.conf` |
+| `torrc` | `/etc/tor/torrc.d/satd-site.conf`, included from `/etc/tor/torrc` |
+| `firewall/firewalld.sh` or `firewall/nftables.conf` | run, or load, once |
+| `check-exposure.sh` | run from another machine after every change |
+
+## What the host shows the world
+
+Only the site. That is the rule every file here keeps, and it matters most
+on a host that runs anything else:
+
+- **Ports.** Open 80/tcp, 443/tcp, your SSH port and the node's P2P ports,
+  nothing more. Every other listener stays closed: the node's RPC,
+  Esplora, Electrum, gRPC, metrics and MCP ports; the gateway's own port;
+  Caddy's admin port; databases; anything another application runs. Bind
+  each to loopback too, so one firewall mistake does not expose it.
+  Docker publishes container ports past firewalld and nftables: publish
+  them on `127.0.0.1` only.
+- **Names.** Caddy answers for the site's names and nothing else. A
+  request for the bare IP address, or for any other name, gets no page and
+  no certificate (`Caddyfile` explains how). Never add a catch-all site,
+  on-demand TLS or a default certificate, and never proxy anything but the
+  gateway (and, when it is deployed, the explorer) through it.
+- **What the pages say about the node.** The site states only what you
+  choose to state about the node: never its command line, its
+  configuration file, its authfile, its token names or what else uses it.
+  The gateway already passes on only the fields it names from each answer;
+  keep `/about`'s text (`[site]` in `satd-site.toml`) to the settings you
+  mean to publish.
+- **Logs.** No request log: Caddy logs no requests unless a `log`
+  directive asks it to, and the gateway logs no client addresses.
+
+Check all of it from outside, from another machine:
+
+```sh
+deploy/check-exposure.sh --ports "80 443 8333" --skip "<your SSH port>" \
+    --forbid "<anything else this host runs, by name>" \
+    <server IP> example.org www.example.org
+```
+
+`--forbid` takes strings that must appear in no answer, header or
+certificate. Give it the names of anything else the host serves, at run
+time, so they are never written down here. With `nmap` installed, `--full`
+probes every TCP port.
+
+## 1. The node
+
+Run the **signed release** of satd. The site needs satd 0.8.0 or later for
+the crawl's export and node check permissions (`crawl:export`,
+`crawl:check`). Until 0.8.0 is released they exist only on satd's
+`master`: build from source to try the site, and switch to the signed
+release before the site goes public.
+
+Verify the tarball before installing it, against the minisign keys in
+satd's [`SECURITY.md`](https://github.com/epochbtc/satd/blob/master/SECURITY.md):
+
+```sh
+V=0.8.0; T=satd-$V-x86_64-unknown-linux-musl.tar.zst
+gh release download v$V -R epochbtc/satd -p "$T" -p "$T.minisig" -p "$T.sha256" -p SHA256SUMS
+minisign -Vm "$T" -P <primary key from SECURITY.md>      # must say "verified"
+sha256sum "$T"; cat "$T.sha256"; grep " $T\$" SHA256SUMS  # all three must match
+```
+
+The node flags the site uses, on each network it serves:
+
+| Flag | Why |
+|---|---|
+| `-crawl=1` | The network survey. See satd's manual, "Network Crawl", before turning it on: the crawl dials on the order of 100,000 addresses a round, so run it from a host whose provider tolerates that. |
+| `-crawluacomment=<the site's name>` | So operators can tell the crawler in their logs; `/network/method` names it. |
+| `-countryfile=<file>.mmdb` | Country totals for `/network/countries`. DB-IP's free IP-to-Country Lite file is CC BY 4.0: set `[site] country_credit` to credit it. |
+| `-crawlexportkeyfile` | Leave the default (`crawlexport.key` in the data directory). The key is created on the first export. It is what keeps node IDs from being turned back into addresses: keep it on the host, out of every backup that leaves it. |
+| `-authfile=<file>` and `-rpcauthbearer` | The gateway's tokens, below. |
+| `-rpcbind=127.0.0.1` | RPC on loopback only. |
+
+## 2. The gateway's tokens
+
+The gateway holds three tokens per network, each with one job. Generate
+each and its hash:
+
+```sh
+TOKEN=$(openssl rand -hex 32)
+printf 'sha256:%s\n' "$(printf %s "$TOKEN" | sha256sum | cut -d' ' -f1)"
+```
+
+Put the hashes in the node's authfile (mode `0600`, then `SIGHUP` the
+node) and the tokens in `/etc/satd-site/` (below):
+
+```toml
+version = 1
+
+# Status and counts: the gateway's poll.
+[[token]]
+id = "site-read"
+hash = "sha256:<hash>"
+capabilities = ["rpc:read"]
+rate_limit = "20/s"
+
+# The crawl's keyed export, once an hour. Cannot ask for the raw form,
+# stop the node, change its peers or read the crawl's addresses.
+[[token]]
+id = "site-export"
+hash = "sha256:<hash>"
+capabilities = ["crawl:export"]
+rate_limit = "1/s"
+
+# The node check. The node cannot verify the requester the gateway names,
+# so whoever holds this can learn the node ID of any address: keep it on
+# this host and treat it like the export key.
+[[token]]
+id = "site-check"
+hash = "sha256:<hash>"
+capabilities = ["crawl:check"]
+rate_limit = "1/s"
+```
+
+The `id`s are the node's names for the tokens; the site never shows them.
+
+## 3. The gateway
+
+Build both halves:
+
+```sh
+(cd web && npm ci && npm run build)
+cargo build --release --locked -p satd-site
+```
+
+Install them, with the user, the configuration and the tokens:
+
+```sh
+sudo install -m 0755 target/release/satd-site /usr/local/bin/satd-site
+sudo mkdir -p /usr/local/share/satd-site && sudo rm -rf /usr/local/share/satd-site/web
+sudo cp -r web/build /usr/local/share/satd-site/web
+sudo install -m 0644 deploy/systemd/satd-site.sysusers /etc/sysusers.d/satd-site.conf
+sudo systemd-sysusers
+sudo install -d -o root -g satd-site -m 0750 /etc/satd-site
+sudo install -o root -g satd-site -m 0640 satd-site.toml /etc/satd-site/satd-site.toml
+# and each token file the same way: one token per file, no newline needed
+sudo install -m 0644 deploy/systemd/satd-site.service /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now satd-site
+```
+
+In `satd-site.toml` (start from `satd-site.example.toml`):
+
+- `listen` on loopback, at a port nothing else on the host uses; the same
+  address goes in `GATEWAY_ADDR` for Caddy.
+- `static_dir = "/usr/local/share/satd-site/web"` and
+  `data_dir = "/var/lib/satd-site"` (the unit's state directory, the only
+  place it can write).
+- `trusted_proxies = ["127.0.0.1", "::1"]`: Caddy, on loopback, is the only
+  proxy. Nothing else may reach the gateway's port.
+- Each network's `rpc_token_file`, `crawl_export_token_file` and
+  `crawl_check_token_file` under `/etc/satd-site/`.
+- `[site] crawler_addresses`: the addresses the crawl dials from, shown on
+  `/network/method`.
+
+The unit runs the gateway as its own user with no capabilities, a
+read-only view of the system, and network access to loopback only. If the
+node's RPC is on another address, add it with `IPAddressAllow=` rather
+than lifting the deny.
+
+## 4. The onion service
+
+Install `torrc` as `/etc/tor/torrc.d/satd-site.conf`, add
+`%include /etc/tor/torrc.d/satd-site.conf` to `/etc/tor/torrc`, and restart
+tor. tor creates the service's keys and writes its address to
+`/var/lib/tor/satd-site/hostname`.
+
+- **Back up `hs_ed25519_secret_key` offline.** It is the onion address:
+  losing it loses the address, and whoever holds it can serve it.
+- The service forwards to Caddy on `127.0.0.1:8381`; keep that port equal
+  to `ONION_PORT` in `satd-site.env`.
+- It turns on tor's introduction-point rate limits and its proof-of-work
+  defence (tor 0.4.8 or later). Circuit-keyed limits are not on yet: until
+  they are, every onion visitor shares one client bucket at the gateway,
+  and the node check cannot recognise an onion visitor's own node.
+
+## 5. Caddy
+
+Install Caddy 2 from your distribution or caddyserver.com, then:
+
+```sh
+sudo install -m 0644 deploy/Caddyfile /etc/caddy/Caddyfile
+sudo install -m 0640 -g caddy site.env /etc/caddy/satd-site.env   # filled in from site.env.example
+sudo install -D -m 0644 deploy/systemd/caddy-satd-site.conf /etc/systemd/system/caddy.service.d/satd-site.conf
+sudo systemctl daemon-reload && sudo systemctl restart caddy
+```
+
+Point the site's names at the server (A and AAAA records) before Caddy
+starts, so it can obtain the certificates. Caddy sends the security
+headers the gateway does not, `Onion-Location` on clearnet pages, and
+replaces any `X-Forwarded-For` a client sends with the client's real
+address.
+
+## 6. The firewall
+
+With firewalld:
+
+```sh
+SSH_PORT=<port> P2P_PORTS="8333 38333" deploy/firewall/firewalld.sh          # shows the commands
+SSH_PORT=<port> P2P_PORTS="8333 38333" sudo -E deploy/firewall/firewalld.sh --apply
+```
+
+It opens HTTP, HTTPS, SSH and the P2P ports and lists what else the zone
+allows, for you to remove: it never removes a rule itself, so it cannot
+lock you out. On a host with neither firewalld nor Docker,
+`firewall/nftables.conf` is a whole ruleset to the same effect.
+
+Then run `check-exposure.sh` from another machine (above).
