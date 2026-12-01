@@ -16,7 +16,7 @@
 #   - the site's name in SNI with another Host header is refused;
 #   - each NAME redirects from HTTP to HTTPS on itself and serves the site
 #     over HTTPS, with a certificate that names only the site's NAMEs;
-#   - no header points anywhere but the site's NAMEs or its onion;
+#   - no header points anywhere but the site's NAMEs or its own onion;
 #   - no response contains a --forbid string.
 #
 # Options:
@@ -25,6 +25,10 @@
 #                           built-in list of commonly exposed ports
 #   --skip "22"             ports to leave out of the probe (your SSH port)
 #   --full                  probe every TCP port with nmap (needs nmap)
+#   --show-nmap             print the nmap command --full would run, and exit
+#   --onion ADDR            the site's own onion address; by default it is
+#                           read from the site's Onion-Location header. A
+#                           header naming any other onion fails.
 #   --forbid STRING         fail if STRING appears in any response, header
 #                           or certificate (repeatable). Pass names of
 #                           anything else the host runs here, at run time,
@@ -40,6 +44,8 @@ ports="80 443"
 probe_extra=""
 skip=""
 full=0
+show_nmap=0
+onion=""
 forbid=()
 cacert=()
 paths=(/ /about /network /network/method /api/v1/networks /healthz)
@@ -50,10 +56,12 @@ while [ $# -gt 0 ]; do
 	--probe) probe_extra=$2; shift 2 ;;
 	--skip) skip=$2; shift 2 ;;
 	--full) full=1; shift ;;
+	--show-nmap) show_nmap=1; shift ;;
+	--onion) onion=$2; shift 2 ;;
 	--forbid) forbid+=("$2"); shift 2 ;;
 	--path) paths+=("$2"); shift 2 ;;
 	--cacert) cacert=(--cacert "$2"); shift 2 ;;
-	-h | --help) sed -n '2,38p' "$0"; exit 0 ;;
+	-h | --help) sed -n '2,42p' "$0"; exit 0 ;;
 	--*) echo "unknown option $1" >&2; exit 2 ;;
 	*) break ;;
 	esac
@@ -151,12 +159,22 @@ common="21 22 23 25 53 110 111 135 139 143 445 993 995 1080 2019 2375 2376
 27017 8332 18332 38332 48332 18443 50001 50002 60001 60002 8334 18334 38334
 50051 50052 50053 9735 10009"
 
+# nmap needs -6 for an IPv6 address (HOST given as one, or a name that
+# resolved to IPv6 only).
+nmap_cmd=(nmap -Pn -p- --open -oG -)
+case "$host" in *:*) nmap_cmd+=(-6) ;; esac
+nmap_cmd+=("$host")
+if [ "$show_nmap" = 1 ]; then
+	printf '%s\n' "${nmap_cmd[*]}"
+	exit 0
+fi
+
 if [ "$full" = 1 ]; then
 	if ! command -v nmap >/dev/null; then
 		echo "--full needs nmap" >&2
 		exit 2
 	fi
-	found=$(nmap -Pn -p- --open -oG - "$host" 2>/dev/null |
+	found=$("${nmap_cmd[@]}" 2>/dev/null |
 		grep -o '[0-9]*/open' | cut -d/ -f1 | tr '\n' ' ')
 	for p in $found; do
 		has_word "$skip" "$p" && continue
@@ -244,12 +262,30 @@ header_hosts_ok() {
 		target=$(printf '%s' "$line" | grep -oiE '(https?|wss?)://[^/:" ,;>]+' | sed -E 's#^[a-z]+://##I')
 		for h in $target; do
 			case "$h" in
-			*.onion) ;;
+			*.onion)
+				if [ -z "$onion" ]; then
+					fail "$what: a header names the onion $h, and the site's own onion is not known (--onion, or an Onion-Location header)"
+				elif [ "$h" != "$onion" ]; then
+					fail "$what: a header names another onion, $h"
+				fi
+				;;
 			*) is_site_name "$h" || fail "$what: a header points to $h" ;;
 			esac
 		done
 	done < <(tr -d '\r' <"$file" | grep -iE '^(location|link|alt-svc|onion-location|content-location|refresh|access-control-allow-origin):')
 }
+
+# The site's own onion: given, or read from the site's Onion-Location.
+if [ -z "$onion" ]; then
+	onion=$(curl -s -o /dev/null -D - --max-time 20 "${cacert[@]+"${cacert[@]}"}" \
+		--resolve "${names[0]}:443:$host" "https://${names[0]}/" | tr -d '\r' |
+		grep -i '^onion-location:' | grep -oiE '://[^/:" ]+\.onion' | head -1 | sed 's#^://##')
+	if [ -n "$onion" ]; then
+		note "the site's onion, from its Onion-Location: $onion"
+	else
+		note "the site sends no Onion-Location: any onion in a header fails"
+	fi
+fi
 
 for name in "${names[@]}"; do
 	# HTTP redirects to HTTPS on the same name.
@@ -260,6 +296,7 @@ for name in "${names[@]}"; do
 	"https://$name/"*) pass "http://$name/ redirects to HTTPS" ;;
 	*) fail "http://$name/ does not redirect to https://$name/ (Location: ${location:-none})" ;;
 	esac
+	header_hosts_ok "$work/redirect" "http://$name/"
 	search_forbidden "http://$name/ (redirect headers)" "$work/redirect"
 	search_forbidden "http://$name/ (redirect body)" "$work/redirect-body"
 

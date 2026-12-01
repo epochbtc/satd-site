@@ -34,6 +34,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Type", "text/plain")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Access-Control-Allow-Origin", "https://site.test")
+        if self.path == "/planted-onion":
+            # Another onion service, which no header may name.
+            self.send_header("Link", "<http://bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.onion/>; rel=alternate")
         self.end_headers()
         self.wfile.write(body)
 
@@ -100,4 +103,19 @@ if "${check[@]}" --forbid "https://www.site.test/" 127.0.0.1 site.test www.site.
 	exit 1
 fi
 grep 'FAIL.*redirect headers.*forbidden string' "$work/leak2.log"
+
+# A header naming an onion that is not the site's (the site's own is read
+# from Caddy's Onion-Location).
+if "${check[@]}" --path /planted-onion 127.0.0.1 site.test >"$work/leak3.log" 2>&1; then
+	cat "$work/leak3.log"
+	echo "check-exposure.sh missed a header naming another onion"
+	exit 1
+fi
+grep 'FAIL.*planted-onion: a header names another onion, bbbb' "$work/leak3.log"
 echo "caught"
+
+# --full's nmap command: -6 for an IPv6 address only.
+"$here/check-exposure.sh" --show-nmap ::1 site.test | grep -q -- ' -6 '
+"$here/check-exposure.sh" --show-nmap "[::1]" site.test | grep -q -- ' -6 '
+! "$here/check-exposure.sh" --show-nmap 127.0.0.1 site.test | grep -q -- ' -6 '
+echo "nmap gets -6 for IPv6 only"
