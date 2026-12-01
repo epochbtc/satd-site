@@ -1739,8 +1739,9 @@ async fn a_check_the_gateway_refuses_never_reaches_the_node() {
     let (status, _, _) = post_check(gw.addr, "127.0.0.1", &same).await;
     assert_eq!(status, 200);
     // The client's one check is spent.
-    let (status, _, page) = post_check(gw.addr, "127.0.0.1", &same).await;
+    let (status, headers, page) = post_check(gw.addr, "127.0.0.1", &same).await;
     assert_eq!(status, 429);
+    assert!(headers.contains_key("retry-after"), "{headers:?}");
     assert!(page.contains(r#"data-reason="limited""#), "{page}");
     assert_eq!(node.checks.lock().unwrap().len(), 1);
 

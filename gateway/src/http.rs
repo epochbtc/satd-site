@@ -808,7 +808,9 @@ pub const CHECK_PAGE: &str = "network/check";
 /// `Origin` must be this host; `Origin: null` says nothing, since a browser
 /// sends it for this site's own form under the site's `no-referrer` policy.
 /// A client that sends neither (a script, an old browser) is let through.
-fn same_origin(headers: &HeaderMap) -> bool {
+/// `authority` is the request's own (its URI's, as HTTP/2 carries it), used
+/// when there is no `Host` header.
+fn same_origin(headers: &HeaderMap, authority: Option<&str>) -> bool {
     let header = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
     if let Some(site) = header("sec-fetch-site") {
         return matches!(site, "same-origin" | "none");
@@ -816,15 +818,20 @@ fn same_origin(headers: &HeaderMap) -> bool {
     match header("origin") {
         None | Some("null") => true,
         Some(origin) => {
-            let authority = origin
-                .strip_prefix("http://")
-                .or_else(|| origin.strip_prefix("https://"));
-            match (authority, header("host")) {
+            let origin_authority = authority_of(origin);
+            match (origin_authority, header("host").or(authority)) {
                 (Some(a), Some(host)) => a.eq_ignore_ascii_case(host),
                 _ => false,
             }
         }
     }
+}
+
+/// An origin's authority: `https://example.org:8080` is `example.org:8080`.
+fn authority_of(origin: &str) -> Option<&str> {
+    origin
+        .strip_prefix("http://")
+        .or_else(|| origin.strip_prefix("https://"))
 }
 
 /// `POST {network}/network/check`: check the address the form gives, and
@@ -846,6 +853,7 @@ async fn check_post(state: Arc<AppState>, peer: SocketAddr, request: Request) ->
         return StatusCode::METHOD_NOT_ALLOWED.into_response();
     };
     let headers = request.headers().clone();
+    let authority = request.uri().authority().map(|a| a.as_str().to_owned());
     if let Some(limited) = over_limit(&state, peer, &headers) {
         return limited;
     }
@@ -874,7 +882,7 @@ async fn check_post(state: Arc<AppState>, peer: SocketAddr, request: Request) ->
         );
     };
     let address = crate::check::form_address(&body).unwrap_or_default();
-    if !same_origin(&headers) {
+    if !same_origin(&headers, authority.as_deref()) {
         return answer(
             StatusCode::FORBIDDEN,
             CheckView::refused(&address, Refusal::CrossSite, None),
@@ -894,14 +902,15 @@ async fn check_post(state: Arc<AppState>, peer: SocketAddr, request: Request) ->
     };
     let visitor = client_addr(peer.ip(), &headers, &state.trusted_proxies);
     if let Decision::Limited { retry_after } = state.check_limiter.check(ClientKey::from(visitor)) {
-        return answer(
+        let secs = retry_after.as_secs_f64().ceil().max(1.0) as u64;
+        let mut response = answer(
             StatusCode::TOO_MANY_REQUESTS,
-            CheckView::refused(
-                &address,
-                Refusal::Limited,
-                Some(retry_after.as_secs_f64().ceil() as u64),
-            ),
+            CheckView::refused(&address, Refusal::Limited, Some(secs)),
         );
+        response
+            .headers_mut()
+            .insert(RETRY_AFTER, HeaderValue::from(secs));
+        return response;
     }
     let view = match client.check(&address, visitor).await {
         Ok(value) => match crate::check::Answer::project(&value) {
@@ -970,6 +979,37 @@ mod tests {
         assert_eq!(percent_decode("bad%2"), None);
         assert_eq!(percent_decode("bad%zz"), None);
         assert_eq!(percent_decode("bad%ff"), None);
+    }
+
+    #[test]
+    fn a_forms_origin_is_its_host_or_the_requests_own_authority() {
+        let h = |pairs: &[(&str, &str)]| {
+            let mut m = HeaderMap::new();
+            for (k, v) in pairs {
+                m.insert(
+                    axum::http::HeaderName::from_bytes(k.as_bytes()).unwrap(),
+                    HeaderValue::from_str(v).unwrap(),
+                );
+            }
+            m
+        };
+        let site = "site.example:8443";
+        let origin = "https://site.example:8443";
+        // HTTP/1.1: the Host header.
+        assert!(same_origin(&h(&[("origin", origin), ("host", site)]), None));
+        // HTTP/2: no Host header, the request's own authority.
+        assert!(same_origin(&h(&[("origin", origin)]), Some(site)));
+        assert!(!same_origin(
+            &h(&[("origin", "https://elsewhere.example")]),
+            Some(site)
+        ));
+        assert!(!same_origin(&h(&[("origin", origin)]), None));
+        // Sec-Fetch-Site decides when present; Origin: null says nothing.
+        assert!(same_origin(&h(&[("origin", "null")]), None));
+        assert!(!same_origin(
+            &h(&[("origin", origin), ("sec-fetch-site", "cross-site")]),
+            Some(site)
+        ));
     }
 
     #[test]
