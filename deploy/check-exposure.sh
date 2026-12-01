@@ -66,6 +66,9 @@ fi
 host=$1
 shift
 names=("$@")
+# An IPv6 address may come bracketed, as in a URL; keep it bare here.
+host=${host#[}
+host=${host%]}
 
 for tool in curl openssl timeout; do
 	command -v "$tool" >/dev/null || { echo "needs $tool" >&2; exit 2; }
@@ -239,18 +242,22 @@ header_hosts_ok() {
 
 for name in "${names[@]}"; do
 	# HTTP redirects to HTTPS on the same name.
-	headers=$(curl -s -o /dev/null -D - --max-time 10 --resolve "$name:80:$host" "http://$name/")
-	location=$(printf '%s' "$headers" | tr -d '\r' | grep -i '^location:' | cut -d' ' -f2-)
+	curl -s -o "$work/redirect-body" -D "$work/redirect" --max-time 10 \
+		--resolve "$name:80:$host" "http://$name/" >/dev/null
+	location=$(tr -d '\r' <"$work/redirect" | grep -i '^location:' | cut -d' ' -f2-)
 	case "$location" in
 	"https://$name/"*) pass "http://$name/ redirects to HTTPS" ;;
 	*) fail "http://$name/ does not redirect to https://$name/ (Location: ${location:-none})" ;;
 	esac
+	search_forbidden "http://$name/ (redirect headers)" "$work/redirect"
+	search_forbidden "http://$name/ (redirect body)" "$work/redirect-body"
 
 	# The certificate names only the site.
 	if timeout 10 openssl s_client -connect "$urlhost:443" -servername "$name" </dev/null >"$work/cert" 2>&1 &&
 		grep -q 'BEGIN CERTIFICATE' "$work/cert"; then
+		# Every name in the certificate, DNS or IP address alike.
 		sans=$(openssl x509 -noout -ext subjectAltName <"$work/cert" 2>/dev/null |
-			grep -oE 'DNS:[^, ]+' | cut -d: -f2)
+			grep -oE '(DNS|IP Address):[^, ]+' | sed -E 's/^(DNS|IP Address)://')
 		bad=""
 		for s in $sans; do
 			is_site_name "$s" || bad+=" $s"

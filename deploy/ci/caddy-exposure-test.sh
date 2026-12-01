@@ -91,4 +91,13 @@ if "${check[@]}" --forbid "stand-in gateway" 127.0.0.1 site.test www.site.test >
 	exit 1
 fi
 grep 'FAIL.*forbidden string (stand-in gateway)' "$work/leak.log" | head -2
+
+# A string only the HTTP redirect carries (its Location), so the redirect is
+# searched too.
+if "${check[@]}" --forbid "https://www.site.test/" 127.0.0.1 site.test www.site.test >"$work/leak2.log" 2>&1; then
+	cat "$work/leak2.log"
+	echo "check-exposure.sh missed a forbidden string in a redirect"
+	exit 1
+fi
+grep 'FAIL.*redirect headers.*forbidden string' "$work/leak2.log"
 echo "caught"
