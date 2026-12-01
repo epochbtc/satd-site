@@ -117,5 +117,8 @@ echo "caught"
 # --full's nmap command: -6 for an IPv6 address only.
 "$here/check-exposure.sh" --show-nmap ::1 site.test | grep -q -- ' -6 '
 "$here/check-exposure.sh" --show-nmap "[::1]" site.test | grep -q -- ' -6 '
-! "$here/check-exposure.sh" --show-nmap 127.0.0.1 site.test | grep -q -- ' -6 '
+if "$here/check-exposure.sh" --show-nmap 127.0.0.1 site.test | grep -q -- ' -6 '; then
+	echo "nmap got -6 for an IPv4 address"
+	exit 1
+fi
 echo "nmap gets -6 for IPv6 only"
