@@ -62,7 +62,7 @@ function readEmbedded() {
 /** The network a path is for: its first segment, or mainnet. @param {string} path */
 export function networkOfPath(path) {
 	const first = path.split('/')[1];
-	return first === 'signet' || first === 'testnet4' || first === 'regtest' ? first : 'main';
+	return ['signet', 'testnet4', 'testnet5', 'regtest'].includes(first) ? first : 'main';
 }
 
 const embedded = browser ? readEmbedded() : null;

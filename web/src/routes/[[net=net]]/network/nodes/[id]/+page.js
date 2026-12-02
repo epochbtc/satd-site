@@ -6,6 +6,7 @@ export function entries() {
 		{ id: 'node' },
 		{ net: 'signet', id: 'node' },
 		{ net: 'testnet4', id: 'node' },
+		{ net: 'testnet5', id: 'node' },
 		{ net: 'regtest', id: 'node' }
 	];
 }

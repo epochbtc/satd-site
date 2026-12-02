@@ -44,7 +44,8 @@ check = { per_minute = 1, burst = 3 }
 idle_secs = 600
 max_clients = 100000
 
-# One block per network served. `name` is main, signet, testnet4 or regtest.
+# One block per network served. `name` is main, signet, testnet4, testnet5 or
+# regtest.
 [[network]]
 name = "main"
 rpc_url = "http://127.0.0.1:8332"
