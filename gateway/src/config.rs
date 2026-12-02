@@ -89,7 +89,8 @@ pub const CRAWLER_ADDRESSES_MAX: usize = 8;
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NetworkConfig {
-    /// The name in URLs: `main`, `signet`, `testnet4` or `regtest`.
+    /// The name in URLs: `main`, `signet`, `testnet4`, `testnet5` or
+    /// `regtest`.
     pub name: String,
     /// The node's JSON-RPC endpoint, `http://127.0.0.1:8332` for example.
     pub rpc_url: String,
@@ -253,7 +254,7 @@ fn default_max_clients() -> usize {
     100_000
 }
 
-pub const NETWORK_NAMES: [&str; 4] = ["main", "signet", "testnet4", "regtest"];
+pub const NETWORK_NAMES: [&str; 5] = ["main", "signet", "testnet4", "testnet5", "regtest"];
 
 impl Config {
     pub fn load(path: &Path) -> Result<Self, ConfigError> {
@@ -696,6 +697,13 @@ mod tests {
         assert!(parse(dup).unwrap_err().to_string().contains("twice"));
         let unknown = "[[network]]\nname=\"mainnet\"\nrpc_url=\"http://a\"\n";
         assert!(parse(unknown).unwrap_err().to_string().contains("mainnet"));
+    }
+
+    #[test]
+    fn testnet5_is_a_network() {
+        let c =
+            parse("[[network]]\nname=\"testnet5\"\nrpc_url=\"http://127.0.0.1:18352\"\n").unwrap();
+        assert_eq!(c.networks[0].name, "testnet5");
     }
 
     #[test]

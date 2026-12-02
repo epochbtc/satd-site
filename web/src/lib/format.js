@@ -105,6 +105,7 @@ const NETWORK_NAMES = {
 	main: 'mainnet',
 	signet: 'signet',
 	testnet4: 'testnet4',
+	testnet5: 'testnet5',
 	regtest: 'regtest'
 };
 

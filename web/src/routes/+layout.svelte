@@ -5,7 +5,7 @@
 
 	let { children } = $props();
 
-	const NETWORKS = ['main', 'signet', 'testnet4', 'regtest'];
+	const NETWORKS = ['main', 'signet', 'testnet4', 'testnet5', 'regtest'];
 	const net = $derived(page.params.net ?? 'main');
 	/** The page within its network: '' for the network's home, '/about' and so on. */
 	const within = $derived.by(() => {
@@ -106,6 +106,7 @@
 	:global(html[data-served~='main']) .networks a[data-net='main'],
 	:global(html[data-served~='signet']) .networks a[data-net='signet'],
 	:global(html[data-served~='testnet4']) .networks a[data-net='testnet4'],
+	:global(html[data-served~='testnet5']) .networks a[data-net='testnet5'],
 	:global(html[data-served~='regtest']) .networks a[data-net='regtest'] {
 		display: inline;
 	}
@@ -113,6 +114,7 @@
 	:global(html[data-served='main']) .networks,
 	:global(html[data-served='signet']) .networks,
 	:global(html[data-served='testnet4']) .networks,
+	:global(html[data-served='testnet5']) .networks,
 	:global(html[data-served='regtest']) .networks {
 		display: none;
 	}

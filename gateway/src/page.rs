@@ -434,7 +434,7 @@ impl Pages {
 }
 
 /// The networks with a path prefix. Mainnet is the root.
-pub const PREFIXED: [&str; 3] = ["signet", "testnet4", "regtest"];
+pub const PREFIXED: [&str; 4] = ["signet", "testnet4", "testnet5", "regtest"];
 
 /// Which network a page path is for, and the page within it:
 /// `signet/about` is signet's `about`; `about` is mainnet's.
@@ -1489,6 +1489,7 @@ mod tests {
         assert_eq!(split_network("signet"), ("signet", ""));
         assert_eq!(split_network("signet/about"), ("signet", "about"));
         assert_eq!(split_network("main/about"), ("main", "main/about"));
+        assert_eq!(split_network("testnet5/network"), ("testnet5", "network"));
         assert_eq!(page_path("main", ""), "");
         assert_eq!(page_path("main", "about"), "about");
         assert_eq!(page_path("signet", ""), "signet");
