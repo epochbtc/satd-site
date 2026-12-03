@@ -12,8 +12,11 @@
 	},
 	"scripts": {
 		"dev": "vite dev",
+		"wasm": "node scripts/build-wasm.js",
+		"prebuild": "node scripts/build-wasm.js",
 		"build": "vite build && node scripts/check-build.js build",
 		"check": "svelte-kit sync && svelte-check --tsconfig ./jsconfig.json",
+		"pretest": "node scripts/build-wasm.js",
 		"test": "node --test"
 	},
 	"devDependencies": {

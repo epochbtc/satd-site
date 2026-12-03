@@ -14,6 +14,7 @@ pub mod explorer;
 pub mod history;
 pub mod http;
 pub mod limit;
+pub mod mcp;
 pub mod node;
 pub mod nodes;
 pub mod page;
@@ -31,6 +32,8 @@ pub enum StartError {
     Node(#[from] node::NodeError),
     #[error(transparent)]
     Page(#[from] page::PageError),
+    #[error("mcp: {0}")]
+    Mcp(String),
     #[error("cannot listen on {addr}: {source}")]
     Listen {
         addr: SocketAddr,
@@ -57,6 +60,18 @@ pub async fn start(config: &Config) -> Result<Running, StartError> {
     let mut networks = Vec::new();
     let mut histories = Vec::new();
     let mut checks = Vec::new();
+    let mut windows = Vec::new();
+    // The nonces already minted, kept across restarts when there is a data
+    // directory to keep them in.
+    let spent = match (&config.mcp, config.data_dir.as_deref()) {
+        (None, _) => None,
+        (Some(_), Some(dir)) => {
+            Some(Arc::new(mcp::Spent::open(dir).map_err(|e| {
+                StartError::Mcp(format!("spent nonces: {e}"))
+            })?))
+        }
+        (Some(_), None) => Some(Arc::new(mcp::Spent::in_memory())),
+    };
     for net in &config.networks {
         if let (Some(export), Some(data_dir)) =
             (node::ExportClient::new(net)?, config.data_dir.as_deref())
@@ -89,9 +104,32 @@ pub async fn start(config: &Config) -> Result<Running, StartError> {
             net.crawl_poll_secs,
         ));
         tokio::spawn(cache.clone().run(client, net.poll_interval()));
+        if let Some(spent) = &spent {
+            let window = Arc::new(mcp::ChainWindow::new(net.name.clone()));
+            tokio::spawn(window.clone().run(
+                cache.clone(),
+                node::NodeClient::new(net)?,
+                spent.clone(),
+                net.poll_interval(),
+            ));
+            windows.push(window);
+        }
         networks.push(cache);
     }
     let idle = Duration::from_secs(config.limits.idle_secs);
+    let mcp = match (&config.mcp, spent) {
+        (Some(mcp), Some(spent)) => {
+            let key = mcp::Key::load(&mcp.key_file).map_err(StartError::Mcp)?;
+            Some(mcp::McpState::new(
+                mcp::Mint::new(key, mcp.work()),
+                windows,
+                spent,
+                &config.limits,
+                mcp.verifiers,
+            ))
+        }
+        _ => None,
+    };
     let state = Arc::new(http::AppState {
         networks,
         histories,
@@ -114,6 +152,7 @@ pub async fn start(config: &Config) -> Result<Running, StartError> {
         ),
         site: config.site.clone(),
         frontend,
+        mcp,
     });
     let sweeper = state.clone();
     tokio::spawn(async move {
@@ -124,6 +163,9 @@ pub async fn start(config: &Config) -> Result<Running, StartError> {
             sweeper.limiter.sweep_at(now);
             sweeper.downloads.sweep_at(now);
             sweeper.check_limiter.sweep_at(now);
+            if let Some(mcp) = &sweeper.mcp {
+                mcp.sweep_at(now);
+            }
         }
     });
 

@@ -13,6 +13,8 @@
 //! | `GET /api/v1/{network}/network/snapshots/{timestamp}` | one kept export, checked again as it is read ([`crate::history`]) |
 //! | `GET /api/v1/{network}/network/nodes` | one page of the latest kept export's nodes, filtered ([`crate::nodes`]) |
 //! | `GET /api/v1/{network}/network/nodes/{id}` | one node by its ID or onion, and its history across the kept exports |
+//! | `GET /api/v1/{network}/mcp/challenge` | a proof-of-work challenge for an MCP token ([`crate::mcp`]) |
+//! | `POST /api/v1/{network}/mcp/token` | an MCP token, for a solved challenge ([`crate::mcp`]) |
 //! | `GET /`, `/about`, `/signet`, `/signet/about`, ... | a page of the built frontend, filled in from the cache ([`crate::page`]) |
 //! | `GET /network/nodes/{id}`, `/signet/network/nodes/{id}`, ... | one node's page: the built page for nodes, filled in for that node |
 //! | `POST /network/check`, `/signet/network/check`, ... | the node check's form: the page, with the node's answer ([`crate::check`]) |
@@ -38,7 +40,7 @@ use axum::http::header::{
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use serde_json::json;
 use tower::ServiceExt as _;
 use tower_http::services::ServeDir;
@@ -72,6 +74,8 @@ pub struct AppState {
     pub site: SiteConfig,
     /// The built frontend, when one is configured.
     pub frontend: Option<Frontend>,
+    /// The MCP token mint, when one is configured.
+    pub mcp: Option<crate::mcp::McpState>,
 }
 
 #[derive(Debug)]
@@ -81,7 +85,7 @@ pub struct Frontend {
 }
 
 impl AppState {
-    fn network(&self, name: &str) -> Option<&Arc<StatusCache>> {
+    pub(crate) fn network(&self, name: &str) -> Option<&Arc<StatusCache>> {
         self.networks.iter().find(|n| n.network() == name)
     }
 
@@ -156,7 +160,7 @@ fn over_download_limit(
     refused
 }
 
-fn limited(decision: Decision) -> Option<Response> {
+pub(crate) fn limited(decision: Decision) -> Option<Response> {
     match decision {
         Decision::Allowed => None,
         Decision::Limited { retry_after } => {
@@ -810,7 +814,7 @@ pub const CHECK_PAGE: &str = "network/check";
 /// A client that sends neither (a script, an old browser) is let through.
 /// `authority` is the request's own (its URI's, as HTTP/2 carries it), used
 /// when there is no `Host` header.
-fn same_origin(headers: &HeaderMap, authority: Option<&str>) -> bool {
+pub(crate) fn same_origin(headers: &HeaderMap, authority: Option<&str>) -> bool {
     let header = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
     if let Some(site) = header("sec-fetch-site") {
         return matches!(site, "same-origin" | "none");
@@ -941,6 +945,8 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/{network}/network/snapshots/{timestamp}", get(snapshot))
         .route("/{network}/network/nodes", get(nodes))
         .route("/{network}/network/nodes/{id}", get(node))
+        .route("/{network}/mcp/challenge", get(crate::mcp::challenge))
+        .route("/{network}/mcp/token", post(crate::mcp::token))
         .fallback(api_not_found)
         .layer(middleware::from_fn_with_state(state.clone(), rate_limit));
 

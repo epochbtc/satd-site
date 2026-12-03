@@ -33,16 +33,21 @@ pub enum Method {
     /// visitor's address and the visitor's IP; the node writes nothing for
     /// it. Its answer is projected field by field (`crate::check`).
     CheckCrawlNode,
+    /// The hash of the best chain's block at a height: the MCP mint's view
+    /// of the chain's last blocks (`crate::mcp::chain`). Sent only by
+    /// [`NodeClient::block_hash`], with a height.
+    GetBlockHash,
 }
 
 impl Method {
-    pub const ALL: [Method; 6] = [
+    pub const ALL: [Method; 7] = [
         Method::GetBlockchainInfo,
         Method::GetNetworkInfo,
         Method::Uptime,
         Method::GetCrawlInfo,
         Method::DumpCrawlSnapshot,
         Method::CheckCrawlNode,
+        Method::GetBlockHash,
     ];
 
     pub fn name(self) -> &'static str {
@@ -53,6 +58,7 @@ impl Method {
             Method::GetCrawlInfo => "getcrawlinfo",
             Method::DumpCrawlSnapshot => "dumpcrawlsnapshot",
             Method::CheckCrawlNode => "checkcrawlnode",
+            Method::GetBlockHash => "getblockhash",
         }
     }
 }
@@ -242,6 +248,13 @@ impl NodeClient {
         answer.result()
     }
 
+    /// `getblockhash height`: the best chain's block at `height`.
+    pub async fn block_hash(&self, height: u64) -> Result<Value, NodeError> {
+        self.call_raw_with(Method::GetBlockHash, json!([height]))
+            .await?
+            .result()
+    }
+
     /// Send the call and read the answer whole, unparsed.
     async fn call_raw(&self, method: Method) -> Result<RawAnswer, NodeError> {
         self.call_raw_with(method, json!([])).await
@@ -339,7 +352,8 @@ mod tests {
                 "uptime",
                 "getcrawlinfo",
                 "dumpcrawlsnapshot",
-                "checkcrawlnode"
+                "checkcrawlnode",
+                "getblockhash"
             ]
         );
     }

@@ -41,8 +41,29 @@ download_global = { per_minute = 60, burst = 60 }
 # The node adds its own: one check of an address every ten minutes, four at
 # once.
 check = { per_minute = 1, burst = 3 }
+# The MCP token mint ([mcp] below), per client and for all clients together.
+# A token request costs the gateway one Argon2id hash.
+mcp_challenge = { per_minute = 2, burst = 10 }
+mcp_challenge_global = { per_minute = 600, burst = 600 }
+mcp_token = { per_minute = 1, burst = 3 }
+mcp_token_global = { per_minute = 60, burst = 60 }
 idle_secs = 600
 max_clients = 100000
+
+# The MCP token mint: tokens for proof of work, on every network served.
+# Without this section the site mints none.
+# [mcp]
+# The HMAC key challenges and tokens are made under. Generate it once on the
+# host (openssl rand -hex 32), readable by the gateway alone; replacing it
+# ends every token at once.
+# key_file = "/etc/satd-site/mcp.key"
+# Argon2id per hash, and the expected number of hashes a solution takes:
+# about ten minutes of one desktop core at these values (deploy/README.md).
+# memory_kib = 65536
+# iterations = 1
+# difficulty = 22000
+# Solutions checked at once, each one hash with its memory.
+# verifiers = 2
 
 # One block per network served. `name` is main, signet, testnet4, testnet5 or
 # regtest.

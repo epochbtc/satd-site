@@ -26,6 +26,14 @@ jobs:
           node-version-file: web/.nvmrc
           cache: npm
           cache-dependency-path: web/package-lock.json
+      # npm test and npm run build first build the MCP token solver's
+      # WebAssembly with cargo (scripts/build-wasm.js): the pinned toolchain
+      # and its wasm32 target. Nothing else of Rust's is needed here.
+      - name: Rust toolchain and the WebAssembly target
+        working-directory: .
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustup target add wasm32-unknown-unknown
       - run: npm ci
       - name: Type check
         run: npm run check

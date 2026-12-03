@@ -5,3 +5,4 @@ web/.svelte-kit/
 .env
 *.swp
 .DS_Store
+web/static/mcp-solver/solver.wasm

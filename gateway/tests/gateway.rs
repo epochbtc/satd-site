@@ -246,6 +246,7 @@ fn config(node: SocketAddr) -> Config {
         data_dir: None,
         trusted_proxies: vec![],
         site: Default::default(),
+        mcp: None,
         limits: Limits {
             page: Bucket {
                 per_minute: 6000,

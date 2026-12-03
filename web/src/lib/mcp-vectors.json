@@ -1,0 +1,38 @@
+{
+	"about": "Challenges as satd_site_pow writes them (MAC bytes are filler: solvers never check it), each with the Argon2id hash at counter and the first counter from 0 that solves. pow/src/lib.rs and web/src/lib/mcp.test.js both check these.",
+	"cases": [
+		{
+			"challenge": "AQRtYWluAAAAAAAOHUgBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQICAgICAgICAgICAgICAgIAAABAAAAAAQAAAAAAAAAIXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFw",
+			"network": "main",
+			"height": 925000,
+			"memory_kib": 64,
+			"iterations": 1,
+			"difficulty": 8,
+			"counter": 2,
+			"hash": "0123a166c993bbd512cef32c310a7dd2384c4e3197e9fbda75287aed34ec4d26",
+			"first_solution": 2
+		},
+		{
+			"challenge": "AQZzaWduZXQAAAAAAARGOwoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCwsLCwsLCwsLCwsLCwsLCwAAAQAAAAACAAAAAAAAACBcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXA",
+			"network": "signet",
+			"height": 280123,
+			"memory_kib": 256,
+			"iterations": 2,
+			"difficulty": 32,
+			"counter": 21,
+			"hash": "07a6f9b7d036ed35d818918dd600e0b7d31ecb6f40455b6239d1288cc0b241b8",
+			"first_solution": 21
+		},
+		{
+			"challenge": "AQh0ZXN0bmV0NQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD_____________________AAAEAAAAAAEAAAAAAAAABFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxc",
+			"network": "testnet5",
+			"height": 0,
+			"memory_kib": 1024,
+			"iterations": 1,
+			"difficulty": 4,
+			"counter": 0,
+			"hash": "180b5e59f4e35c92b4f3df9da762c534a82a4c1fdba5f60ef038b7c379c60195",
+			"first_solution": 0
+		}
+	]
+}

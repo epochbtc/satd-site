@@ -140,6 +140,7 @@ The `id`s are the node's names for the tokens; the site never shows them.
 Build both halves:
 
 ```sh
+rustup target add wasm32-unknown-unknown   # once: the browser's MCP token solver
 (cd web && npm ci && npm run build)
 cargo build --release --locked -p satd-site
 ```
@@ -172,11 +173,75 @@ In `satd-site.toml` (start from `satd-site.example.toml`):
   `crawl_check_token_file` under `/etc/satd-site/`.
 - `[site] crawler_addresses`: the addresses the crawl dials from, shown on
   `/network/method`.
+- `[mcp]`, to mint MCP tokens ([below](#mcp-tokens)).
 
 The unit runs the gateway as its own user with no capabilities, a
 read-only view of the system, and network access to loopback only. If the
 node's RPC is on another address, add it with `IPAddressAllow=` rather
 than lifting the deny.
+
+### MCP tokens
+
+The mint (`[mcp]` in `satd-site.toml`) needs one secret, the HMAC key its
+challenges and tokens are made under. Generate it on the host and keep it
+there, readable by the gateway alone:
+
+```sh
+sudo sh -c 'umask 027; openssl rand -hex 32 > /etc/satd-site/mcp.key'
+sudo chgrp satd-site /etc/satd-site/mcp.key
+```
+
+and set `key_file = "/etc/satd-site/mcp.key"`. Replacing the key ends every
+token and every challenge at once: the way to revoke them all. A key on
+another host would accept these tokens too, so never copy it anywhere.
+
+The mint follows each network's chain with `getblockhash`, which the
+status poll's read-only token already allows. It keeps the nonces of
+challenges already used in `data_dir/mcp-spent`, at most about a day of
+mints; nothing in it names a client.
+
+**The work.** Argon2id, 64 MiB and one pass per hash, and a difficulty of
+22,000 hashes on average, measured as follows. Memory-hard work is what
+keeps a GPU or a rented fleet from minting much faster than a desktop: at
+64 MiB a hash is bound by memory bandwidth, and a graphics card holds a
+few hundred such hashes at once at most. 64 MiB is also as much as a
+browser tab should be asked for, on a phone too.
+
+Measured on one core of a current high-end desktop processor, while the
+machine was busy with other work (so a quiet one may be a little faster),
+with `satd-mcp-solve calibrate` and the browser solver, 60 s each:
+
+| Argon2id | Native, one core | ms per hash |
+|---|---|---|
+| 32 MiB, 1 pass | 78 hashes/s | 12.8 |
+| **64 MiB, 1 pass** | **33 to 37 hashes/s** (three runs) | **27 to 31** |
+| 128 MiB, 1 pass | 17.6 hashes/s | 57 |
+| 64 MiB, 2 passes | 17.8 hashes/s | 56 |
+
+| 64 MiB, 1 pass | ms per hash | Against native |
+|---|---|---|
+| Native (`satd-mcp-solve`) | 27 to 31 | 1 |
+| WebAssembly, Chrome 145 (headless), one worker | 58 | 2.0x slower |
+| WebAssembly, Node 22 | 56 | 1.9x slower |
+
+So at 22,000 hashes a mint takes about 10 minutes of one core with the
+command-line solver, and about 20 minutes in a browser with one worker,
+10 with two (`web/src/lib/mcp.js` uses half the cores, up to four).
+Checking a solution costs the gateway one hash: about 30 ms and 64 MiB,
+at most `verifiers` at once.
+
+Raise `difficulty` to make tokens dearer, in proportion: twice the
+difficulty is twice the average time. A challenge keeps the work it was
+issued with. To measure another machine, or other parameters:
+
+```sh
+cargo build --release -p satd-site-pow
+target/release/satd-mcp-solve calibrate --memory-kib 65536 --iterations 1 --seconds 60
+```
+
+A solve's length varies, as with any proof of work: the difficulty is the
+average number of hashes, and about one solve in twenty takes three times
+as long.
 
 ## 4. The onion service
 

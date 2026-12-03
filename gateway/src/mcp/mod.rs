@@ -1,0 +1,437 @@
+//! MCP access tokens, minted for proof of work.
+//!
+//! | Route | Answers |
+//! |---|---|
+//! | `GET /api/v1/{network}/mcp/challenge` | a new challenge at the network's tip |
+//! | `POST /api/v1/{network}/mcp/token` | a token, for a challenge and a counter that solves it |
+//!
+//! The challenge carries a random nonce, the tip's height and hash, and the
+//! work asked for, under the gateway's HMAC key ([`mint`]): nothing is
+//! stored per challenge. A solution is accepted when the challenge was made
+//! here for this network, its block is still on the best chain
+//! ([`chain`]) and at most [`CHALLENGE_BLOCKS`] below the tip, its nonce
+//! has not been spent ([`spent`]), and the counter does the work
+//! (`satd_site_pow`). The token is valid for [`TOKEN_BLOCKS`] blocks of its
+//! own network from the challenge's height; [`McpState::verify_token`]
+//! checks one, statelessly.
+//!
+//! Both endpoints are charged to a bucket of their own per client and to
+//! one for everyone, on top of the API's own. Checking the work costs the
+//! gateway one Argon2id hash (its memory included), so at most
+//! `[mcp] verifiers` run at once. No challenge, solution or token is ever
+//! logged.
+
+pub mod chain;
+pub mod mint;
+pub mod spent;
+
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use axum::Json;
+use axum::extract::{ConnectInfo, Path, Request, State};
+use axum::http::header::{CACHE_CONTROL, RETRY_AFTER};
+use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::response::{IntoResponse, Response};
+use serde::Deserialize;
+use serde_json::json;
+
+use crate::config::Limits;
+use crate::http::{AppState, client_addr, limited, same_origin};
+use crate::limit::{ClientKey, RateLimiter};
+
+pub use chain::{ChainWindow, OnChain};
+pub use mint::{
+    CHALLENGE_BLOCKS, ChallengeRefusal, Key, Mint, TOKEN_BLOCKS, TOKEN_PREFIX, TokenInfo,
+    TokenRefusal,
+};
+pub use spent::{Spend, Spent};
+
+/// The largest token request read: a challenge and a counter in JSON.
+const BODY_MAX: usize = 2048;
+
+/// The key every client's mint requests share.
+const EVERYONE: ClientKey = ClientKey::V4([0; 4]);
+
+/// How long a client told the mint is busy waits.
+const BUSY_RETRY_SECS: u64 = 5;
+
+/// The mint's state, when the gateway mints at all.
+#[derive(Debug)]
+pub struct McpState {
+    pub mint: Mint,
+    /// One per network served.
+    pub windows: Vec<Arc<ChainWindow>>,
+    pub spent: Arc<Spent>,
+    challenges: RateLimiter,
+    challenges_global: RateLimiter,
+    tokens: RateLimiter,
+    tokens_global: RateLimiter,
+    verifiers: Arc<tokio::sync::Semaphore>,
+}
+
+impl McpState {
+    pub fn new(
+        mint: Mint,
+        windows: Vec<Arc<ChainWindow>>,
+        spent: Arc<Spent>,
+        limits: &Limits,
+        verifiers: usize,
+    ) -> Self {
+        let per_client = |b| RateLimiter::new(b, limits.idle_for(b), limits.max_clients);
+        // One bucket for everyone: never swept.
+        let global = |b| RateLimiter::new(b, Duration::from_secs(limits.idle_secs), 1);
+        Self {
+            mint,
+            windows,
+            spent,
+            challenges: per_client(limits.mcp_challenge),
+            challenges_global: global(limits.mcp_challenge_global),
+            tokens: per_client(limits.mcp_token),
+            tokens_global: global(limits.mcp_token_global),
+            verifiers: Arc::new(tokio::sync::Semaphore::new(verifiers.max(1))),
+        }
+    }
+
+    pub fn window(&self, network: &str) -> Option<&Arc<ChainWindow>> {
+        self.windows.iter().find(|w| w.network() == network)
+    }
+
+    /// `network`'s tip as the mint last saw it.
+    pub fn tip_height(&self, network: &str) -> Option<u64> {
+        self.window(network).and_then(|w| w.tip()).map(|(h, _)| h)
+    }
+
+    /// Check a token presented on `network`, whose tip is `tip_height`.
+    /// Stateless: the MAC, the network and the expiry height. A refusal's
+    /// `Display` is the message for the client, and gives the expiry
+    /// height; a valid token's [`TokenInfo`] gives the blocks left.
+    pub fn verify_token(
+        &self,
+        network: &str,
+        token: &str,
+        tip_height: u64,
+    ) -> Result<TokenInfo, TokenRefusal> {
+        self.mint.verify_token(network, token, tip_height)
+    }
+
+    pub fn sweep_at(&self, now: Instant) {
+        self.challenges.sweep_at(now);
+        self.tokens.sweep_at(now);
+    }
+}
+
+/// Charge a request to its client's bucket, then to everyone's: `Some` is
+/// the 429 to send. A request everyone's bucket refuses gives the client's
+/// token back.
+fn charge(client: &RateLimiter, global: &RateLimiter, key: ClientKey) -> Option<Response> {
+    if let Some(refused) = limited(client.check(key)) {
+        return Some(no_store(refused));
+    }
+    let refused = limited(global.check(EVERYONE));
+    if refused.is_some() {
+        client.refund(key);
+    }
+    refused.map(no_store)
+}
+
+fn no_store(mut response: Response) -> Response {
+    response
+        .headers_mut()
+        .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
+/// A refusal: `reason` is a stable code, `error` a message for people.
+fn refuse(status: StatusCode, reason: &str, error: impl std::fmt::Display) -> Response {
+    no_store(
+        (
+            status,
+            Json(json!({"error": error.to_string(), "reason": reason})),
+        )
+            .into_response(),
+    )
+}
+
+fn busy() -> Response {
+    let mut response = refuse(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "busy",
+        "the mint is checking other solutions: send this one again in a few seconds",
+    );
+    response
+        .headers_mut()
+        .insert(RETRY_AFTER, HeaderValue::from(BUSY_RETRY_SECS));
+    response
+}
+
+fn not_offered() -> Response {
+    refuse(
+        StatusCode::NOT_FOUND,
+        "not_offered",
+        "this site does not mint MCP tokens",
+    )
+}
+
+fn no_network() -> Response {
+    refuse(StatusCode::NOT_FOUND, "no_network", "no such network")
+}
+
+/// Why the node's view of `network` cannot be minted against now, if it
+/// cannot: the status poll must be answering, and the node past its
+/// initial sync.
+fn node_unready(state: &AppState, network: &str) -> Option<Response> {
+    let unavailable = |why: &str| Some(refuse(StatusCode::SERVICE_UNAVAILABLE, "unavailable", why));
+    match state.network(network).and_then(|c| c.get()) {
+        None => unavailable("the node has not been reached yet"),
+        Some(s) if s.stale => unavailable("the node is not answering: try again later"),
+        Some(s) if s.node.initial_block_download => {
+            unavailable("the node is still syncing: try again later")
+        }
+        Some(_) => None,
+    }
+}
+
+/// `GET /api/v1/{network}/mcp/challenge`: a new challenge at the tip.
+pub async fn challenge(
+    State(state): State<Arc<AppState>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    Path(network): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    if state.network(&network).is_none() {
+        return no_network();
+    }
+    let Some(mcp) = &state.mcp else {
+        return not_offered();
+    };
+    let Some(window) = mcp.window(&network) else {
+        return no_network();
+    };
+    let key = ClientKey::from(client_addr(peer.ip(), &headers, &state.trusted_proxies));
+    if let Some(limited) = charge(&mcp.challenges, &mcp.challenges_global, key) {
+        return limited;
+    }
+    if let Some(refused) = node_unready(&state, &network) {
+        return refused;
+    }
+    let Some((height, hash)) = window.tip() else {
+        return refuse(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "unavailable",
+            "the mint does not know the chain yet: try again shortly",
+        );
+    };
+    let work = mcp.mint.work();
+    let text = mcp.mint.challenge(&network, height, hash);
+    no_store(
+        Json(json!({
+            "network": network,
+            "challenge": text,
+            "height": height,
+            "block_hash": mint::encode_hex(&hash),
+            "algorithm": "argon2id",
+            "memory_kib": work.memory_kib,
+            "iterations": work.iterations,
+            "difficulty": work.difficulty,
+            "valid_through_height": height + CHALLENGE_BLOCKS,
+            "token_blocks": TOKEN_BLOCKS,
+        }))
+        .into_response(),
+    )
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Solution {
+    challenge: String,
+    counter: u64,
+}
+
+/// What checking the work came to.
+enum Checked {
+    NoWork,
+    Spent,
+    Full,
+    Minted,
+}
+
+/// `POST /api/v1/{network}/mcp/token` with `{"challenge": "...",
+/// "counter": N}`: a token, or why not.
+pub async fn token(
+    State(state): State<Arc<AppState>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    Path(network): Path<String>,
+    request: Request,
+) -> Response {
+    if state.network(&network).is_none() {
+        return no_network();
+    }
+    let Some(mcp) = &state.mcp else {
+        return not_offered();
+    };
+    let Some(window) = mcp.window(&network).cloned() else {
+        return no_network();
+    };
+    let headers = request.headers().clone();
+    let authority = request.uri().authority().map(|a| a.as_str().to_owned());
+    if !same_origin(&headers, authority.as_deref()) {
+        return refuse(
+            StatusCode::FORBIDDEN,
+            "cross_site",
+            "a token is minted from this site's own pages or a client of its own, not another site's",
+        );
+    }
+    let key = ClientKey::from(client_addr(peer.ip(), &headers, &state.trusted_proxies));
+    if let Some(limited) = charge(&mcp.tokens, &mcp.tokens_global, key) {
+        return limited;
+    }
+    let Ok(body) = axum::body::to_bytes(request.into_body(), BODY_MAX).await else {
+        return refuse(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "malformed",
+            "send {\"challenge\": ..., \"counter\": ...} and nothing more",
+        );
+    };
+    let Ok(solution) = serde_json::from_slice::<Solution>(&body) else {
+        return refuse(
+            StatusCode::BAD_REQUEST,
+            "malformed",
+            "send {\"challenge\": ..., \"counter\": ...} as JSON",
+        );
+    };
+    let signed = match mcp.mint.open_challenge(&network, &solution.challenge) {
+        Ok(signed) => signed,
+        Err(ChallengeRefusal::Malformed(why)) => {
+            return refuse(StatusCode::BAD_REQUEST, "malformed", why);
+        }
+        Err(ChallengeRefusal::Unknown) => {
+            return refuse(
+                StatusCode::FORBIDDEN,
+                "unknown_challenge",
+                "not a challenge this site issued, or the site's key has changed since: get a new one",
+            );
+        }
+        Err(ChallengeRefusal::OtherNetwork { challenge, asked }) => {
+            return refuse(
+                StatusCode::BAD_REQUEST,
+                "other_network",
+                format!("this challenge is for {challenge}, not {asked}"),
+            );
+        }
+    };
+    if let Some(refused) = node_unready(&state, &network) {
+        return refused;
+    }
+    let c = &signed.challenge;
+    let Some((tip, _)) = window.tip() else {
+        return refuse(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "unavailable",
+            "the mint does not know the chain yet: try again shortly",
+        );
+    };
+    if c.height < tip && tip - c.height > CHALLENGE_BLOCKS {
+        return refuse(
+            StatusCode::GONE,
+            "stale",
+            format!(
+                "the challenge's block {} is {} blocks below the tip {tip}, more than \
+                 {CHALLENGE_BLOCKS}: get a new challenge",
+                c.height,
+                tip - c.height
+            ),
+        );
+    }
+    match window.on_best_chain(c.height, &c.block_hash) {
+        OnChain::Yes => {}
+        OnChain::No => {
+            return refuse(
+                StatusCode::CONFLICT,
+                "not_best_chain",
+                format!(
+                    "the challenge's block {} is no longer on the best chain: get a new challenge",
+                    c.height
+                ),
+            );
+        }
+        OnChain::Unknown => {
+            return refuse(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "unavailable",
+                "the mint cannot place the challenge's block yet: try again shortly",
+            );
+        }
+    }
+    if mcp.spent.contains(&c.nonce) {
+        return refuse(
+            StatusCode::CONFLICT,
+            "spent",
+            "this challenge has already been turned into a token: get a new one",
+        );
+    }
+    let Ok(permit) = mcp.verifiers.clone().try_acquire_owned() else {
+        return busy();
+    };
+    let spent = mcp.spent.clone();
+    let (nonce, height, chain) = (c.nonce, c.height, network.clone());
+    let difficulty = c.work.difficulty;
+    let counter = solution.counter;
+    let checked = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        match satd_site_pow::verify(&signed, counter) {
+            Ok(true) => match spent.spend(nonce, &chain, height) {
+                Spend::Recorded => Checked::Minted,
+                Spend::Spent => Checked::Spent,
+                Spend::Full => Checked::Full,
+            },
+            _ => Checked::NoWork,
+        }
+    })
+    .await;
+    match checked {
+        Ok(Checked::Minted) => {}
+        Ok(Checked::NoWork) => {
+            return refuse(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "no_work",
+                "the counter does not solve the challenge",
+            );
+        }
+        Ok(Checked::Spent) => {
+            return refuse(
+                StatusCode::CONFLICT,
+                "spent",
+                "this challenge has already been turned into a token: get a new one",
+            );
+        }
+        Ok(Checked::Full) => {
+            return refuse(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "unavailable",
+                "the mint is full for now: try again after the next block",
+            );
+        }
+        Err(_) => {
+            return refuse(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "unavailable",
+                "the work could not be checked",
+            );
+        }
+    }
+    let token = mcp.mint.issue_token(&network, height, difficulty);
+    let expiry_height = height + TOKEN_BLOCKS;
+    no_store(
+        Json(json!({
+            "network": network,
+            "token": token,
+            "issued_height": height,
+            "expiry_height": expiry_height,
+            "blocks_left": expiry_height.saturating_sub(tip),
+            "difficulty": difficulty,
+        }))
+        .into_response(),
+    )
+}
