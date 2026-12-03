@@ -26,7 +26,7 @@ struct FakeNode {
     fork_from: AtomicU64,
     fork: AtomicU8,
     /// When non-zero, every this many `getblockhash` calls one is refused
-    /// with 429, as a node's per-token rate limit does.
+    /// with 429, as a node's rate limit or full work queue does.
     limit_every: AtomicU64,
     hash_calls: AtomicU64,
 }
@@ -59,7 +59,13 @@ async fn rpc(State(node): State<Arc<FakeNode>>, Json(body): Json<Value>) -> Resp
             let every = node.limit_every.load(Ordering::SeqCst);
             let n = node.hash_calls.fetch_add(1, Ordering::SeqCst) + 1;
             if every != 0 && n % every == 0 {
-                return (axum::http::StatusCode::TOO_MANY_REQUESTS, "limited").into_response();
+                // As satd's work-queue shed answers: a JSON-RPC error body.
+                return (
+                    axum::http::StatusCode::TOO_MANY_REQUESTS,
+                    Json(json!({"result": null, "id": null, "error":
+                        {"code": -32603, "message": "Server busy: RPC work queue full"}})),
+                )
+                    .into_response();
             }
             let h = body["params"][0].as_u64().unwrap();
             if h > height {

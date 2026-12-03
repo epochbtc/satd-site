@@ -59,19 +59,27 @@ pub fn parse_hash(hex: &str) -> Option<[u8; 32]> {
 }
 
 /// Waits between tries of a call the node refused for its rate limit
-/// (HTTP 429): a build is one call per height, so a node limit below the
-/// window's size refuses some of them, and starting the build over would
-/// never finish it. Retried this way, the build goes at the node's pace.
-const PACED_WAITS: [Duration; 5] = [
+/// (HTTP 429) when it says nothing of when to come back: a build is one
+/// call per height, so a node limit below the window's size refuses some
+/// of them, and starting the build over would never finish it. Retried
+/// this way, the build goes at the node's pace.
+const PACED_WAITS: [Duration; 7] = [
     Duration::from_millis(250),
     Duration::from_millis(500),
     Duration::from_secs(1),
     Duration::from_secs(2),
     Duration::from_secs(4),
+    Duration::from_secs(8),
+    Duration::from_secs(16),
 ];
 
-/// `call`, tried again after each of [`PACED_WAITS`] while the node
-/// answers 429. Any other error, or a 429 after the last wait, is returned.
+/// The longest a node's own `Retry-After` is waited for, per try.
+const PACED_WAIT_MAX: Duration = Duration::from_secs(30);
+
+/// `call`, tried again while the node refuses it for its limit: after the
+/// node's `Retry-After` when it sends one (at most [`PACED_WAIT_MAX`]),
+/// else after each of [`PACED_WAITS`] in turn. Any other error, or a
+/// refusal after the last try, is returned.
 async fn paced<T, F, Fut>(mut call: F) -> Result<T, NodeError>
 where
     F: FnMut() -> Fut,
@@ -79,7 +87,9 @@ where
 {
     for wait in PACED_WAITS {
         match call().await {
-            Err(NodeError::Http(429)) => tokio::time::sleep(wait).await,
+            Err(NodeError::Limited { retry_after }) => {
+                tokio::time::sleep(retry_after.map_or(wait, |r| r.min(PACED_WAIT_MAX))).await;
+            }
             other => return other,
         }
     }
@@ -307,7 +317,7 @@ mod tests {
                 *t
             };
             std::future::ready(if n <= 3 {
-                Err(NodeError::Http(429))
+                Err(NodeError::Limited { retry_after: None })
             } else {
                 Ok(n)
             })
@@ -320,11 +330,34 @@ mod tests {
         let tries = Mutex::new(0u32);
         let got: Result<(), _> = paced(|| {
             *tries.lock().unwrap() += 1;
-            std::future::ready(Err(NodeError::Http(429)))
+            std::future::ready(Err(NodeError::Limited { retry_after: None }))
         })
         .await;
-        assert!(matches!(got, Err(NodeError::Http(429))));
+        assert!(matches!(got, Err(NodeError::Limited { .. })));
         assert_eq!(*tries.lock().unwrap(), PACED_WAITS.len() as u32 + 1);
+
+        // The node's Retry-After is what is waited, capped.
+        for (asked, waited) in [(3, 3), (90, 30)] {
+            let tries = Mutex::new(0u32);
+            let started = tokio::time::Instant::now();
+            let got = paced(|| {
+                let n = {
+                    let mut t = tries.lock().unwrap();
+                    *t += 1;
+                    *t
+                };
+                std::future::ready(if n == 1 {
+                    Err(NodeError::Limited {
+                        retry_after: Some(Duration::from_secs(asked)),
+                    })
+                } else {
+                    Ok(n)
+                })
+            })
+            .await;
+            assert_eq!(got.unwrap(), 2);
+            assert_eq!(started.elapsed(), Duration::from_secs(waited));
+        }
 
         // Any other error is not retried.
         let tries = Mutex::new(0u32);
