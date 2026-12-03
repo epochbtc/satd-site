@@ -25,6 +25,10 @@ struct FakeNode {
     height: AtomicU64,
     fork_from: AtomicU64,
     fork: AtomicU8,
+    /// When non-zero, every this many `getblockhash` calls one is refused
+    /// with 429, as a node's per-token rate limit does.
+    limit_every: AtomicU64,
+    hash_calls: AtomicU64,
 }
 
 impl FakeNode {
@@ -52,6 +56,11 @@ async fn rpc(State(node): State<Arc<FakeNode>>, Json(body): Json<Value>) -> Resp
             "connections": 1, "connections_in": 0, "connections_out": 1}),
         "uptime" => json!(1),
         "getblockhash" => {
+            let every = node.limit_every.load(Ordering::SeqCst);
+            let n = node.hash_calls.fetch_add(1, Ordering::SeqCst) + 1;
+            if every != 0 && n % every == 0 {
+                return (axum::http::StatusCode::TOO_MANY_REQUESTS, "limited").into_response();
+            }
             let h = body["params"][0].as_u64().unwrap();
             if h > height {
                 return Json(json!({"result": null, "id": 0,
@@ -75,6 +84,8 @@ async fn fake_node() -> (Arc<FakeNode>, SocketAddr) {
         height: AtomicU64::new(150),
         fork_from: AtomicU64::new(u64::MAX),
         fork: AtomicU8::new(0),
+        limit_every: AtomicU64::new(0),
+        hash_calls: AtomicU64::new(0),
     });
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -474,6 +485,31 @@ async fn both_endpoints_are_limited_per_client_and_for_everyone() {
     let text = c["challenge"].as_str().unwrap();
     assert_eq!(mint(gw.addr, "regtest", text, miss(text)).await.0, 422);
     assert_eq!(mint(gw.addr, "regtest", text, solve(text)).await.0, 429);
+}
+
+/// A node whose rate limit refuses some of the window's calls (one in
+/// three here) slows the mint's start but does not stop it: each refused
+/// call is tried again, not the whole build.
+#[tokio::test]
+async fn the_mint_starts_through_a_node_rate_limit() {
+    let (node, node_addr) = fake_node().await;
+    node.limit_every.store(3, Ordering::SeqCst);
+    let dir = tempfile::tempdir().unwrap();
+    let gw = satd_site::start(&config(node_addr, dir.path()))
+        .await
+        .unwrap();
+    let mcp = gw.state.mcp.as_ref().unwrap();
+    let started = std::time::Instant::now();
+    while mcp.tip_height("regtest").is_none() {
+        assert!(
+            started.elapsed() < Duration::from_secs(60),
+            "the window was never built"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(node.hash_calls.load(Ordering::SeqCst) > 144);
+    let (status, _) = get(gw.addr, "/api/v1/regtest/mcp/challenge").await;
+    assert_eq!(status, 200);
 }
 
 /// One token an hour per client (`[limits] mcp_mint`): a try that mints
