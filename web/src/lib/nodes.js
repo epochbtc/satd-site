@@ -98,7 +98,9 @@ export const SERVICES = [
 	['witness', 8],
 	['compact_filters', 64],
 	['network_limited', 1024],
-	['p2p_v2', 2048]
+	['p2p_v2', 2048],
+	// satd's node attestations: a node that serves them.
+	['nap', 2 ** 30]
 ];
 const HEIGHTS = ['tip', 'behind', 'unknown'];
 const SEEN = ['1h', '6h', '24h'];
@@ -170,7 +172,8 @@ const SERVICE_LABELS = {
 	witness: 'witness',
 	compact_filters: 'filters',
 	network_limited: 'limited',
-	p2p_v2: 'v2'
+	p2p_v2: 'v2',
+	nap: 'NAP'
 };
 
 /** @param {string} name */

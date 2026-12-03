@@ -33,16 +33,21 @@ pub enum Method {
     /// visitor's address and the visitor's IP; the node writes nothing for
     /// it. Its answer is projected field by field (`crate::check`).
     CheckCrawlNode,
+    /// The NAP aggregator's report (`crate::nap`): weights and counts per
+    /// key and value, no outpoint and no peer address. Read-only; the
+    /// node computes it once per tip and set.
+    GetNapReport,
 }
 
 impl Method {
-    pub const ALL: [Method; 6] = [
+    pub const ALL: [Method; 7] = [
         Method::GetBlockchainInfo,
         Method::GetNetworkInfo,
         Method::Uptime,
         Method::GetCrawlInfo,
         Method::DumpCrawlSnapshot,
         Method::CheckCrawlNode,
+        Method::GetNapReport,
     ];
 
     pub fn name(self) -> &'static str {
@@ -53,6 +58,7 @@ impl Method {
             Method::GetCrawlInfo => "getcrawlinfo",
             Method::DumpCrawlSnapshot => "dumpcrawlsnapshot",
             Method::CheckCrawlNode => "checkcrawlnode",
+            Method::GetNapReport => "getnapreport",
         }
     }
 }
@@ -235,6 +241,12 @@ impl NodeClient {
         }
     }
 
+    /// The same client, refusing an answer over `max` bytes instead.
+    pub fn with_answer_cap(mut self, max: usize) -> Self {
+        self.max_bytes = max;
+        self
+    }
+
     /// Call one allowlisted method with no parameters. The keyed export
     /// goes through [`ExportClient`] only.
     pub async fn call(&self, method: Method) -> Result<Value, NodeError> {
@@ -325,9 +337,10 @@ mod tests {
     /// The allowlist holds read-only methods, the crawl's keyed export,
     /// which only `ExportClient` sends and only in its keyed form, and the
     /// node check, which only `CheckClient` sends and which writes nothing
-    /// on the node. A method that changes the node, or one whose answer the
-    /// gateway does not check and project, must not be added without
-    /// changing this test deliberately.
+    /// on the node. NAP's report is read-only; a method that submits or
+    /// removes an attestation is not here. A method that changes the node,
+    /// or one whose answer the gateway does not check and project, must not
+    /// be added without changing this test deliberately.
     #[test]
     fn allowlist_is_the_read_only_methods_the_keyed_export_and_the_check() {
         let names: Vec<_> = Method::ALL.iter().map(|m| m.name()).collect();
@@ -339,7 +352,8 @@ mod tests {
                 "uptime",
                 "getcrawlinfo",
                 "dumpcrawlsnapshot",
-                "checkcrawlnode"
+                "checkcrawlnode",
+                "getnapreport"
             ]
         );
     }

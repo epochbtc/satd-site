@@ -13,8 +13,11 @@
 //! | `GET /api/v1/{network}/network/snapshots/{timestamp}` | one kept export, checked again as it is read ([`crate::history`]) |
 //! | `GET /api/v1/{network}/network/nodes` | one page of the latest kept export's nodes, filtered ([`crate::nodes`]) |
 //! | `GET /api/v1/{network}/network/nodes/{id}` | one node by its ID or onion, and its history across the kept exports |
+//! | `GET /api/v1/{network}/nap` | NAP's report without its breakdowns, and the peers serving NAP ([`crate::nap`]) |
+//! | `GET /api/v1/{network}/nap/keys/{key}` | one key of the report, with each value's breakdowns |
 //! | `GET /`, `/about`, `/signet`, `/signet/about`, ... | a page of the built frontend, filled in from the cache ([`crate::page`]) |
 //! | `GET /network/nodes/{id}`, `/signet/network/nodes/{id}`, ... | one node's page: the built page for nodes, filled in for that node |
+//! | `GET /nap/{key}`, `/signet/nap/{key}`, ... | one NAP key's page: the built page for keys, filled in for that key |
 //! | `POST /network/check`, `/signet/network/check`, ... | the node check's form: the page, with the node's answer ([`crate::check`]) |
 //! | `GET /_app/...` and other files | the built frontend's scripts, styles and images |
 //!
@@ -48,6 +51,7 @@ use crate::config::SiteConfig;
 use crate::explorer;
 use crate::history::{History, HistoryError};
 use crate::limit::{ClientKey, Decision, RateLimiter};
+use crate::nap::{KeyView, NapCache};
 use crate::nodes::{Filters, valid_id};
 use crate::page::{self, Embedded, Pages, Values};
 use crate::status::StatusCache;
@@ -57,6 +61,8 @@ pub struct AppState {
     pub networks: Vec<Arc<StatusCache>>,
     /// The networks whose crawl history is kept.
     pub histories: Vec<Arc<History>>,
+    /// Each network's NAP report.
+    pub naps: Vec<Arc<NapCache>>,
     pub limiter: RateLimiter,
     /// The limits in force, as the API page states them.
     pub limits: crate::config::Limits,
@@ -87,6 +93,23 @@ impl AppState {
 
     fn history(&self, name: &str) -> Option<&Arc<History>> {
         self.histories.iter().find(|h| h.network() == name)
+    }
+
+    fn nap(&self, name: &str) -> Option<Arc<crate::nap::Nap>> {
+        self.naps
+            .iter()
+            .find(|n| n.network() == name)
+            .and_then(|n| n.get())
+    }
+
+    /// The reachable nodes serving NAP in the crawl's latest kept export.
+    fn nap_peers(&self, name: &str) -> Option<crate::nap::NapPeers> {
+        let index = self.history(name).and_then(|h| h.nodes())?;
+        Some(crate::nap::NapPeers {
+            t: index.latest()?,
+            total: index.rows.len() as u64,
+            serving: index.with_services(crate::nap::NODE_NAP) as u64,
+        })
     }
 
     fn check_client(&self, name: &str) -> Option<&crate::node::CheckClient> {
@@ -505,6 +528,76 @@ async fn node(
     response
 }
 
+/// NAP's report, summarized: every key with its values' weights and
+/// shares, without the breakdowns, and the reachable nodes serving NAP.
+/// `nap` is null until the node has answered once.
+async fn nap(State(state): State<Arc<AppState>>, Path(network): Path<String>) -> Response {
+    if state.network(&network).is_none() {
+        return api_error(StatusCode::NOT_FOUND, "no such network");
+    }
+    let nap = state
+        .nap(&network)
+        .map(|n| n.summary(crate::nap::MAX_KEYS, crate::nap::MAX_VALUES));
+    let mut response = Json(json!({
+        "network": network,
+        "nap": nap,
+        "peers": state.nap_peers(&network),
+    }))
+    .into_response();
+    response.headers_mut().insert(
+        CACHE_CONTROL,
+        HeaderValue::from_static("public, max-age=30"),
+    );
+    response
+}
+
+/// One key of NAP's report with each value's breakdowns, and the report's
+/// state. A key the report does not have is a 404 with the same shape
+/// (`key` null), so a page can tell it from a report not yet had; a name
+/// that cannot be a key is a 404 and is not echoed.
+async fn nap_key(
+    State(state): State<Arc<AppState>>,
+    Path((network, key)): Path<(String, String)>,
+) -> Response {
+    if state.network(&network).is_none() {
+        return api_error(StatusCode::NOT_FOUND, "no such network");
+    }
+    if !crate::nap::valid_key(&key) {
+        return api_error(StatusCode::NOT_FOUND, "no such key");
+    }
+    let view = KeyView::of(&key, state.nap(&network).as_deref());
+    let found = view.key.is_some();
+    let mut body = json!({"network": network, "view": view});
+    if !found {
+        body["error"] = json!("no such key");
+    }
+    let status = if found {
+        StatusCode::OK
+    } else {
+        StatusCode::NOT_FOUND
+    };
+    let mut response = (status, Json(body)).into_response();
+    response.headers_mut().insert(
+        CACHE_CONTROL,
+        HeaderValue::from_static("public, max-age=30"),
+    );
+    response
+}
+
+/// A NAP key's page: `nap/<key>` with the key as one escaped path segment,
+/// read from the path as sent. `nap/attest` as sent is the guide; a key
+/// named `attest` is linked with its letters escaped.
+fn nap_key_page(raw: &str) -> Option<String> {
+    let seg = raw.strip_prefix("nap/")?;
+    if seg.is_empty() || seg.contains('/') || seg == "attest" {
+        return None;
+    }
+    percent_decode(seg)
+}
+
+/// The built page every NAP key's page is filled from.
+pub const NAP_KEY_PAGE: &str = "nap/key";
+
 /// The page name of one node's page, and the node: `network/nodes/<id>`
 /// with a valid ID. The built page for it is [`NODE_PAGE`].
 fn node_page(page: &str) -> Option<&str> {
@@ -545,6 +638,7 @@ fn html_response(status: StatusCode, html: String) -> Response {
 struct Ask<'a> {
     query: Option<&'a str>,
     node: Option<&'a str>,
+    nap_key: Option<&'a str>,
     check: Option<CheckView>,
 }
 
@@ -593,6 +687,18 @@ fn render_asked(
             .and_then(|h| h.nodes())
             .map(|i| i.list(&filters));
         embedded.filters = filters;
+    }
+    // Only NAP's overview carries the report, and only a key's page its key.
+    if template.uses(crate::nap::NAP_KEY_ROWS) {
+        embedded.nap = state
+            .nap(network)
+            .map(|n| n.summary(crate::nap::TOP_KEYS, crate::nap::TOP_VALUES));
+        embedded.nap_peers = state.nap_peers(network);
+    }
+    if template.uses(crate::nap::NAP_VALUE_ROWS)
+        && let Some(key) = ask.nap_key
+    {
+        embedded.nap_key = Some(KeyView::of(key, state.nap(network).as_deref()));
     }
     if template.uses(explorer::NODE_HISTORY) {
         embedded.node = ask.node.and_then(|id| {
@@ -668,6 +774,49 @@ async fn frontend(
     if let Some(bare) = raw.strip_suffix('/') {
         return redirect(&format!("/{}", bare.trim_end_matches('/')));
     }
+    // One NAP key's page: the built page for keys, filled in for that key.
+    // Read before the path is decoded: the key is one segment, escaped.
+    {
+        let (network, page_name) = page::split_network(raw);
+        if let Some(key) = nap_key_page(page_name) {
+            if let Some(limited) = over_limit(&state, peer, request.headers()) {
+                return limited;
+            }
+            if state.network(network).is_none() {
+                return match (network, state.networks.first()) {
+                    ("main", Some(first)) => {
+                        redirect(&format!("/{}", page::page_path(first.network(), page_name)))
+                    }
+                    _ => not_found_page(&state, frontend, raw),
+                };
+            }
+            let built = frontend.pages.get(&page::page_path(network, NAP_KEY_PAGE));
+            let (Some(template), true) = (built, crate::nap::valid_key(&key)) else {
+                return not_found_page(&state, frontend, raw);
+            };
+            // A key the report does not have is a miss, said on its own page.
+            let missing = state
+                .nap(network)
+                .and_then(|n| n.report.as_ref().map(|r| r.key(&key).is_none()))
+                .unwrap_or(false);
+            let status = if missing {
+                StatusCode::NOT_FOUND
+            } else {
+                StatusCode::OK
+            };
+            return render_asked(
+                &state,
+                template,
+                network,
+                status,
+                Ask {
+                    nap_key: Some(&key),
+                    ..Ask::default()
+                },
+            );
+        }
+    }
+
     // Every check below reads the path as the file server will, decoded:
     // `/index%2ehtml` is `index.html` and must not reach it as a file.
     let Some(decoded) = percent_decode(raw) else {
@@ -941,6 +1090,8 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/{network}/network/snapshots/{timestamp}", get(snapshot))
         .route("/{network}/network/nodes", get(nodes))
         .route("/{network}/network/nodes/{id}", get(node))
+        .route("/{network}/nap", get(nap))
+        .route("/{network}/nap/keys/{key}", get(nap_key))
         .fallback(api_not_found)
         .layer(middleware::from_fn_with_state(state.clone(), rate_limit));
 

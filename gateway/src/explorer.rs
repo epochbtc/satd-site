@@ -138,6 +138,7 @@ pub fn service_label(name: &str) -> &'static str {
         "compact_filters" => "filters",
         "network_limited" => "limited",
         "p2p_v2" => "v2",
+        "nap" => "NAP",
         _ => "",
     }
 }

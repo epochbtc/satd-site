@@ -60,7 +60,7 @@
 		{
 			key: 'services',
 			label: 'Services',
-			note: 'The service flags it sets that this list names: network, bloom, witness, filters (compact block filters), limited (a pruned node), v2 (BIP 324).'
+			note: 'The service flags it sets that this list names: network, bloom, witness, filters (compact block filters), limited (a pruned node), v2 (BIP 324), NAP (serves node attestations).'
 		},
 		{
 			key: 'implementation',

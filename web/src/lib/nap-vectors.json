@@ -1,0 +1,2220 @@
+{
+	"btc": [
+		[
+			0,
+			"0"
+		],
+		[
+			1,
+			"0.00000001"
+		],
+		[
+			10,
+			"0.0000001"
+		],
+		[
+			50000000,
+			"0.5"
+		],
+		[
+			100000000,
+			"1"
+		],
+		[
+			123456789,
+			"1.23456789"
+		],
+		[
+			100000000000,
+			"1,000"
+		],
+		[
+			2100000000000000,
+			"21,000,000"
+		],
+		[
+			2099999999999999,
+			"20,999,999.99999999"
+		]
+	],
+	"ppm": [
+		[
+			0,
+			"0%"
+		],
+		[
+			1,
+			"0.0001%"
+		],
+		[
+			10,
+			"0.001%"
+		],
+		[
+			410,
+			"0.041%"
+		],
+		[
+			9999,
+			"0.9999%"
+		],
+		[
+			10000,
+			"1%"
+		],
+		[
+			123456,
+			"12.3456%"
+		],
+		[
+			250000,
+			"25%"
+		],
+		[
+			999999,
+			"99.9999%"
+		],
+		[
+			1000000,
+			"100%"
+		]
+	],
+	"segment": [
+		[
+			"bip_xyz.support",
+			"bip_xyz.support"
+		],
+		[
+			"a/b c?#%",
+			"a%2Fb%20c%3F%23%25"
+		],
+		[
+			"attest",
+			"%61%74%74%65%73%74"
+		],
+		[
+			"Attest",
+			"Attest"
+		],
+		[
+			".",
+			"%2E"
+		],
+		[
+			"..",
+			"%2E%2E"
+		],
+		[
+			"...a",
+			"...a"
+		],
+		[
+			"~*'()!-_",
+			"~*'()!-_"
+		],
+		[
+			"\"<>&",
+			"%22%3C%3E%26"
+		]
+	],
+	"bucket_words": [
+		[
+			"tier",
+			"<0.01",
+			"Under 0.01 BTC"
+		],
+		[
+			"tier",
+			"0.01-1",
+			"0.01 to 1 BTC"
+		],
+		[
+			"tier",
+			"1-100",
+			"1 to 100 BTC"
+		],
+		[
+			"tier",
+			">=100",
+			"100 BTC or more"
+		],
+		[
+			"tier",
+			"huge",
+			"huge"
+		],
+		[
+			"blocks",
+			"<2016",
+			"Under 2,016 blocks"
+		],
+		[
+			"blocks",
+			"<13104",
+			"Under 13,104 blocks"
+		],
+		[
+			"blocks",
+			">=262080",
+			"262,080 blocks or more"
+		],
+		[
+			"blocks",
+			"1-2",
+			"1 to 2 blocks"
+		],
+		[
+			"blocks",
+			"<x",
+			"<x"
+		],
+		[
+			"type",
+			"p2pkh",
+			"P2PKH"
+		],
+		[
+			"type",
+			"p2tr",
+			"P2TR"
+		],
+		[
+			"type",
+			"other",
+			"Other"
+		],
+		[
+			"type",
+			"p2a",
+			"p2a"
+		]
+	],
+	"overview": [
+		{
+			"name": "before the node answers",
+			"network": "main",
+			"nap": null,
+			"peers": null,
+			"slots": {
+				"nap_peers_state": "none",
+				"nap_state": "none"
+			},
+			"rows": ""
+		},
+		{
+			"name": "a node without the report",
+			"network": "signet",
+			"nap": {
+				"fetched_at": 1795000000,
+				"stale": false,
+				"state": "unsupported",
+				"report": null
+			},
+			"peers": null,
+			"slots": {
+				"nap_peers_state": "none",
+				"nap_fresh": "live",
+				"nap_fetched": "2026-11-18 11:06 UTC",
+				"nap_state": "unsupported"
+			},
+			"rows": ""
+		},
+		{
+			"name": "a node that does not aggregate, stale",
+			"network": "main",
+			"nap": {
+				"fetched_at": 1795000000,
+				"stale": true,
+				"state": "off",
+				"report": null
+			},
+			"peers": {
+				"t": 1794999400,
+				"total": 3,
+				"serving": 1
+			},
+			"slots": {
+				"nap_peers_state": "ready",
+				"nap_peers": "1",
+				"nap_peers_total": "3",
+				"nap_peers_pct": "33.3%",
+				"nap_peers_when": "2026-11-18 10:56 UTC",
+				"nap_fresh": "stale",
+				"nap_fetched": "2026-11-18 11:06 UTC",
+				"nap_state": "off"
+			},
+			"rows": ""
+		},
+		{
+			"name": "an empty report",
+			"network": "regtest",
+			"nap": {
+				"fetched_at": 1795000000,
+				"stale": false,
+				"state": "ready",
+				"report": {
+					"height": 150,
+					"hash": "abababababababababababababababababababababababababababababababab",
+					"utxo_total_sat": 1980000000000000,
+					"digest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+					"attestations": 0,
+					"invalid": 0,
+					"counting": 0,
+					"keys": [],
+					"keys_left_out": 0
+				}
+			},
+			"peers": {
+				"t": 1794999400,
+				"total": 3,
+				"serving": 1
+			},
+			"slots": {
+				"nap_peers_state": "ready",
+				"nap_peers": "1",
+				"nap_peers_total": "3",
+				"nap_peers_pct": "33.3%",
+				"nap_peers_when": "2026-11-18 10:56 UTC",
+				"nap_fresh": "live",
+				"nap_fetched": "2026-11-18 11:06 UTC",
+				"nap_state": "empty",
+				"nap_height": "150",
+				"nap_held": "0",
+				"nap_counting": "0",
+				"nap_invalid": "0",
+				"nap_keys": "0",
+				"nap_shown": "0",
+				"nap_utxo": "19,800,000"
+			},
+			"rows": ""
+		},
+		{
+			"name": "a report",
+			"network": "main",
+			"nap": {
+				"fetched_at": 1795000000,
+				"stale": false,
+				"state": "ready",
+				"report": {
+					"height": 150,
+					"hash": "abababababababababababababababababababababababababababababababab",
+					"utxo_total_sat": 1980000000000000,
+					"digest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+					"attestations": 12,
+					"invalid": 0,
+					"counting": 10,
+					"keys": [
+						{
+							"key": "bip_xyz.activation_method",
+							"weight_sat": 812345678,
+							"outpoints": 9,
+							"coverage_ppm": 410,
+							"withdrawn": {
+								"weight_sat": 2000000,
+								"outpoints": 1
+							},
+							"values": [
+								{
+									"value": "lot=true",
+									"weight_sat": 500000000,
+									"outpoints": 3,
+									"share_ppm": 615497,
+									"coverage_ppm": 252,
+									"breakdowns": {
+										"value_tiers": [
+											{
+												"label": "<0.01",
+												"weight_sat": 0,
+												"outpoints": 0
+											},
+											{
+												"label": "0.01-1",
+												"weight_sat": 125000000,
+												"outpoints": 2
+											},
+											{
+												"label": "1-100",
+												"weight_sat": 375000000,
+												"outpoints": 1
+											},
+											{
+												"label": ">=100",
+												"weight_sat": 0,
+												"outpoints": 0
+											}
+										],
+										"anchor_age": [
+											{
+												"label": "<2016",
+												"weight_sat": 500000000,
+												"outpoints": 3
+											},
+											{
+												"label": "<13104",
+												"weight_sat": 0,
+												"outpoints": 0
+											},
+											{
+												"label": "<26208",
+												"weight_sat": 0,
+												"outpoints": 0
+											}
+										],
+										"coin_age": [
+											{
+												"label": "<13104",
+												"weight_sat": 0,
+												"outpoints": 0
+											},
+											{
+												"label": "<52416",
+												"weight_sat": 500000000,
+												"outpoints": 3
+											},
+											{
+												"label": "<104832",
+												"weight_sat": 0,
+												"outpoints": 0
+											},
+											{
+												"label": "<262080",
+												"weight_sat": 0,
+												"outpoints": 0
+											},
+											{
+												"label": ">=262080",
+												"weight_sat": 0,
+												"outpoints": 0
+											}
+										],
+										"script_types": [
+											{
+												"label": "p2pkh",
+												"weight_sat": 0,
+												"outpoints": 0
+											},
+											{
+												"label": "p2sh",
+												"weight_sat": 0,
+												"outpoints": 0
+											},
+											{
+												"label": "p2wpkh",
+												"weight_sat": 500000000,
+												"outpoints": 3
+											},
+											{
+												"label": "p2wsh",
+												"weight_sat": 0,
+												"outpoints": 0
+											},
+											{
+												"label": "p2tr",
+												"weight_sat": 0,
+												"outpoints": 0
+											},
+											{
+												"label": "other",
+												"weight_sat": 0,
+												"outpoints": 0
+											}
+										],
+										"concentration": {
+											"top10_ppm": 1000000,
+											"top100_ppm": 1000000
+										}
+									}
+								},
+								{
+									"value": "lot=false",
+									"weight_sat": 200000000,
+									"outpoints": 2,
+									"share_ppm": 246199,
+									"coverage_ppm": 101,
+									"breakdowns": {
+										"value_tiers": [
+											{
+												"label": "<0.01",
+												"weight_sat": 0,
+												"outpoints": 0
+											},
+											{
+												"label": "0.01-1",
+												"weight_sat": 50000000,
+												"outpoints": 1
+											},
+											{
+												"label": "1-100",
+												"weight_sat": 150000000,
+												"outpoints": 1
+											},
+											{
+												"label": ">=100",
+												"weight_sat": 0,
+												"outpoints": 0
+											}
+										],
+										"anchor_age": [
+											{
+												"label": "<2016",
+												"weight_sat": 200000000,
+												"outpoints": 2
+											},
+											{
+												"label": "<13104",
+												"weight_sat": 0,
+												"outpoints": 0
+											},
+											{
+												"label": "<26208",
+												"weight_sat": 0,
+												"outpoints": 0
+											}
+										],
+										"coin_age": [
+											{
+												"label": "<13104",
+												"weight_sat": 0,
+												"outpoints": 0
+											},
+											{
+												"label": "<52416",
+												"weight_sat": 200000000,
+												"outpoints": 2
+											},
+											{
+												"label": "<104832",
+												"weight_sat": 0,
+												"outpoints": 0
+											},
+											{
+												"label": "<262080",
+												"weight_sat": 0,
+												"outpoints": 0
+											},
+											{
+												"label": ">=262080",
+												"weight_sat": 0,
+												"outpoints": 0
+											}
+										],
+										"script_types": [
+											{
+												"label": "p2pkh",
+												"weight_sat": 0,
+												"outpoints": 0
+											},
+											{
+												"label": "p2sh",
+												"weight_sat": 0,
+												"outpoints": 0
+											},
+											{
+												"label": "p2wpkh",
+												"weight_sat": 200000000,
+												"outpoints": 2
+											},
+											{
+												"label": "p2wsh",
+												"weight_sat": 0,
+												"outpoints": 0
+											},
+											{
+												"label": "p2tr",
+												"weight_sat": 0,
+												"outpoints": 0
+											},
+											{
+												"label": "other",
+												"weight_sat": 0,
+												"outpoints": 0
+											}
+										],
+										"concentration": {
+											"top10_ppm": 1000000,
+											"top100_ppm": 1000000
+										}
+									}
+								},
+								{
+									"value": "<b>\"&'",
+									"weight_sat": 100000000,
+									"outpoints": 1,
+									"share_ppm": 123099,
+									"coverage_ppm": 50,
+									"breakdowns": {
+										"value_tiers": [
+											{
+												"label": "<0.01",
+												"weight_sat": 0,
+												"outpoints": 0
+											},
+											{
+												"label": "0.01-1",
+												"weight_sat": 25000000,
+												"outpoints": 0
+											},
+											{
+												"label": "1-100",
+												"weight_sat": 75000000,
+												"outpoints": 1
+											},
+											{
+												"label": ">=100",
+												"weight_sat": 0,
+												"outpoints": 0
+											}
+										],
+										"anchor_age": [
+											{
+												"label": "<2016",
+												"weight_sat": 100000000,
+												"outpoints": 1
+											},
+											{
+												"label": "<13104",
+												"weight_sat": 0,
+												"outpoints": 0
+											},
+											{
+												"label": "<26208",
+												"weight_sat": 0,
+												"outpoints": 0
+											}
+										],
+										"coin_age": [
+											{
+												"label": "<13104",
+												"weight_sat": 0,
+												"outpoints": 0
+											},
+											{
+												"label": "<52416",
+												"weight_sat": 100000000,
+												"outpoints": 1
+											},
+											{
+												"label": "<104832",
+												"weight_sat": 0,
+												"outpoints": 0
+											},
+											{
+												"label": "<262080",
+												"weight_sat": 0,
+												"outpoints": 0
+											},
+											{
+												"label": ">=262080",
+												"weight_sat": 0,
+												"outpoints": 0
+											}
+										],
+										"script_types": [
+											{
+												"label": "p2pkh",
+												"weight_sat": 0,
+												"outpoints": 0
+											},
+											{
+												"label": "p2sh",
+												"weight_sat": 0,
+												"outpoints": 0
+											},
+											{
+												"label": "p2wpkh",
+												"weight_sat": 100000000,
+												"outpoints": 1
+											},
+											{
+												"label": "p2wsh",
+												"weight_sat": 0,
+												"outpoints": 0
+											},
+											{
+												"label": "p2tr",
+												"weight_sat": 0,
+												"outpoints": 0
+											},
+											{
+												"label": "other",
+												"weight_sat": 0,
+												"outpoints": 0
+											}
+										],
+										"concentration": {
+											"top10_ppm": 1000000,
+											"top100_ppm": 1000000
+										}
+									}
+								},
+								{
+									"value": "speedy trial",
+									"weight_sat": 10000000,
+									"outpoints": 1,
+									"share_ppm": 12309,
+									"coverage_ppm": 5,
+									"breakdowns": {
+										"value_tiers": [
+											{
+												"label": "<0.01",
+												"weight_sat": 0,
+												"outpoints": 0
+											},
+											{
+												"label": "0.01-1",
+												"weight_sat": 2500000,
+												"outpoints": 0
+											},
+											{
+												"label": "1-100",
+												"weight_sat": 7500000,
+												"outpoints": 1
+											},
+											{
+												"label": ">=100",
+												"weight_sat": 0,
+												"outpoints": 0
+											}
+										],
+										"anchor_age": [
+											{
+												"label": "<2016",
+												"weight_sat": 10000000,
+												"outpoints": 1
+											},
+											{
+												"label": "<13104",
+												"weight_sat": 0,
+												"outpoints": 0
+											},
+											{
+												"label": "<26208",
+												"weight_sat": 0,
+												"outpoints": 0
+											}
+										],
+										"coin_age": [
+											{
+												"label": "<13104",
+												"weight_sat": 0,
+												"outpoints": 0
+											},
+											{
+												"label": "<52416",
+												"weight_sat": 10000000,
+												"outpoints": 1
+											},
+											{
+												"label": "<104832",
+												"weight_sat": 0,
+												"outpoints": 0
+											},
+											{
+												"label": "<262080",
+												"weight_sat": 0,
+												"outpoints": 0
+											},
+											{
+												"label": ">=262080",
+												"weight_sat": 0,
+												"outpoints": 0
+											}
+										],
+										"script_types": [
+											{
+												"label": "p2pkh",
+												"weight_sat": 0,
+												"outpoints": 0
+											},
+											{
+												"label": "p2sh",
+												"weight_sat": 0,
+												"outpoints": 0
+											},
+											{
+												"label": "p2wpkh",
+												"weight_sat": 10000000,
+												"outpoints": 1
+											},
+											{
+												"label": "p2wsh",
+												"weight_sat": 0,
+												"outpoints": 0
+											},
+											{
+												"label": "p2tr",
+												"weight_sat": 0,
+												"outpoints": 0
+											},
+											{
+												"label": "other",
+												"weight_sat": 0,
+												"outpoints": 0
+											}
+										],
+										"concentration": {
+											"top10_ppm": 1000000,
+											"top100_ppm": 1000000
+										}
+									}
+								},
+								{
+									"value": "maybe",
+									"weight_sat": 2000000,
+									"outpoints": 1,
+									"share_ppm": 2461,
+									"coverage_ppm": 1,
+									"breakdowns": {
+										"value_tiers": [
+											{
+												"label": "<0.01",
+												"weight_sat": 0,
+												"outpoints": 0
+											},
+											{
+												"label": "0.01-1",
+												"weight_sat": 500000,
+												"outpoints": 0
+											},
+											{
+												"label": "1-100",
+												"weight_sat": 1500000,
+												"outpoints": 1
+											},
+											{
+												"label": ">=100",
+												"weight_sat": 0,
+												"outpoints": 0
+											}
+										],
+										"anchor_age": [
+											{
+												"label": "<2016",
+												"weight_sat": 2000000,
+												"outpoints": 1
+											},
+											{
+												"label": "<13104",
+												"weight_sat": 0,
+												"outpoints": 0
+											},
+											{
+												"label": "<26208",
+												"weight_sat": 0,
+												"outpoints": 0
+											}
+										],
+										"coin_age": [
+											{
+												"label": "<13104",
+												"weight_sat": 0,
+												"outpoints": 0
+											},
+											{
+												"label": "<52416",
+												"weight_sat": 2000000,
+												"outpoints": 1
+											},
+											{
+												"label": "<104832",
+												"weight_sat": 0,
+												"outpoints": 0
+											},
+											{
+												"label": "<262080",
+												"weight_sat": 0,
+												"outpoints": 0
+											},
+											{
+												"label": ">=262080",
+												"weight_sat": 0,
+												"outpoints": 0
+											}
+										],
+										"script_types": [
+											{
+												"label": "p2pkh",
+												"weight_sat": 0,
+												"outpoints": 0
+											},
+											{
+												"label": "p2sh",
+												"weight_sat": 0,
+												"outpoints": 0
+											},
+											{
+												"label": "p2wpkh",
+												"weight_sat": 2000000,
+												"outpoints": 1
+											},
+											{
+												"label": "p2wsh",
+												"weight_sat": 0,
+												"outpoints": 0
+											},
+											{
+												"label": "p2tr",
+												"weight_sat": 0,
+												"outpoints": 0
+											},
+											{
+												"label": "other",
+												"weight_sat": 0,
+												"outpoints": 0
+											}
+										],
+										"concentration": {
+											"top10_ppm": 1000000,
+											"top100_ppm": 1000000
+										}
+									}
+								},
+								{
+									"value": "x",
+									"weight_sat": 345678,
+									"outpoints": 1,
+									"share_ppm": 425,
+									"coverage_ppm": 0,
+									"breakdowns": {
+										"value_tiers": [
+											{
+												"label": "<0.01",
+												"weight_sat": 0,
+												"outpoints": 0
+											},
+											{
+												"label": "0.01-1",
+												"weight_sat": 86419,
+												"outpoints": 0
+											},
+											{
+												"label": "1-100",
+												"weight_sat": 259259,
+												"outpoints": 1
+											},
+											{
+												"label": ">=100",
+												"weight_sat": 0,
+												"outpoints": 0
+											}
+										],
+										"anchor_age": [
+											{
+												"label": "<2016",
+												"weight_sat": 345678,
+												"outpoints": 1
+											},
+											{
+												"label": "<13104",
+												"weight_sat": 0,
+												"outpoints": 0
+											},
+											{
+												"label": "<26208",
+												"weight_sat": 0,
+												"outpoints": 0
+											}
+										],
+										"coin_age": [
+											{
+												"label": "<13104",
+												"weight_sat": 0,
+												"outpoints": 0
+											},
+											{
+												"label": "<52416",
+												"weight_sat": 345678,
+												"outpoints": 1
+											},
+											{
+												"label": "<104832",
+												"weight_sat": 0,
+												"outpoints": 0
+											},
+											{
+												"label": "<262080",
+												"weight_sat": 0,
+												"outpoints": 0
+											},
+											{
+												"label": ">=262080",
+												"weight_sat": 0,
+												"outpoints": 0
+											}
+										],
+										"script_types": [
+											{
+												"label": "p2pkh",
+												"weight_sat": 0,
+												"outpoints": 0
+											},
+											{
+												"label": "p2sh",
+												"weight_sat": 0,
+												"outpoints": 0
+											},
+											{
+												"label": "p2wpkh",
+												"weight_sat": 345678,
+												"outpoints": 1
+											},
+											{
+												"label": "p2wsh",
+												"weight_sat": 0,
+												"outpoints": 0
+											},
+											{
+												"label": "p2tr",
+												"weight_sat": 0,
+												"outpoints": 0
+											},
+											{
+												"label": "other",
+												"weight_sat": 0,
+												"outpoints": 0
+											}
+										],
+										"concentration": {
+											"top10_ppm": 1000000,
+											"top100_ppm": 1000000
+										}
+									}
+								},
+								{
+									"value": "y",
+									"weight_sat": 0,
+									"outpoints": 0,
+									"share_ppm": 0,
+									"coverage_ppm": 0,
+									"breakdowns": {
+										"value_tiers": [
+											{
+												"label": "<0.01",
+												"weight_sat": 0,
+												"outpoints": 0
+											},
+											{
+												"label": "0.01-1",
+												"weight_sat": 0,
+												"outpoints": 0
+											},
+											{
+												"label": "1-100",
+												"weight_sat": 0,
+												"outpoints": 0
+											},
+											{
+												"label": ">=100",
+												"weight_sat": 0,
+												"outpoints": 0
+											}
+										],
+										"anchor_age": [
+											{
+												"label": "<2016",
+												"weight_sat": 0,
+												"outpoints": 0
+											},
+											{
+												"label": "<13104",
+												"weight_sat": 0,
+												"outpoints": 0
+											},
+											{
+												"label": "<26208",
+												"weight_sat": 0,
+												"outpoints": 0
+											}
+										],
+										"coin_age": [
+											{
+												"label": "<13104",
+												"weight_sat": 0,
+												"outpoints": 0
+											},
+											{
+												"label": "<52416",
+												"weight_sat": 0,
+												"outpoints": 0
+											},
+											{
+												"label": "<104832",
+												"weight_sat": 0,
+												"outpoints": 0
+											},
+											{
+												"label": "<262080",
+												"weight_sat": 0,
+												"outpoints": 0
+											},
+											{
+												"label": ">=262080",
+												"weight_sat": 0,
+												"outpoints": 0
+											}
+										],
+										"script_types": [
+											{
+												"label": "p2pkh",
+												"weight_sat": 0,
+												"outpoints": 0
+											},
+											{
+												"label": "p2sh",
+												"weight_sat": 0,
+												"outpoints": 0
+											},
+											{
+												"label": "p2wpkh",
+												"weight_sat": 0,
+												"outpoints": 0
+											},
+											{
+												"label": "p2wsh",
+												"weight_sat": 0,
+												"outpoints": 0
+											},
+											{
+												"label": "p2tr",
+												"weight_sat": 0,
+												"outpoints": 0
+											},
+											{
+												"label": "other",
+												"weight_sat": 0,
+												"outpoints": 0
+											}
+										],
+										"concentration": {
+											"top10_ppm": 1000000,
+											"top100_ppm": 1000000
+										}
+									}
+								}
+							],
+							"values_left_out": 2
+						},
+						{
+							"key": "a/b c?#%",
+							"weight_sat": 1,
+							"outpoints": 1,
+							"coverage_ppm": 0,
+							"withdrawn": {
+								"weight_sat": 0,
+								"outpoints": 0
+							},
+							"values": [
+								{
+									"value": "one",
+									"weight_sat": 1,
+									"outpoints": 1,
+									"share_ppm": 1000000,
+									"coverage_ppm": 0
+								}
+							],
+							"values_left_out": 0
+						},
+						{
+							"key": "attest",
+							"weight_sat": 0,
+							"outpoints": 0,
+							"coverage_ppm": 0,
+							"withdrawn": {
+								"weight_sat": 50000,
+								"outpoints": 1
+							},
+							"values": [],
+							"values_left_out": 0
+						}
+					],
+					"keys_left_out": 0
+				}
+			},
+			"peers": {
+				"t": 1795000000,
+				"total": 0,
+				"serving": 0
+			},
+			"slots": {
+				"nap_peers_state": "ready",
+				"nap_peers": "0",
+				"nap_peers_total": "0",
+				"nap_peers_pct": "0%",
+				"nap_peers_when": "2026-11-18 11:06 UTC",
+				"nap_fresh": "live",
+				"nap_fetched": "2026-11-18 11:06 UTC",
+				"nap_state": "ready",
+				"nap_height": "150",
+				"nap_held": "12",
+				"nap_counting": "10",
+				"nap_invalid": "0",
+				"nap_keys": "3",
+				"nap_shown": "3",
+				"nap_utxo": "19,800,000"
+			},
+			"rows": "<section class=\"key\"><h3><a href=\"/nap/bip_xyz.activation_method\"><code>bip_xyz.activation_method</code></a></h3><p class=\"sum\"><span class=\"num\">8.12345678</span> BTC in 9 coins, <span class=\"num\">0.041%</span> of the UTXO set.</p><table class=\"values\" aria-label=\"Values of bip_xyz.activation_method\"><thead><tr><th scope=\"col\">Value</th><th scope=\"col\" class=\"num\">BTC</th><th scope=\"col\" class=\"num\">Coins</th><th scope=\"col\" class=\"share\">Share</th><td class=\"bar\" aria-hidden=\"true\"></td></tr></thead><tbody><tr><th scope=\"row\"><code>lot=true</code></th><td class=\"num\">5</td><td class=\"num\">3</td><td class=\"share\">61.5%</td><td class=\"bar\" aria-hidden=\"true\"><svg width=\"100%\" height=\"6\" focusable=\"false\"><rect class=\"track\" x=\"0\" y=\"2.5\" width=\"100%\" height=\"1\"></rect><rect class=\"fill\" x=\"0\" y=\"0\" width=\"61.5%\" height=\"6\" rx=\"3\"></rect></svg></td></tr><tr><th scope=\"row\"><code>lot=false</code></th><td class=\"num\">2</td><td class=\"num\">2</td><td class=\"share\">24.6%</td><td class=\"bar\" aria-hidden=\"true\"><svg width=\"100%\" height=\"6\" focusable=\"false\"><rect class=\"track\" x=\"0\" y=\"2.5\" width=\"100%\" height=\"1\"></rect><rect class=\"fill\" x=\"0\" y=\"0\" width=\"24.6%\" height=\"6\" rx=\"3\"></rect></svg></td></tr><tr><th scope=\"row\"><code>&lt;b&gt;&quot;&amp;&#39;</code></th><td class=\"num\">1</td><td class=\"num\">1</td><td class=\"share\">12.3%</td><td class=\"bar\" aria-hidden=\"true\"><svg width=\"100%\" height=\"6\" focusable=\"false\"><rect class=\"track\" x=\"0\" y=\"2.5\" width=\"100%\" height=\"1\"></rect><rect class=\"fill\" x=\"0\" y=\"0\" width=\"12.3%\" height=\"6\" rx=\"3\"></rect></svg></td></tr><tr><th scope=\"row\"><code>speedy trial</code></th><td class=\"num\">0.1</td><td class=\"num\">1</td><td class=\"share\">1.2%</td><td class=\"bar\" aria-hidden=\"true\"><svg width=\"100%\" height=\"6\" focusable=\"false\"><rect class=\"track\" x=\"0\" y=\"2.5\" width=\"100%\" height=\"1\"></rect><rect class=\"fill\" x=\"0\" y=\"0\" width=\"1.2%\" height=\"6\" rx=\"3\"></rect></svg></td></tr><tr><th scope=\"row\"><code>maybe</code></th><td class=\"num\">0.02</td><td class=\"num\">1</td><td class=\"share\">0.2%</td><td class=\"bar\" aria-hidden=\"true\"><svg width=\"100%\" height=\"6\" focusable=\"false\"><rect class=\"track\" x=\"0\" y=\"2.5\" width=\"100%\" height=\"1\"></rect><rect class=\"fill\" x=\"0\" y=\"0\" width=\"0.2%\" height=\"6\" rx=\"3\"></rect></svg></td></tr></tbody></table><p class=\"more\"><a href=\"/nap/bip_xyz.activation_method\">4 more values</a></p></section><section class=\"key\"><h3><a href=\"/nap/a%2Fb%20c%3F%23%25\"><code>a/b c?#%</code></a></h3><p class=\"sum\"><span class=\"num\">0.00000001</span> BTC in 1 coin, <span class=\"num\">0%</span> of the UTXO set.</p><table class=\"values\" aria-label=\"Values of a/b c?#%\"><thead><tr><th scope=\"col\">Value</th><th scope=\"col\" class=\"num\">BTC</th><th scope=\"col\" class=\"num\">Coins</th><th scope=\"col\" class=\"share\">Share</th><td class=\"bar\" aria-hidden=\"true\"></td></tr></thead><tbody><tr><th scope=\"row\"><code>one</code></th><td class=\"num\">0.00000001</td><td class=\"num\">1</td><td class=\"share\">100.0%</td><td class=\"bar\" aria-hidden=\"true\"><svg width=\"100%\" height=\"6\" focusable=\"false\"><rect class=\"track\" x=\"0\" y=\"2.5\" width=\"100%\" height=\"1\"></rect><rect class=\"fill\" x=\"0\" y=\"0\" width=\"100.0%\" height=\"6\" rx=\"3\"></rect></svg></td></tr></tbody></table></section><section class=\"key\"><h3><a href=\"/nap/%61%74%74%65%73%74\" data-sveltekit-reload><code>attest</code></a></h3><p class=\"sum\"><span class=\"num\">0</span> BTC in 0 coins, <span class=\"num\">0%</span> of the UTXO set.</p><p class=\"more\">Every coin here withdrew: each signed an empty value.</p></section>"
+		},
+		{
+			"name": "keys left out",
+			"network": "signet",
+			"nap": {
+				"fetched_at": 1795000000,
+				"stale": true,
+				"state": "ready",
+				"report": {
+					"height": 150,
+					"hash": "abababababababababababababababababababababababababababababababab",
+					"utxo_total_sat": 1980000000000000,
+					"digest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+					"attestations": 12,
+					"invalid": 0,
+					"counting": 10,
+					"keys": [
+						{
+							"key": "a/b c?#%",
+							"weight_sat": 1,
+							"outpoints": 1,
+							"coverage_ppm": 0,
+							"withdrawn": {
+								"weight_sat": 0,
+								"outpoints": 0
+							},
+							"values": [
+								{
+									"value": "one",
+									"weight_sat": 1,
+									"outpoints": 1,
+									"share_ppm": 1000000,
+									"coverage_ppm": 0
+								}
+							],
+							"values_left_out": 0
+						}
+					],
+					"keys_left_out": 5
+				}
+			},
+			"peers": null,
+			"slots": {
+				"nap_peers_state": "none",
+				"nap_fresh": "stale",
+				"nap_fetched": "2026-11-18 11:06 UTC",
+				"nap_state": "ready",
+				"nap_height": "150",
+				"nap_held": "12",
+				"nap_counting": "10",
+				"nap_invalid": "0",
+				"nap_keys": "6",
+				"nap_shown": "1",
+				"nap_utxo": "19,800,000"
+			},
+			"rows": "<section class=\"key\"><h3><a href=\"/signet/nap/a%2Fb%20c%3F%23%25\"><code>a/b c?#%</code></a></h3><p class=\"sum\"><span class=\"num\">0.00000001</span> BTC in 1 coin, <span class=\"num\">0%</span> of the UTXO set.</p><table class=\"values\" aria-label=\"Values of a/b c?#%\"><thead><tr><th scope=\"col\">Value</th><th scope=\"col\" class=\"num\">BTC</th><th scope=\"col\" class=\"num\">Coins</th><th scope=\"col\" class=\"share\">Share</th><td class=\"bar\" aria-hidden=\"true\"></td></tr></thead><tbody><tr><th scope=\"row\"><code>one</code></th><td class=\"num\">0.00000001</td><td class=\"num\">1</td><td class=\"share\">100.0%</td><td class=\"bar\" aria-hidden=\"true\"><svg width=\"100%\" height=\"6\" focusable=\"false\"><rect class=\"track\" x=\"0\" y=\"2.5\" width=\"100%\" height=\"1\"></rect><rect class=\"fill\" x=\"0\" y=\"0\" width=\"100.0%\" height=\"6\" rx=\"3\"></rect></svg></td></tr></tbody></table></section><p class=\"more\">5 more keys with less weight are not shown here.</p>"
+		}
+	],
+	"keys": [
+		{
+			"name": "before the node answers",
+			"network": "main",
+			"view": {
+				"name": "bip_xyz.activation_method",
+				"nap": null,
+				"key": null
+			},
+			"slots": {
+				"nk_key": "bip_xyz.activation_method",
+				"nk_json": "/api/v1/main/nap/keys/bip_xyz.activation_method",
+				"nk_state": "none"
+			},
+			"rows": "",
+			"breakdowns": ""
+		},
+		{
+			"name": "a node without the report",
+			"network": "testnet4",
+			"view": {
+				"name": "k",
+				"nap": {
+					"fetched_at": 1795000000,
+					"stale": false,
+					"state": "unsupported",
+					"height": null,
+					"utxo_total_sat": null
+				},
+				"key": null
+			},
+			"slots": {
+				"nk_key": "k",
+				"nk_json": "/api/v1/testnet4/nap/keys/k",
+				"nk_fresh": "live",
+				"nk_fetched": "2026-11-18 11:06 UTC",
+				"nk_state": "unsupported"
+			},
+			"rows": "",
+			"breakdowns": ""
+		},
+		{
+			"name": "a node that does not aggregate",
+			"network": "main",
+			"view": {
+				"name": "k",
+				"nap": {
+					"fetched_at": 1795000000,
+					"stale": false,
+					"state": "off",
+					"height": null,
+					"utxo_total_sat": null
+				},
+				"key": null
+			},
+			"slots": {
+				"nk_key": "k",
+				"nk_json": "/api/v1/main/nap/keys/k",
+				"nk_fresh": "live",
+				"nk_fetched": "2026-11-18 11:06 UTC",
+				"nk_state": "off"
+			},
+			"rows": "",
+			"breakdowns": ""
+		},
+		{
+			"name": "a key the report does not have",
+			"network": "signet",
+			"view": {
+				"name": "a/b <c>",
+				"nap": {
+					"fetched_at": 1795000000,
+					"stale": true,
+					"state": "ready",
+					"height": 150,
+					"utxo_total_sat": 1980000000000000
+				},
+				"key": null
+			},
+			"slots": {
+				"nk_key": "a/b <c>",
+				"nk_json": "/api/v1/signet/nap/keys/a%2Fb%20%3Cc%3E",
+				"nk_fresh": "stale",
+				"nk_fetched": "2026-11-18 11:06 UTC",
+				"nk_height": "150",
+				"nk_state": "unknown"
+			},
+			"rows": "",
+			"breakdowns": ""
+		},
+		{
+			"name": "a key",
+			"network": "main",
+			"view": {
+				"name": "bip_xyz.activation_method",
+				"nap": {
+					"fetched_at": 1795000000,
+					"stale": false,
+					"state": "ready",
+					"height": 150,
+					"utxo_total_sat": 1980000000000000
+				},
+				"key": {
+					"key": "bip_xyz.activation_method",
+					"weight_sat": 812345678,
+					"outpoints": 9,
+					"coverage_ppm": 410,
+					"withdrawn": {
+						"weight_sat": 2000000,
+						"outpoints": 1
+					},
+					"values": [
+						{
+							"value": "lot=true",
+							"weight_sat": 500000000,
+							"outpoints": 3,
+							"share_ppm": 615497,
+							"coverage_ppm": 252,
+							"breakdowns": {
+								"value_tiers": [
+									{
+										"label": "<0.01",
+										"weight_sat": 0,
+										"outpoints": 0
+									},
+									{
+										"label": "0.01-1",
+										"weight_sat": 125000000,
+										"outpoints": 2
+									},
+									{
+										"label": "1-100",
+										"weight_sat": 375000000,
+										"outpoints": 1
+									},
+									{
+										"label": ">=100",
+										"weight_sat": 0,
+										"outpoints": 0
+									}
+								],
+								"anchor_age": [
+									{
+										"label": "<2016",
+										"weight_sat": 500000000,
+										"outpoints": 3
+									},
+									{
+										"label": "<13104",
+										"weight_sat": 0,
+										"outpoints": 0
+									},
+									{
+										"label": "<26208",
+										"weight_sat": 0,
+										"outpoints": 0
+									}
+								],
+								"coin_age": [
+									{
+										"label": "<13104",
+										"weight_sat": 0,
+										"outpoints": 0
+									},
+									{
+										"label": "<52416",
+										"weight_sat": 500000000,
+										"outpoints": 3
+									},
+									{
+										"label": "<104832",
+										"weight_sat": 0,
+										"outpoints": 0
+									},
+									{
+										"label": "<262080",
+										"weight_sat": 0,
+										"outpoints": 0
+									},
+									{
+										"label": ">=262080",
+										"weight_sat": 0,
+										"outpoints": 0
+									}
+								],
+								"script_types": [
+									{
+										"label": "p2pkh",
+										"weight_sat": 0,
+										"outpoints": 0
+									},
+									{
+										"label": "p2sh",
+										"weight_sat": 0,
+										"outpoints": 0
+									},
+									{
+										"label": "p2wpkh",
+										"weight_sat": 500000000,
+										"outpoints": 3
+									},
+									{
+										"label": "p2wsh",
+										"weight_sat": 0,
+										"outpoints": 0
+									},
+									{
+										"label": "p2tr",
+										"weight_sat": 0,
+										"outpoints": 0
+									},
+									{
+										"label": "other",
+										"weight_sat": 0,
+										"outpoints": 0
+									}
+								],
+								"concentration": {
+									"top10_ppm": 1000000,
+									"top100_ppm": 1000000
+								}
+							}
+						},
+						{
+							"value": "lot=false",
+							"weight_sat": 200000000,
+							"outpoints": 2,
+							"share_ppm": 246199,
+							"coverage_ppm": 101,
+							"breakdowns": {
+								"value_tiers": [
+									{
+										"label": "<0.01",
+										"weight_sat": 0,
+										"outpoints": 0
+									},
+									{
+										"label": "0.01-1",
+										"weight_sat": 50000000,
+										"outpoints": 1
+									},
+									{
+										"label": "1-100",
+										"weight_sat": 150000000,
+										"outpoints": 1
+									},
+									{
+										"label": ">=100",
+										"weight_sat": 0,
+										"outpoints": 0
+									}
+								],
+								"anchor_age": [
+									{
+										"label": "<2016",
+										"weight_sat": 200000000,
+										"outpoints": 2
+									},
+									{
+										"label": "<13104",
+										"weight_sat": 0,
+										"outpoints": 0
+									},
+									{
+										"label": "<26208",
+										"weight_sat": 0,
+										"outpoints": 0
+									}
+								],
+								"coin_age": [
+									{
+										"label": "<13104",
+										"weight_sat": 0,
+										"outpoints": 0
+									},
+									{
+										"label": "<52416",
+										"weight_sat": 200000000,
+										"outpoints": 2
+									},
+									{
+										"label": "<104832",
+										"weight_sat": 0,
+										"outpoints": 0
+									},
+									{
+										"label": "<262080",
+										"weight_sat": 0,
+										"outpoints": 0
+									},
+									{
+										"label": ">=262080",
+										"weight_sat": 0,
+										"outpoints": 0
+									}
+								],
+								"script_types": [
+									{
+										"label": "p2pkh",
+										"weight_sat": 0,
+										"outpoints": 0
+									},
+									{
+										"label": "p2sh",
+										"weight_sat": 0,
+										"outpoints": 0
+									},
+									{
+										"label": "p2wpkh",
+										"weight_sat": 200000000,
+										"outpoints": 2
+									},
+									{
+										"label": "p2wsh",
+										"weight_sat": 0,
+										"outpoints": 0
+									},
+									{
+										"label": "p2tr",
+										"weight_sat": 0,
+										"outpoints": 0
+									},
+									{
+										"label": "other",
+										"weight_sat": 0,
+										"outpoints": 0
+									}
+								],
+								"concentration": {
+									"top10_ppm": 1000000,
+									"top100_ppm": 1000000
+								}
+							}
+						},
+						{
+							"value": "<b>\"&'",
+							"weight_sat": 100000000,
+							"outpoints": 1,
+							"share_ppm": 123099,
+							"coverage_ppm": 50,
+							"breakdowns": {
+								"value_tiers": [
+									{
+										"label": "<0.01",
+										"weight_sat": 0,
+										"outpoints": 0
+									},
+									{
+										"label": "0.01-1",
+										"weight_sat": 25000000,
+										"outpoints": 0
+									},
+									{
+										"label": "1-100",
+										"weight_sat": 75000000,
+										"outpoints": 1
+									},
+									{
+										"label": ">=100",
+										"weight_sat": 0,
+										"outpoints": 0
+									}
+								],
+								"anchor_age": [
+									{
+										"label": "<2016",
+										"weight_sat": 100000000,
+										"outpoints": 1
+									},
+									{
+										"label": "<13104",
+										"weight_sat": 0,
+										"outpoints": 0
+									},
+									{
+										"label": "<26208",
+										"weight_sat": 0,
+										"outpoints": 0
+									}
+								],
+								"coin_age": [
+									{
+										"label": "<13104",
+										"weight_sat": 0,
+										"outpoints": 0
+									},
+									{
+										"label": "<52416",
+										"weight_sat": 100000000,
+										"outpoints": 1
+									},
+									{
+										"label": "<104832",
+										"weight_sat": 0,
+										"outpoints": 0
+									},
+									{
+										"label": "<262080",
+										"weight_sat": 0,
+										"outpoints": 0
+									},
+									{
+										"label": ">=262080",
+										"weight_sat": 0,
+										"outpoints": 0
+									}
+								],
+								"script_types": [
+									{
+										"label": "p2pkh",
+										"weight_sat": 0,
+										"outpoints": 0
+									},
+									{
+										"label": "p2sh",
+										"weight_sat": 0,
+										"outpoints": 0
+									},
+									{
+										"label": "p2wpkh",
+										"weight_sat": 100000000,
+										"outpoints": 1
+									},
+									{
+										"label": "p2wsh",
+										"weight_sat": 0,
+										"outpoints": 0
+									},
+									{
+										"label": "p2tr",
+										"weight_sat": 0,
+										"outpoints": 0
+									},
+									{
+										"label": "other",
+										"weight_sat": 0,
+										"outpoints": 0
+									}
+								],
+								"concentration": {
+									"top10_ppm": 1000000,
+									"top100_ppm": 1000000
+								}
+							}
+						},
+						{
+							"value": "speedy trial",
+							"weight_sat": 10000000,
+							"outpoints": 1,
+							"share_ppm": 12309,
+							"coverage_ppm": 5,
+							"breakdowns": {
+								"value_tiers": [
+									{
+										"label": "<0.01",
+										"weight_sat": 0,
+										"outpoints": 0
+									},
+									{
+										"label": "0.01-1",
+										"weight_sat": 2500000,
+										"outpoints": 0
+									},
+									{
+										"label": "1-100",
+										"weight_sat": 7500000,
+										"outpoints": 1
+									},
+									{
+										"label": ">=100",
+										"weight_sat": 0,
+										"outpoints": 0
+									}
+								],
+								"anchor_age": [
+									{
+										"label": "<2016",
+										"weight_sat": 10000000,
+										"outpoints": 1
+									},
+									{
+										"label": "<13104",
+										"weight_sat": 0,
+										"outpoints": 0
+									},
+									{
+										"label": "<26208",
+										"weight_sat": 0,
+										"outpoints": 0
+									}
+								],
+								"coin_age": [
+									{
+										"label": "<13104",
+										"weight_sat": 0,
+										"outpoints": 0
+									},
+									{
+										"label": "<52416",
+										"weight_sat": 10000000,
+										"outpoints": 1
+									},
+									{
+										"label": "<104832",
+										"weight_sat": 0,
+										"outpoints": 0
+									},
+									{
+										"label": "<262080",
+										"weight_sat": 0,
+										"outpoints": 0
+									},
+									{
+										"label": ">=262080",
+										"weight_sat": 0,
+										"outpoints": 0
+									}
+								],
+								"script_types": [
+									{
+										"label": "p2pkh",
+										"weight_sat": 0,
+										"outpoints": 0
+									},
+									{
+										"label": "p2sh",
+										"weight_sat": 0,
+										"outpoints": 0
+									},
+									{
+										"label": "p2wpkh",
+										"weight_sat": 10000000,
+										"outpoints": 1
+									},
+									{
+										"label": "p2wsh",
+										"weight_sat": 0,
+										"outpoints": 0
+									},
+									{
+										"label": "p2tr",
+										"weight_sat": 0,
+										"outpoints": 0
+									},
+									{
+										"label": "other",
+										"weight_sat": 0,
+										"outpoints": 0
+									}
+								],
+								"concentration": {
+									"top10_ppm": 1000000,
+									"top100_ppm": 1000000
+								}
+							}
+						},
+						{
+							"value": "maybe",
+							"weight_sat": 2000000,
+							"outpoints": 1,
+							"share_ppm": 2461,
+							"coverage_ppm": 1,
+							"breakdowns": {
+								"value_tiers": [
+									{
+										"label": "<0.01",
+										"weight_sat": 0,
+										"outpoints": 0
+									},
+									{
+										"label": "0.01-1",
+										"weight_sat": 500000,
+										"outpoints": 0
+									},
+									{
+										"label": "1-100",
+										"weight_sat": 1500000,
+										"outpoints": 1
+									},
+									{
+										"label": ">=100",
+										"weight_sat": 0,
+										"outpoints": 0
+									}
+								],
+								"anchor_age": [
+									{
+										"label": "<2016",
+										"weight_sat": 2000000,
+										"outpoints": 1
+									},
+									{
+										"label": "<13104",
+										"weight_sat": 0,
+										"outpoints": 0
+									},
+									{
+										"label": "<26208",
+										"weight_sat": 0,
+										"outpoints": 0
+									}
+								],
+								"coin_age": [
+									{
+										"label": "<13104",
+										"weight_sat": 0,
+										"outpoints": 0
+									},
+									{
+										"label": "<52416",
+										"weight_sat": 2000000,
+										"outpoints": 1
+									},
+									{
+										"label": "<104832",
+										"weight_sat": 0,
+										"outpoints": 0
+									},
+									{
+										"label": "<262080",
+										"weight_sat": 0,
+										"outpoints": 0
+									},
+									{
+										"label": ">=262080",
+										"weight_sat": 0,
+										"outpoints": 0
+									}
+								],
+								"script_types": [
+									{
+										"label": "p2pkh",
+										"weight_sat": 0,
+										"outpoints": 0
+									},
+									{
+										"label": "p2sh",
+										"weight_sat": 0,
+										"outpoints": 0
+									},
+									{
+										"label": "p2wpkh",
+										"weight_sat": 2000000,
+										"outpoints": 1
+									},
+									{
+										"label": "p2wsh",
+										"weight_sat": 0,
+										"outpoints": 0
+									},
+									{
+										"label": "p2tr",
+										"weight_sat": 0,
+										"outpoints": 0
+									},
+									{
+										"label": "other",
+										"weight_sat": 0,
+										"outpoints": 0
+									}
+								],
+								"concentration": {
+									"top10_ppm": 1000000,
+									"top100_ppm": 1000000
+								}
+							}
+						},
+						{
+							"value": "x",
+							"weight_sat": 345678,
+							"outpoints": 1,
+							"share_ppm": 425,
+							"coverage_ppm": 0,
+							"breakdowns": {
+								"value_tiers": [
+									{
+										"label": "<0.01",
+										"weight_sat": 0,
+										"outpoints": 0
+									},
+									{
+										"label": "0.01-1",
+										"weight_sat": 86419,
+										"outpoints": 0
+									},
+									{
+										"label": "1-100",
+										"weight_sat": 259259,
+										"outpoints": 1
+									},
+									{
+										"label": ">=100",
+										"weight_sat": 0,
+										"outpoints": 0
+									}
+								],
+								"anchor_age": [
+									{
+										"label": "<2016",
+										"weight_sat": 345678,
+										"outpoints": 1
+									},
+									{
+										"label": "<13104",
+										"weight_sat": 0,
+										"outpoints": 0
+									},
+									{
+										"label": "<26208",
+										"weight_sat": 0,
+										"outpoints": 0
+									}
+								],
+								"coin_age": [
+									{
+										"label": "<13104",
+										"weight_sat": 0,
+										"outpoints": 0
+									},
+									{
+										"label": "<52416",
+										"weight_sat": 345678,
+										"outpoints": 1
+									},
+									{
+										"label": "<104832",
+										"weight_sat": 0,
+										"outpoints": 0
+									},
+									{
+										"label": "<262080",
+										"weight_sat": 0,
+										"outpoints": 0
+									},
+									{
+										"label": ">=262080",
+										"weight_sat": 0,
+										"outpoints": 0
+									}
+								],
+								"script_types": [
+									{
+										"label": "p2pkh",
+										"weight_sat": 0,
+										"outpoints": 0
+									},
+									{
+										"label": "p2sh",
+										"weight_sat": 0,
+										"outpoints": 0
+									},
+									{
+										"label": "p2wpkh",
+										"weight_sat": 345678,
+										"outpoints": 1
+									},
+									{
+										"label": "p2wsh",
+										"weight_sat": 0,
+										"outpoints": 0
+									},
+									{
+										"label": "p2tr",
+										"weight_sat": 0,
+										"outpoints": 0
+									},
+									{
+										"label": "other",
+										"weight_sat": 0,
+										"outpoints": 0
+									}
+								],
+								"concentration": {
+									"top10_ppm": 1000000,
+									"top100_ppm": 1000000
+								}
+							}
+						},
+						{
+							"value": "y",
+							"weight_sat": 0,
+							"outpoints": 0,
+							"share_ppm": 0,
+							"coverage_ppm": 0,
+							"breakdowns": {
+								"value_tiers": [
+									{
+										"label": "<0.01",
+										"weight_sat": 0,
+										"outpoints": 0
+									},
+									{
+										"label": "0.01-1",
+										"weight_sat": 0,
+										"outpoints": 0
+									},
+									{
+										"label": "1-100",
+										"weight_sat": 0,
+										"outpoints": 0
+									},
+									{
+										"label": ">=100",
+										"weight_sat": 0,
+										"outpoints": 0
+									}
+								],
+								"anchor_age": [
+									{
+										"label": "<2016",
+										"weight_sat": 0,
+										"outpoints": 0
+									},
+									{
+										"label": "<13104",
+										"weight_sat": 0,
+										"outpoints": 0
+									},
+									{
+										"label": "<26208",
+										"weight_sat": 0,
+										"outpoints": 0
+									}
+								],
+								"coin_age": [
+									{
+										"label": "<13104",
+										"weight_sat": 0,
+										"outpoints": 0
+									},
+									{
+										"label": "<52416",
+										"weight_sat": 0,
+										"outpoints": 0
+									},
+									{
+										"label": "<104832",
+										"weight_sat": 0,
+										"outpoints": 0
+									},
+									{
+										"label": "<262080",
+										"weight_sat": 0,
+										"outpoints": 0
+									},
+									{
+										"label": ">=262080",
+										"weight_sat": 0,
+										"outpoints": 0
+									}
+								],
+								"script_types": [
+									{
+										"label": "p2pkh",
+										"weight_sat": 0,
+										"outpoints": 0
+									},
+									{
+										"label": "p2sh",
+										"weight_sat": 0,
+										"outpoints": 0
+									},
+									{
+										"label": "p2wpkh",
+										"weight_sat": 0,
+										"outpoints": 0
+									},
+									{
+										"label": "p2wsh",
+										"weight_sat": 0,
+										"outpoints": 0
+									},
+									{
+										"label": "p2tr",
+										"weight_sat": 0,
+										"outpoints": 0
+									},
+									{
+										"label": "other",
+										"weight_sat": 0,
+										"outpoints": 0
+									}
+								],
+								"concentration": {
+									"top10_ppm": 1000000,
+									"top100_ppm": 1000000
+								}
+							}
+						}
+					],
+					"values_left_out": 2
+				}
+			},
+			"slots": {
+				"nk_key": "bip_xyz.activation_method",
+				"nk_json": "/api/v1/main/nap/keys/bip_xyz.activation_method",
+				"nk_fresh": "live",
+				"nk_fetched": "2026-11-18 11:06 UTC",
+				"nk_height": "150",
+				"nk_state": "ready",
+				"nk_weight": "8.12345678",
+				"nk_outpoints": "9",
+				"nk_coverage": "0.041%",
+				"nk_wd_weight": "0.02",
+				"nk_wd_outpoints": "1",
+				"nk_values": "9",
+				"nk_shown": "7"
+			},
+			"rows": "<tr><th scope=\"row\"><a href=\"#value-1\"><code>lot=true</code></a></th><td class=\"num\">5</td><td class=\"num\">3</td><td class=\"share\">61.5%</td><td class=\"share\">0.0252%</td><td class=\"share\">100.0%</td><td class=\"share\">100.0%</td></tr><tr><th scope=\"row\"><a href=\"#value-2\"><code>lot=false</code></a></th><td class=\"num\">2</td><td class=\"num\">2</td><td class=\"share\">24.6%</td><td class=\"share\">0.0101%</td><td class=\"share\">100.0%</td><td class=\"share\">100.0%</td></tr><tr><th scope=\"row\"><a href=\"#value-3\"><code>&lt;b&gt;&quot;&amp;&#39;</code></a></th><td class=\"num\">1</td><td class=\"num\">1</td><td class=\"share\">12.3%</td><td class=\"share\">0.005%</td><td class=\"share\">100.0%</td><td class=\"share\">100.0%</td></tr><tr><th scope=\"row\"><a href=\"#value-4\"><code>speedy trial</code></a></th><td class=\"num\">0.1</td><td class=\"num\">1</td><td class=\"share\">1.2%</td><td class=\"share\">0.0005%</td><td class=\"share\">100.0%</td><td class=\"share\">100.0%</td></tr><tr><th scope=\"row\"><a href=\"#value-5\"><code>maybe</code></a></th><td class=\"num\">0.02</td><td class=\"num\">1</td><td class=\"share\">0.2%</td><td class=\"share\">0.0001%</td><td class=\"share\">100.0%</td><td class=\"share\">100.0%</td></tr><tr><th scope=\"row\"><a href=\"#value-6\"><code>x</code></a></th><td class=\"num\">0.00345678</td><td class=\"num\">1</td><td class=\"share\">&lt;0.1%</td><td class=\"share\">0%</td><td class=\"share\">100.0%</td><td class=\"share\">100.0%</td></tr><tr><th scope=\"row\"><a href=\"#value-7\"><code>y</code></a></th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td><td class=\"share\">0%</td><td class=\"share\">100.0%</td><td class=\"share\">100.0%</td></tr>",
+			"breakdowns": "<section class=\"value\" id=\"value-1\" aria-labelledby=\"value-1-h\"><h3 id=\"value-1-h\"><code>lot=true</code></h3><p class=\"sum\"><span class=\"num\">5</span> BTC in 3 coins.</p><div class=\"tables\"><table class=\"bd\"><thead><tr><th scope=\"col\">Coin value</th><th scope=\"col\" class=\"num\">BTC</th><th scope=\"col\" class=\"num\">Coins</th><th scope=\"col\" class=\"share\">Share</th></tr></thead><tbody><tr class=\"empty\"><th scope=\"row\">Under 0.01 BTC</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr><tr><th scope=\"row\">0.01 to 1 BTC</th><td class=\"num\">1.25</td><td class=\"num\">2</td><td class=\"share\">25.0%</td></tr><tr><th scope=\"row\">1 to 100 BTC</th><td class=\"num\">3.75</td><td class=\"num\">1</td><td class=\"share\">75.0%</td></tr><tr class=\"empty\"><th scope=\"row\">100 BTC or more</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr></tbody></table><table class=\"bd\"><thead><tr><th scope=\"col\">Anchor age</th><th scope=\"col\" class=\"num\">BTC</th><th scope=\"col\" class=\"num\">Coins</th><th scope=\"col\" class=\"share\">Share</th></tr></thead><tbody><tr><th scope=\"row\">Under 2,016 blocks</th><td class=\"num\">5</td><td class=\"num\">3</td><td class=\"share\">100.0%</td></tr><tr class=\"empty\"><th scope=\"row\">Under 13,104 blocks</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr><tr class=\"empty\"><th scope=\"row\">Under 26,208 blocks</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr></tbody></table><table class=\"bd\"><thead><tr><th scope=\"col\">Coin age</th><th scope=\"col\" class=\"num\">BTC</th><th scope=\"col\" class=\"num\">Coins</th><th scope=\"col\" class=\"share\">Share</th></tr></thead><tbody><tr class=\"empty\"><th scope=\"row\">Under 13,104 blocks</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr><tr><th scope=\"row\">Under 52,416 blocks</th><td class=\"num\">5</td><td class=\"num\">3</td><td class=\"share\">100.0%</td></tr><tr class=\"empty\"><th scope=\"row\">Under 104,832 blocks</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr><tr class=\"empty\"><th scope=\"row\">Under 262,080 blocks</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr><tr class=\"empty\"><th scope=\"row\">262,080 blocks or more</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr></tbody></table><table class=\"bd\"><thead><tr><th scope=\"col\">Script type</th><th scope=\"col\" class=\"num\">BTC</th><th scope=\"col\" class=\"num\">Coins</th><th scope=\"col\" class=\"share\">Share</th></tr></thead><tbody><tr class=\"empty\"><th scope=\"row\">P2PKH</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr><tr class=\"empty\"><th scope=\"row\">P2SH</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr><tr><th scope=\"row\">P2WPKH</th><td class=\"num\">5</td><td class=\"num\">3</td><td class=\"share\">100.0%</td></tr><tr class=\"empty\"><th scope=\"row\">P2WSH</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr><tr class=\"empty\"><th scope=\"row\">P2TR</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr><tr class=\"empty\"><th scope=\"row\">Other</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr></tbody></table></div></section><section class=\"value\" id=\"value-2\" aria-labelledby=\"value-2-h\"><h3 id=\"value-2-h\"><code>lot=false</code></h3><p class=\"sum\"><span class=\"num\">2</span> BTC in 2 coins.</p><div class=\"tables\"><table class=\"bd\"><thead><tr><th scope=\"col\">Coin value</th><th scope=\"col\" class=\"num\">BTC</th><th scope=\"col\" class=\"num\">Coins</th><th scope=\"col\" class=\"share\">Share</th></tr></thead><tbody><tr class=\"empty\"><th scope=\"row\">Under 0.01 BTC</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr><tr><th scope=\"row\">0.01 to 1 BTC</th><td class=\"num\">0.5</td><td class=\"num\">1</td><td class=\"share\">25.0%</td></tr><tr><th scope=\"row\">1 to 100 BTC</th><td class=\"num\">1.5</td><td class=\"num\">1</td><td class=\"share\">75.0%</td></tr><tr class=\"empty\"><th scope=\"row\">100 BTC or more</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr></tbody></table><table class=\"bd\"><thead><tr><th scope=\"col\">Anchor age</th><th scope=\"col\" class=\"num\">BTC</th><th scope=\"col\" class=\"num\">Coins</th><th scope=\"col\" class=\"share\">Share</th></tr></thead><tbody><tr><th scope=\"row\">Under 2,016 blocks</th><td class=\"num\">2</td><td class=\"num\">2</td><td class=\"share\">100.0%</td></tr><tr class=\"empty\"><th scope=\"row\">Under 13,104 blocks</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr><tr class=\"empty\"><th scope=\"row\">Under 26,208 blocks</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr></tbody></table><table class=\"bd\"><thead><tr><th scope=\"col\">Coin age</th><th scope=\"col\" class=\"num\">BTC</th><th scope=\"col\" class=\"num\">Coins</th><th scope=\"col\" class=\"share\">Share</th></tr></thead><tbody><tr class=\"empty\"><th scope=\"row\">Under 13,104 blocks</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr><tr><th scope=\"row\">Under 52,416 blocks</th><td class=\"num\">2</td><td class=\"num\">2</td><td class=\"share\">100.0%</td></tr><tr class=\"empty\"><th scope=\"row\">Under 104,832 blocks</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr><tr class=\"empty\"><th scope=\"row\">Under 262,080 blocks</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr><tr class=\"empty\"><th scope=\"row\">262,080 blocks or more</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr></tbody></table><table class=\"bd\"><thead><tr><th scope=\"col\">Script type</th><th scope=\"col\" class=\"num\">BTC</th><th scope=\"col\" class=\"num\">Coins</th><th scope=\"col\" class=\"share\">Share</th></tr></thead><tbody><tr class=\"empty\"><th scope=\"row\">P2PKH</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr><tr class=\"empty\"><th scope=\"row\">P2SH</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr><tr><th scope=\"row\">P2WPKH</th><td class=\"num\">2</td><td class=\"num\">2</td><td class=\"share\">100.0%</td></tr><tr class=\"empty\"><th scope=\"row\">P2WSH</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr><tr class=\"empty\"><th scope=\"row\">P2TR</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr><tr class=\"empty\"><th scope=\"row\">Other</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr></tbody></table></div></section><section class=\"value\" id=\"value-3\" aria-labelledby=\"value-3-h\"><h3 id=\"value-3-h\"><code>&lt;b&gt;&quot;&amp;&#39;</code></h3><p class=\"sum\"><span class=\"num\">1</span> BTC in 1 coin.</p><div class=\"tables\"><table class=\"bd\"><thead><tr><th scope=\"col\">Coin value</th><th scope=\"col\" class=\"num\">BTC</th><th scope=\"col\" class=\"num\">Coins</th><th scope=\"col\" class=\"share\">Share</th></tr></thead><tbody><tr class=\"empty\"><th scope=\"row\">Under 0.01 BTC</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr><tr class=\"empty\"><th scope=\"row\">0.01 to 1 BTC</th><td class=\"num\">0.25</td><td class=\"num\">0</td><td class=\"share\">25.0%</td></tr><tr><th scope=\"row\">1 to 100 BTC</th><td class=\"num\">0.75</td><td class=\"num\">1</td><td class=\"share\">75.0%</td></tr><tr class=\"empty\"><th scope=\"row\">100 BTC or more</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr></tbody></table><table class=\"bd\"><thead><tr><th scope=\"col\">Anchor age</th><th scope=\"col\" class=\"num\">BTC</th><th scope=\"col\" class=\"num\">Coins</th><th scope=\"col\" class=\"share\">Share</th></tr></thead><tbody><tr><th scope=\"row\">Under 2,016 blocks</th><td class=\"num\">1</td><td class=\"num\">1</td><td class=\"share\">100.0%</td></tr><tr class=\"empty\"><th scope=\"row\">Under 13,104 blocks</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr><tr class=\"empty\"><th scope=\"row\">Under 26,208 blocks</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr></tbody></table><table class=\"bd\"><thead><tr><th scope=\"col\">Coin age</th><th scope=\"col\" class=\"num\">BTC</th><th scope=\"col\" class=\"num\">Coins</th><th scope=\"col\" class=\"share\">Share</th></tr></thead><tbody><tr class=\"empty\"><th scope=\"row\">Under 13,104 blocks</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr><tr><th scope=\"row\">Under 52,416 blocks</th><td class=\"num\">1</td><td class=\"num\">1</td><td class=\"share\">100.0%</td></tr><tr class=\"empty\"><th scope=\"row\">Under 104,832 blocks</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr><tr class=\"empty\"><th scope=\"row\">Under 262,080 blocks</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr><tr class=\"empty\"><th scope=\"row\">262,080 blocks or more</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr></tbody></table><table class=\"bd\"><thead><tr><th scope=\"col\">Script type</th><th scope=\"col\" class=\"num\">BTC</th><th scope=\"col\" class=\"num\">Coins</th><th scope=\"col\" class=\"share\">Share</th></tr></thead><tbody><tr class=\"empty\"><th scope=\"row\">P2PKH</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr><tr class=\"empty\"><th scope=\"row\">P2SH</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr><tr><th scope=\"row\">P2WPKH</th><td class=\"num\">1</td><td class=\"num\">1</td><td class=\"share\">100.0%</td></tr><tr class=\"empty\"><th scope=\"row\">P2WSH</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr><tr class=\"empty\"><th scope=\"row\">P2TR</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr><tr class=\"empty\"><th scope=\"row\">Other</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr></tbody></table></div></section><section class=\"value\" id=\"value-4\" aria-labelledby=\"value-4-h\"><h3 id=\"value-4-h\"><code>speedy trial</code></h3><p class=\"sum\"><span class=\"num\">0.1</span> BTC in 1 coin.</p><div class=\"tables\"><table class=\"bd\"><thead><tr><th scope=\"col\">Coin value</th><th scope=\"col\" class=\"num\">BTC</th><th scope=\"col\" class=\"num\">Coins</th><th scope=\"col\" class=\"share\">Share</th></tr></thead><tbody><tr class=\"empty\"><th scope=\"row\">Under 0.01 BTC</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr><tr class=\"empty\"><th scope=\"row\">0.01 to 1 BTC</th><td class=\"num\">0.025</td><td class=\"num\">0</td><td class=\"share\">25.0%</td></tr><tr><th scope=\"row\">1 to 100 BTC</th><td class=\"num\">0.075</td><td class=\"num\">1</td><td class=\"share\">75.0%</td></tr><tr class=\"empty\"><th scope=\"row\">100 BTC or more</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr></tbody></table><table class=\"bd\"><thead><tr><th scope=\"col\">Anchor age</th><th scope=\"col\" class=\"num\">BTC</th><th scope=\"col\" class=\"num\">Coins</th><th scope=\"col\" class=\"share\">Share</th></tr></thead><tbody><tr><th scope=\"row\">Under 2,016 blocks</th><td class=\"num\">0.1</td><td class=\"num\">1</td><td class=\"share\">100.0%</td></tr><tr class=\"empty\"><th scope=\"row\">Under 13,104 blocks</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr><tr class=\"empty\"><th scope=\"row\">Under 26,208 blocks</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr></tbody></table><table class=\"bd\"><thead><tr><th scope=\"col\">Coin age</th><th scope=\"col\" class=\"num\">BTC</th><th scope=\"col\" class=\"num\">Coins</th><th scope=\"col\" class=\"share\">Share</th></tr></thead><tbody><tr class=\"empty\"><th scope=\"row\">Under 13,104 blocks</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr><tr><th scope=\"row\">Under 52,416 blocks</th><td class=\"num\">0.1</td><td class=\"num\">1</td><td class=\"share\">100.0%</td></tr><tr class=\"empty\"><th scope=\"row\">Under 104,832 blocks</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr><tr class=\"empty\"><th scope=\"row\">Under 262,080 blocks</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr><tr class=\"empty\"><th scope=\"row\">262,080 blocks or more</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr></tbody></table><table class=\"bd\"><thead><tr><th scope=\"col\">Script type</th><th scope=\"col\" class=\"num\">BTC</th><th scope=\"col\" class=\"num\">Coins</th><th scope=\"col\" class=\"share\">Share</th></tr></thead><tbody><tr class=\"empty\"><th scope=\"row\">P2PKH</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr><tr class=\"empty\"><th scope=\"row\">P2SH</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr><tr><th scope=\"row\">P2WPKH</th><td class=\"num\">0.1</td><td class=\"num\">1</td><td class=\"share\">100.0%</td></tr><tr class=\"empty\"><th scope=\"row\">P2WSH</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr><tr class=\"empty\"><th scope=\"row\">P2TR</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr><tr class=\"empty\"><th scope=\"row\">Other</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr></tbody></table></div></section><section class=\"value\" id=\"value-5\" aria-labelledby=\"value-5-h\"><h3 id=\"value-5-h\"><code>maybe</code></h3><p class=\"sum\"><span class=\"num\">0.02</span> BTC in 1 coin.</p><div class=\"tables\"><table class=\"bd\"><thead><tr><th scope=\"col\">Coin value</th><th scope=\"col\" class=\"num\">BTC</th><th scope=\"col\" class=\"num\">Coins</th><th scope=\"col\" class=\"share\">Share</th></tr></thead><tbody><tr class=\"empty\"><th scope=\"row\">Under 0.01 BTC</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr><tr class=\"empty\"><th scope=\"row\">0.01 to 1 BTC</th><td class=\"num\">0.005</td><td class=\"num\">0</td><td class=\"share\">25.0%</td></tr><tr><th scope=\"row\">1 to 100 BTC</th><td class=\"num\">0.015</td><td class=\"num\">1</td><td class=\"share\">75.0%</td></tr><tr class=\"empty\"><th scope=\"row\">100 BTC or more</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr></tbody></table><table class=\"bd\"><thead><tr><th scope=\"col\">Anchor age</th><th scope=\"col\" class=\"num\">BTC</th><th scope=\"col\" class=\"num\">Coins</th><th scope=\"col\" class=\"share\">Share</th></tr></thead><tbody><tr><th scope=\"row\">Under 2,016 blocks</th><td class=\"num\">0.02</td><td class=\"num\">1</td><td class=\"share\">100.0%</td></tr><tr class=\"empty\"><th scope=\"row\">Under 13,104 blocks</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr><tr class=\"empty\"><th scope=\"row\">Under 26,208 blocks</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr></tbody></table><table class=\"bd\"><thead><tr><th scope=\"col\">Coin age</th><th scope=\"col\" class=\"num\">BTC</th><th scope=\"col\" class=\"num\">Coins</th><th scope=\"col\" class=\"share\">Share</th></tr></thead><tbody><tr class=\"empty\"><th scope=\"row\">Under 13,104 blocks</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr><tr><th scope=\"row\">Under 52,416 blocks</th><td class=\"num\">0.02</td><td class=\"num\">1</td><td class=\"share\">100.0%</td></tr><tr class=\"empty\"><th scope=\"row\">Under 104,832 blocks</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr><tr class=\"empty\"><th scope=\"row\">Under 262,080 blocks</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr><tr class=\"empty\"><th scope=\"row\">262,080 blocks or more</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr></tbody></table><table class=\"bd\"><thead><tr><th scope=\"col\">Script type</th><th scope=\"col\" class=\"num\">BTC</th><th scope=\"col\" class=\"num\">Coins</th><th scope=\"col\" class=\"share\">Share</th></tr></thead><tbody><tr class=\"empty\"><th scope=\"row\">P2PKH</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr><tr class=\"empty\"><th scope=\"row\">P2SH</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr><tr><th scope=\"row\">P2WPKH</th><td class=\"num\">0.02</td><td class=\"num\">1</td><td class=\"share\">100.0%</td></tr><tr class=\"empty\"><th scope=\"row\">P2WSH</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr><tr class=\"empty\"><th scope=\"row\">P2TR</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr><tr class=\"empty\"><th scope=\"row\">Other</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr></tbody></table></div></section><section class=\"value\" id=\"value-6\" aria-labelledby=\"value-6-h\"><h3 id=\"value-6-h\"><code>x</code></h3><p class=\"sum\"><span class=\"num\">0.00345678</span> BTC in 1 coin.</p><div class=\"tables\"><table class=\"bd\"><thead><tr><th scope=\"col\">Coin value</th><th scope=\"col\" class=\"num\">BTC</th><th scope=\"col\" class=\"num\">Coins</th><th scope=\"col\" class=\"share\">Share</th></tr></thead><tbody><tr class=\"empty\"><th scope=\"row\">Under 0.01 BTC</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr><tr class=\"empty\"><th scope=\"row\">0.01 to 1 BTC</th><td class=\"num\">0.00086419</td><td class=\"num\">0</td><td class=\"share\">25.0%</td></tr><tr><th scope=\"row\">1 to 100 BTC</th><td class=\"num\">0.00259259</td><td class=\"num\">1</td><td class=\"share\">75.0%</td></tr><tr class=\"empty\"><th scope=\"row\">100 BTC or more</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr></tbody></table><table class=\"bd\"><thead><tr><th scope=\"col\">Anchor age</th><th scope=\"col\" class=\"num\">BTC</th><th scope=\"col\" class=\"num\">Coins</th><th scope=\"col\" class=\"share\">Share</th></tr></thead><tbody><tr><th scope=\"row\">Under 2,016 blocks</th><td class=\"num\">0.00345678</td><td class=\"num\">1</td><td class=\"share\">100.0%</td></tr><tr class=\"empty\"><th scope=\"row\">Under 13,104 blocks</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr><tr class=\"empty\"><th scope=\"row\">Under 26,208 blocks</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr></tbody></table><table class=\"bd\"><thead><tr><th scope=\"col\">Coin age</th><th scope=\"col\" class=\"num\">BTC</th><th scope=\"col\" class=\"num\">Coins</th><th scope=\"col\" class=\"share\">Share</th></tr></thead><tbody><tr class=\"empty\"><th scope=\"row\">Under 13,104 blocks</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr><tr><th scope=\"row\">Under 52,416 blocks</th><td class=\"num\">0.00345678</td><td class=\"num\">1</td><td class=\"share\">100.0%</td></tr><tr class=\"empty\"><th scope=\"row\">Under 104,832 blocks</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr><tr class=\"empty\"><th scope=\"row\">Under 262,080 blocks</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr><tr class=\"empty\"><th scope=\"row\">262,080 blocks or more</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr></tbody></table><table class=\"bd\"><thead><tr><th scope=\"col\">Script type</th><th scope=\"col\" class=\"num\">BTC</th><th scope=\"col\" class=\"num\">Coins</th><th scope=\"col\" class=\"share\">Share</th></tr></thead><tbody><tr class=\"empty\"><th scope=\"row\">P2PKH</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr><tr class=\"empty\"><th scope=\"row\">P2SH</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr><tr><th scope=\"row\">P2WPKH</th><td class=\"num\">0.00345678</td><td class=\"num\">1</td><td class=\"share\">100.0%</td></tr><tr class=\"empty\"><th scope=\"row\">P2WSH</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr><tr class=\"empty\"><th scope=\"row\">P2TR</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr><tr class=\"empty\"><th scope=\"row\">Other</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr></tbody></table></div></section><section class=\"value\" id=\"value-7\" aria-labelledby=\"value-7-h\"><h3 id=\"value-7-h\"><code>y</code></h3><p class=\"sum\"><span class=\"num\">0</span> BTC in 0 coins.</p><div class=\"tables\"><table class=\"bd\"><thead><tr><th scope=\"col\">Coin value</th><th scope=\"col\" class=\"num\">BTC</th><th scope=\"col\" class=\"num\">Coins</th><th scope=\"col\" class=\"share\">Share</th></tr></thead><tbody><tr class=\"empty\"><th scope=\"row\">Under 0.01 BTC</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr><tr class=\"empty\"><th scope=\"row\">0.01 to 1 BTC</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr><tr class=\"empty\"><th scope=\"row\">1 to 100 BTC</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr><tr class=\"empty\"><th scope=\"row\">100 BTC or more</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr></tbody></table><table class=\"bd\"><thead><tr><th scope=\"col\">Anchor age</th><th scope=\"col\" class=\"num\">BTC</th><th scope=\"col\" class=\"num\">Coins</th><th scope=\"col\" class=\"share\">Share</th></tr></thead><tbody><tr class=\"empty\"><th scope=\"row\">Under 2,016 blocks</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr><tr class=\"empty\"><th scope=\"row\">Under 13,104 blocks</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr><tr class=\"empty\"><th scope=\"row\">Under 26,208 blocks</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr></tbody></table><table class=\"bd\"><thead><tr><th scope=\"col\">Coin age</th><th scope=\"col\" class=\"num\">BTC</th><th scope=\"col\" class=\"num\">Coins</th><th scope=\"col\" class=\"share\">Share</th></tr></thead><tbody><tr class=\"empty\"><th scope=\"row\">Under 13,104 blocks</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr><tr class=\"empty\"><th scope=\"row\">Under 52,416 blocks</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr><tr class=\"empty\"><th scope=\"row\">Under 104,832 blocks</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr><tr class=\"empty\"><th scope=\"row\">Under 262,080 blocks</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr><tr class=\"empty\"><th scope=\"row\">262,080 blocks or more</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr></tbody></table><table class=\"bd\"><thead><tr><th scope=\"col\">Script type</th><th scope=\"col\" class=\"num\">BTC</th><th scope=\"col\" class=\"num\">Coins</th><th scope=\"col\" class=\"share\">Share</th></tr></thead><tbody><tr class=\"empty\"><th scope=\"row\">P2PKH</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr><tr class=\"empty\"><th scope=\"row\">P2SH</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr><tr class=\"empty\"><th scope=\"row\">P2WPKH</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr><tr class=\"empty\"><th scope=\"row\">P2WSH</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr><tr class=\"empty\"><th scope=\"row\">P2TR</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr><tr class=\"empty\"><th scope=\"row\">Other</th><td class=\"num\">0</td><td class=\"num\">0</td><td class=\"share\">0%</td></tr></tbody></table></div></section>"
+		},
+		{
+			"name": "a withdrawn key named attest",
+			"network": "regtest",
+			"view": {
+				"name": "attest",
+				"nap": {
+					"fetched_at": 1795000000,
+					"stale": false,
+					"state": "ready",
+					"height": 150,
+					"utxo_total_sat": 1980000000000000
+				},
+				"key": {
+					"key": "attest",
+					"weight_sat": 0,
+					"outpoints": 0,
+					"coverage_ppm": 0,
+					"withdrawn": {
+						"weight_sat": 50000,
+						"outpoints": 1
+					},
+					"values": [],
+					"values_left_out": 0
+				}
+			},
+			"slots": {
+				"nk_key": "attest",
+				"nk_json": "/api/v1/regtest/nap/keys/%61%74%74%65%73%74",
+				"nk_fresh": "live",
+				"nk_fetched": "2026-11-18 11:06 UTC",
+				"nk_height": "150",
+				"nk_state": "ready",
+				"nk_weight": "0",
+				"nk_outpoints": "0",
+				"nk_coverage": "0%",
+				"nk_wd_weight": "0.0005",
+				"nk_wd_outpoints": "1",
+				"nk_values": "0",
+				"nk_shown": "0"
+			},
+			"rows": "",
+			"breakdowns": ""
+		},
+		{
+			"name": "a value without its breakdowns",
+			"network": "main",
+			"view": {
+				"name": "a/b c?#%",
+				"nap": {
+					"fetched_at": 1795000000,
+					"stale": false,
+					"state": "ready",
+					"height": 150,
+					"utxo_total_sat": 1980000000000000
+				},
+				"key": {
+					"key": "a/b c?#%",
+					"weight_sat": 1,
+					"outpoints": 1,
+					"coverage_ppm": 0,
+					"withdrawn": {
+						"weight_sat": 0,
+						"outpoints": 0
+					},
+					"values": [
+						{
+							"value": "one",
+							"weight_sat": 1,
+							"outpoints": 1,
+							"share_ppm": 1000000,
+							"coverage_ppm": 0
+						}
+					],
+					"values_left_out": 0
+				}
+			},
+			"slots": {
+				"nk_key": "a/b c?#%",
+				"nk_json": "/api/v1/main/nap/keys/a%2Fb%20c%3F%23%25",
+				"nk_fresh": "live",
+				"nk_fetched": "2026-11-18 11:06 UTC",
+				"nk_height": "150",
+				"nk_state": "ready",
+				"nk_weight": "0.00000001",
+				"nk_outpoints": "1",
+				"nk_coverage": "0%",
+				"nk_wd_weight": "0",
+				"nk_wd_outpoints": "0",
+				"nk_values": "1",
+				"nk_shown": "1"
+			},
+			"rows": "<tr><th scope=\"row\"><code>one</code></th><td class=\"num\">0.00000001</td><td class=\"num\">1</td><td class=\"share\">100.0%</td><td class=\"share\">0%</td><td class=\"share\">—</td><td class=\"share\">—</td></tr>",
+			"breakdowns": "<p class=\"more\">The other value is broken down the same way in <a href=\"/api/v1/main/nap/keys/a%2Fb%20c%3F%23%25\" rel=\"external\">the JSON</a>.</p>"
+		}
+	]
+}

@@ -2,6 +2,7 @@ import { browser } from '$app/env';
 import { count, counted, duration, clock } from './format.js';
 import { keepAnswer, nextAsk } from './history.js';
 import { keepNodeAnswer } from './nodes.js';
+import { keepKeyAnswer, keyJson } from './nap.js';
 
 /**
  * @typedef {object} NodeStatus
@@ -38,6 +39,9 @@ import { keepNodeAnswer } from './nodes.js';
  * @property {import('./nodes.js').NodeView} [node]  one node and its history, on its page only
  * @property {boolean} [check_offered]  whether the site offers the node check for the network
  * @property {import('./check.js').CheckView} [check]  the check the visitor just asked for, on the page answering their form
+ * @property {import('./nap.js').Nap} [nap]  NAP's report, summarized, on its overview only
+ * @property {import('./nap.js').NapPeers} [nap_peers]  the reachable nodes serving NAP, on the overview only
+ * @property {import('./nap.js').KeyView} [nap_key]  one NAP key and the report's state, on its page only
  *
  * @typedef {{ per_minute: number, burst: number }} Bucket
  * @typedef {{ page: Bucket, download: Bucket, download_global: Bucket, check?: Bucket }} Limits
@@ -122,6 +126,23 @@ export const site = $state({
 	 * @type {Record<string, import('./nodes.js').NodeView | null>}
 	 */
 	node: embedded?.node ? { [`${embedded.network}/${embedded.node.id}`]: embedded.node } : {},
+	/**
+	 * NAP's report, summarized, per network: seeded from the overview the
+	 * gateway served, then from each answer.
+	 * @type {Record<string, import('./nap.js').Nap | null>}
+	 */
+	nap: embedded?.nap ? { [embedded.network]: embedded.nap } : {},
+	/**
+	 * The reachable nodes serving NAP, per network; null without the
+	 * crawl's kept export.
+	 * @type {Record<string, import('./nap.js').NapPeers | null>}
+	 */
+	napPeers: embedded?.nap_peers ? { [embedded.network]: embedded.nap_peers } : {},
+	/**
+	 * NAP keys and the report's state, by network and key (`main/<key>`).
+	 * @type {Record<string, import('./nap.js').KeyView>}
+	 */
+	napKey: embedded?.nap_key ? { [`${embedded.network}/${embedded.nap_key.name}`]: embedded.nap_key } : {},
 	/**
 	 * The explorer's asks that failed, by the same keys: the page says so
 	 * rather than that it is still asking.
@@ -322,4 +343,63 @@ export async function fetchNode(network, id) {
 	} catch {
 		site.failed[`${network}/${id}`] = true;
 	}
+}
+
+/** NAP's report changes with each block, about every ten minutes. */
+const NAP_POLL_MS = 30_000;
+
+/**
+ * Keep one network's NAP report current while the page is visible.
+ * Returns a function that stops it.
+ * @param {string} network
+ */
+export function followNap(network) {
+	return poller(
+		`/api/v1/${network}/nap`,
+		NAP_POLL_MS,
+		site.nap[network]?.fetched_at,
+		(answer) => {
+			site.nap[network] = answer.nap ?? null;
+			site.napPeers[network] = answer.peers ?? null;
+		}
+	);
+}
+
+/**
+ * Keep one NAP key current while the page is visible, the first time at
+ * once when the page was not served with it. A key the report does not
+ * have is an answer too (404, with the report's state). Returns a function
+ * that stops it.
+ * @param {string} network
+ * @param {string} name
+ */
+export function followNapKey(network, name) {
+	const key = `${network}/${name}`;
+	// Apart from the explorer's failures: a key may read like a node's ID.
+	const failed = `nap:${key}`;
+	let stopped = false;
+	/** @type {ReturnType<typeof setTimeout> | undefined} */
+	let timer;
+	async function poll() {
+		if (stopped) return;
+		if (document.visibilityState === 'visible') {
+			try {
+				const res = await fetch(keyJson(network, name), { cache: 'no-store' });
+				const answer = await res.json().catch(() => null);
+				if (keepKeyAnswer(site, network, name, res.status, answer)) {
+					delete site.failed[failed];
+				} else if (!(key in site.napKey)) {
+					site.failed[failed] = true;
+				}
+			} catch {
+				if (!(key in site.napKey)) site.failed[failed] = true;
+			}
+		}
+		if (!stopped) timer = setTimeout(poll, NAP_POLL_MS);
+	}
+	timer = setTimeout(poll, key in site.napKey ? NAP_POLL_MS : 0);
+	return () => {
+		stopped = true;
+		clearTimeout(timer);
+	};
 }

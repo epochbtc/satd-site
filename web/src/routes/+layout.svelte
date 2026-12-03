@@ -25,6 +25,9 @@
 					href={href(net, '/network')}
 					aria-current={within.startsWith('/network') ? 'page' : undefined}>Network</a
 				>
+				<a href={href(net, '/nap')} aria-current={within.startsWith('/nap') ? 'page' : undefined}
+					>Attestations</a
+				>
 			</nav>
 		</div>
 		<!-- Every network is in the page; the gateway's data-served on <html>
@@ -61,13 +64,18 @@
 		display: flex;
 		align-items: baseline;
 		justify-content: space-between;
-		gap: 1rem;
+		flex-wrap: wrap;
+		gap: 0.5rem 1rem;
 		padding: 1.5rem 0 3rem;
 	}
 	.sections {
 		display: flex;
 		align-items: baseline;
 		gap: 1.25rem;
+	}
+	.sections nav {
+		display: flex;
+		gap: 1rem;
 	}
 	.sections nav a {
 		color: var(--ink-soft);
