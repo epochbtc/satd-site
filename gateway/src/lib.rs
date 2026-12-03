@@ -109,7 +109,9 @@ pub async fn start(config: &Config) -> Result<Running, StartError> {
         ));
         tokio::spawn(cache.clone().run(client, net.poll_interval()));
         if let Some(spent) = &spent {
-            let window = Arc::new(mcp::ChainWindow::new(net.name.clone()));
+            let window = Arc::new(
+                mcp::ChainWindow::new(net.name.clone()).with_highest(spent.highest(&net.name)),
+            );
             tokio::spawn(window.clone().run(
                 cache.clone(),
                 node::NodeClient::new(net)?,

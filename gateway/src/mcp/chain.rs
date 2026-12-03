@@ -71,6 +71,13 @@ impl ChainWindow {
         &self.network
     }
 
+    /// Start from a highest tip recorded before a restart
+    /// ([`Spent::highest`]).
+    pub fn with_highest(self, height: u64) -> Self {
+        self.highest.store(height, Ordering::SeqCst);
+        self
+    }
+
     fn get(&self) -> Option<Arc<Window>> {
         self.inner
             .read()
@@ -233,9 +240,14 @@ impl ChainWindow {
                     let spent = spent.clone();
                     let network = self.network.clone();
                     let height = self.highest_tip().unwrap_or(height);
-                    // Pruning may rewrite the spent file: off the workers.
-                    let _ =
-                        tokio::task::spawn_blocking(move || spent.prune(&network, height)).await;
+                    // The highest tip is on disk before anything is pruned
+                    // against it, so a restart cannot measure from lower.
+                    // Both write files: off the workers.
+                    let _ = tokio::task::spawn_blocking(move || {
+                        spent.raise(&network, height);
+                        spent.prune(&network, spent.highest(&network));
+                    })
+                    .await;
                 }
                 Err(e) => {
                     if !failing {

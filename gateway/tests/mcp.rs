@@ -705,3 +705,38 @@ async fn a_cross_site_challenge_request_is_refused_and_costs_nothing() {
     assert_eq!(response.status().as_u16(), 200, "the budget is whole");
     assert_eq!(get(gw.addr, "/api/v1/regtest/mcp/challenge").await.0, 429);
 }
+
+/// A restart while a reorg holds the tip lower: the highest tip the nonces
+/// were pruned against is read back, so a pruned challenge stays stale.
+#[tokio::test]
+async fn a_restart_below_the_highest_tip_reopens_nothing() {
+    let (node, node_addr) = fake_node().await;
+    let dir = tempfile::tempdir().unwrap();
+    let config = config(node_addr, dir.path());
+    let gw = satd_site::start(&config).await.unwrap();
+    let used = challenge_at(gw.addr, "regtest", 150).await;
+    let used = used["challenge"].as_str().unwrap().to_owned();
+    assert_eq!(mint(gw.addr, "regtest", &used, solve(&used)).await.0, 200);
+    let mcp = gw.state.mcp.as_ref().unwrap();
+    node.height.store(150 + 157, Ordering::SeqCst);
+    challenge_at(gw.addr, "regtest", 307).await;
+    for _ in 0..400 {
+        if mcp.spent.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert!(mcp.spent.is_empty(), "pruned at the higher tip");
+    gw.server.abort();
+
+    // The chain reorgs to a shorter one, and the gateway restarts.
+    node.fork.store(5, Ordering::SeqCst);
+    node.fork_from.store(200, Ordering::SeqCst);
+    node.height.store(290, Ordering::SeqCst);
+    let gw = satd_site::start(&config).await.unwrap();
+    challenge_at(gw.addr, "regtest", 290).await;
+    let mcp = gw.state.mcp.as_ref().unwrap();
+    assert_eq!(mcp.highest_tip("regtest"), Some(307));
+    let (status, v) = mint(gw.addr, "regtest", &used, solve(&used)).await;
+    assert_eq!((status, v["reason"].as_str()), (410, Some("stale")), "{v}");
+}

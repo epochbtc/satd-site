@@ -216,7 +216,9 @@ onion, where there is no address to count by.
 - **What is kept**: the nonces of challenges already traded for a token,
   until their blocks are too far below the tip to be accepted, in
   `data_dir/mcp-spent`, synced to disk before the token is issued, so a
-  restart or a crash does not let a solution be used twice. `[mcp]`
+  restart or a crash does not let a solution be used twice; and each
+  network's highest tip, in `data_dir/mcp-highest`, so a restart while a
+  reorg holds the tip lower measures from the higher one. `[mcp]`
   therefore needs `data_dir`. Nothing names a client, and no challenge, solution or token is
   logged.
 - **Limits**: each endpoint has its own bucket per client and one for

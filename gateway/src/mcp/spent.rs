@@ -36,6 +36,11 @@ pub struct Spent {
     inner: Mutex<HashMap<[u8; NONCE_LEN], Entry>>,
     file: Option<PathBuf>,
     max: usize,
+    /// Each network's highest tip, as pruned against: kept in
+    /// `mcp-highest` beside the spent file, so a restart while a reorg holds
+    /// the tip lower does not reopen a challenge whose nonce was pruned.
+    highest: Mutex<HashMap<String, u64>>,
+    highest_file: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,6 +63,8 @@ impl Spent {
             inner: Mutex::new(HashMap::new()),
             file: None,
             max: SPENT_MAX,
+            highest: Mutex::new(HashMap::new()),
+            highest_file: None,
         }
     }
 
@@ -101,11 +108,64 @@ impl Spent {
             }
             Err(e) => return Err(e),
         }
+        let highest_file = dir.join("mcp-highest");
+        let mut highest = HashMap::new();
+        match std::fs::read_to_string(&highest_file) {
+            Ok(text) => {
+                for line in text.lines() {
+                    if let Some((network, height)) = line.split_once(' ')
+                        && satd_site_pow::valid_network(network)
+                        && let Ok(height) = height.parse::<u64>()
+                    {
+                        highest.insert(network.to_owned(), height);
+                    }
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
         Ok(Self {
             inner: Mutex::new(entries),
             file: Some(file),
             max: SPENT_MAX,
+            highest: Mutex::new(highest),
+            highest_file: Some(highest_file),
         })
+    }
+
+    /// `network`'s highest tip as recorded (0 if none): what its nonces are
+    /// pruned against.
+    pub fn highest(&self, network: &str) -> u64 {
+        self.highest
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(network)
+            .copied()
+            .unwrap_or(0)
+    }
+
+    /// Record `network`'s tip if it is higher than its recorded highest,
+    /// synced to disk before it counts. Blocking.
+    pub fn raise(&self, network: &str, height: u64) {
+        let mut highest = self
+            .highest
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if highest.get(network).is_some_and(|h| *h >= height) {
+            return;
+        }
+        if let Some(file) = &self.highest_file {
+            let mut text = format!("{network} {height}\n");
+            for (n, h) in highest.iter().filter(|(n, _)| *n != network) {
+                text.push_str(&format!("{n} {h}\n"));
+            }
+            if let Err(e) = write_synced(file, &text) {
+                // Not raised: pruning stays at the last height on disk.
+                tracing::warn!(error = %e, "MCP mint: highest tip not written to its file");
+                return;
+            }
+        }
+        highest.insert(network.to_owned(), height);
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<[u8; NONCE_LEN], Entry>> {
@@ -187,20 +247,24 @@ impl Spent {
                 encode_hex(nonce)
             ));
         }
-        let tmp = file.with_extension("tmp");
-        let written = (|| -> std::io::Result<()> {
-            let mut f = std::fs::File::create(&tmp)?;
-            f.write_all(text.as_bytes())?;
-            f.sync_all()?;
-            std::fs::rename(&tmp, file)?;
-            match file.parent() {
-                Some(dir) => sync_dir(dir),
-                None => Ok(()),
-            }
-        })();
+        let written = write_synced(file, &text);
         if let Err(e) = written {
             tracing::warn!(error = %e, "MCP mint: spent nonces' file not rewritten");
         }
+    }
+}
+
+/// Replace `file` with `text`: written to a temporary file, synced, renamed
+/// into place, and the directory synced.
+fn write_synced(file: &Path, text: &str) -> std::io::Result<()> {
+    let tmp = file.with_extension("tmp");
+    let mut f = std::fs::File::create(&tmp)?;
+    f.write_all(text.as_bytes())?;
+    f.sync_all()?;
+    std::fs::rename(&tmp, file)?;
+    match file.parent() {
+        Some(dir) => sync_dir(dir),
+        None => Ok(()),
     }
 }
 
@@ -236,6 +300,20 @@ mod tests {
         s.max = 1;
         assert_eq!(s.spend([1; 16], "main", 1), Spend::Recorded);
         assert_eq!(s.spend([2; 16], "main", 1), Spend::Full);
+    }
+
+    #[test]
+    fn the_highest_tip_only_rises_and_survives_a_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Spent::open(dir.path()).unwrap();
+        assert_eq!(s.highest("main"), 0);
+        s.raise("main", 300);
+        s.raise("signet", 50);
+        s.raise("main", 290);
+        assert_eq!(s.highest("main"), 300);
+        drop(s);
+        let s = Spent::open(dir.path()).unwrap();
+        assert_eq!((s.highest("main"), s.highest("signet")), (300, 50));
     }
 
     #[test]
