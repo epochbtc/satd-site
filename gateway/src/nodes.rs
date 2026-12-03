@@ -52,13 +52,15 @@ pub const TRANSPORTS: [&str; 5] = [
     "v1_only",
 ];
 /// The service flags a list can be filtered by, with their bits.
-pub const SERVICES: [(&str, u64); 6] = [
+pub const SERVICES: [(&str, u64); 7] = [
     ("network", 1),
     ("bloom", 1 << 2),
     ("witness", 1 << 3),
     ("compact_filters", 1 << 6),
     ("network_limited", 1 << 10),
     ("p2p_v2", 1 << 11),
+    // satd's node attestations: a node that serves them (`crate::nap`).
+    ("nap", crate::nap::NODE_NAP),
 ];
 pub const HEIGHTS: [&str; 3] = ["tip", "behind", "unknown"];
 /// Last seen within, before the export was taken.
@@ -252,6 +254,14 @@ impl NodeIndex {
             self.rows.clear();
             self.latest_height = None;
         }
+    }
+
+    /// The latest export's nodes that set every bit of `bits`.
+    pub fn with_services(&self, bits: u64) -> usize {
+        self.rows
+            .iter()
+            .filter(|r| r.services.unwrap_or(0) & bits == bits)
+            .count()
     }
 
     /// One page of the latest export's nodes that pass `filters`.
