@@ -11,6 +11,9 @@
 	--copper: #b4551f;
 	--slate: #41628a;
 	--warn: #a06a12;
+	/* The logo's own colours (the lockup in the masthead, the favicon). */
+	--brand-orange: #f4701f;
+	--brand-ink: #0d0f12;
 
 	--serif: Charter, 'Bitstream Charter', 'Sitka Text', Cambria, Georgia, serif;
 	--mono: ui-monospace, 'JetBrains Mono', 'Cascadia Code', 'SF Mono', Menlo, Consolas, monospace;
@@ -38,6 +41,7 @@
 		--copper: #e0813f;
 		--slate: #8fb0d4;
 		--warn: #d4a95e;
+		--brand-ink: #f5f1e8;
 		color-scheme: dark;
 	}
 }
@@ -51,6 +55,7 @@
 	--copper: #e0813f;
 	--slate: #8fb0d4;
 	--warn: #d4a95e;
+	--brand-ink: #f5f1e8;
 	color-scheme: dark;
 }
 
