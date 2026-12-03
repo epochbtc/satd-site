@@ -26,9 +26,38 @@ trap cleanup EXIT
 # site's own origin (a bare origin with no path, ending its line).
 cat >"$work/gateway.py" <<'PY'
 import http.server
+import time
 
 class Handler(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def do_POST(self):
+        # The MCP endpoint without a token, as the gateway answers it.
+        length = int(self.headers.get("Content-Length") or 0)
+        self.rfile.read(length)
+        body = b'{"jsonrpc":"2.0","id":null,"error":{"code":-32001,"message":"needs a token","data":{"reason":"no_token"}}}'
+        self.send_response(401 if self.path.rstrip("/").endswith("mcp") else 404)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("WWW-Authenticate", 'Bearer realm="satd-site MCP"')
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_GET(self):
+        if self.path == "/mcp/" and "text/event-stream" in self.headers.get("Accept", ""):
+            # A stream: one event at once, the next only later. Through
+            # Caddy the first must arrive before the second is sent.
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            for i, wait in ((1, 0), (2, 6)):
+                time.sleep(wait)
+                event = ("data: event %d\n\n" % i).encode()
+                self.wfile.write(b"%x\r\n%s\r\n" % (len(event), event))
+                self.wfile.flush()
+            self.wfile.write(b"0\r\n\r\n")
+            return
         body = b"stand-in gateway page\n"
         self.send_response(200)
         self.send_header("Content-Type", "text/plain")
@@ -86,6 +115,24 @@ check=("$here/check-exposure.sh" --cacert "$root"
 
 echo "== the Caddyfile serves the site's names only (HOST given as a name)"
 "${check[@]}" localhost site.test www.site.test
+
+echo "== an MCP stream passes through Caddy unbuffered and uncompressed"
+# The stand-in sends its second event 6 s after the first: within 4 s only
+# the first may, and must, have arrived.
+curl -s --max-time 4 --cacert "$root" --resolve site.test:443:127.0.0.1 \
+	-H 'accept: text/event-stream' -H 'accept-encoding: gzip, zstd' \
+	-D "$work/sse-headers" -o "$work/sse" https://site.test/mcp/ || true
+if ! grep -q 'data: event 1' "$work/sse" || grep -q 'data: event 2' "$work/sse"; then
+	cat "$work/sse-headers" "$work/sse"
+	echo "the stream's first event was held back"
+	exit 1
+fi
+if grep -qi '^content-encoding:' "$work/sse-headers"; then
+	cat "$work/sse-headers"
+	echo "the stream was compressed"
+	exit 1
+fi
+echo "streamed"
 
 echo "== check-exposure.sh catches a string it must not find"
 if "${check[@]}" --forbid "stand-in gateway" 127.0.0.1 site.test www.site.test >"$work/leak.log" 2>&1; then

@@ -28,6 +28,9 @@
 				<a href={href(net, '/nap')} aria-current={within.startsWith('/nap') ? 'page' : undefined}
 					>Attestations</a
 				>
+				<a href={href(net, '/mcp')} aria-current={within.startsWith('/mcp') ? 'page' : undefined}
+					>MCP</a
+				>
 			</nav>
 		</div>
 		<!-- Every network is in the page; the gateway's data-served on <html>

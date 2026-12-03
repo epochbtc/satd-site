@@ -17,6 +17,8 @@
 #   - each NAME redirects from HTTP to HTTPS on itself and serves the site
 #     over HTTPS, with a certificate that names only the site's NAMEs;
 #   - no header points anywhere but the site's NAMEs or its own onion;
+#   - the MCP endpoint refuses a call without a token (401), or the site
+#     serves none (404), and the refusal names nothing it must not;
 #   - no response contains a --forbid string.
 #
 # Options:
@@ -48,7 +50,7 @@ show_nmap=0
 onion=""
 forbid=()
 cacert=()
-paths=(/ /about /network /network/method /api/v1/networks /healthz)
+paths=(/ /about /network /network/method /mcp /api/v1/networks /healthz)
 
 while [ $# -gt 0 ]; do
 	case "$1" in
@@ -61,7 +63,7 @@ while [ $# -gt 0 ]; do
 	--forbid) forbid+=("$2"); shift 2 ;;
 	--path) paths+=("$2"); shift 2 ;;
 	--cacert) cacert=(--cacert "$2"); shift 2 ;;
-	-h | --help) sed -n '2,42p' "$0"; exit 0 ;;
+	-h | --help) sed -n '2,44p' "$0"; exit 0 ;;
 	--*) echo "unknown option $1" >&2; exit 2 ;;
 	*) break ;;
 	esac
@@ -340,6 +342,23 @@ for name in "${names[@]}"; do
 		fi
 	done
 done
+
+# --- The MCP endpoint ----------------------------------------------------------
+
+# A call without a token: refused, never answered.
+code=$(curl -s -o "$work/mcp" -D "$work/mcp-headers" -w '%{http_code}' --max-time 20 "${cacert[@]+"${cacert[@]}"}" \
+	--resolve "$first:443:$host" -H 'content-type: application/json' \
+	-H 'accept: application/json, text/event-stream' \
+	--data '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"check-exposure","version":"1"}}}' \
+	"https://$first/mcp/")
+case "$code" in
+401) pass "https://$first/mcp/ refuses a call without a token (401)" ;;
+404) pass "https://$first/mcp/ is not served (404)" ;;
+*) fail "https://$first/mcp/ answers a call without a token with $code" ;;
+esac
+header_hosts_ok "$work/mcp-headers" "https://$first/mcp/"
+search_forbidden "https://$first/mcp/ (headers)" "$work/mcp-headers"
+search_forbidden "https://$first/mcp/ (body)" "$work/mcp"
 
 echo
 if [ "$failures" -eq 0 ]; then

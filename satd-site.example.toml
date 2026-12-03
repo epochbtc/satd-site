@@ -47,6 +47,12 @@ mcp_challenge = { per_minute = 2, burst = 10 }
 mcp_challenge_global = { per_minute = 600, burst = 600 }
 mcp_token = { per_minute = 1, burst = 3 }
 mcp_token_global = { per_minute = 60, burst = 60 }
+# The public MCP endpoint ([[mcp.endpoint]] below), per token: tool calls,
+# and every other request (the handshake, the tool list, pings, a stream).
+# Every request is charged to mcp_global too, one bucket for all tokens.
+mcp_calls = { per_minute = 30, burst = 30 }
+mcp_requests = { per_minute = 120, burst = 60 }
+mcp_global = { per_minute = 600, burst = 300 }
 idle_secs = 600
 max_clients = 100000
 
@@ -65,6 +71,30 @@ max_clients = 100000
 # difficulty = 22000
 # Solutions checked at once, each one hash with its memory.
 # verifiers = 2
+# The public endpoint's limits. A token has one session at a time; a session
+# with no request at the node (no stream open) for session_idle_secs is
+# ended, and the token may open another.
+# session_idle_secs = 120
+# max_request_bytes = 262144
+# An answer longer than this is cut (a stream a client holds open is not).
+# max_answer_bytes = 33554432
+# Requests one token may have at the node at once.
+# in_flight = 4
+# Streams (GET) open at the node for all tokens together.
+# max_streams = 32
+# A token refused for its limits this many times within an hour is dropped.
+# drop_after = 20
+#
+# The public MCP endpoint, one block per network that serves it: /mcp/ for
+# mainnet, /signet/mcp/ and so on. `url` is the node's MCP server (-mcp
+# -mcpport, on loopback); `token_file` holds the gateway's own token for it,
+# which must hold mcp:read and nothing more, with a rate_limit in the node's
+# auth file. Visitors' tokens never reach the node. Without a block, the
+# network's page says the site serves no endpoint there.
+# [[mcp.endpoint]]
+# network = "main"
+# url = "http://127.0.0.1:8335/"
+# token_file = "/etc/satd-site/main-mcp.token"
 
 # One block per network served. `name` is main, signet, testnet4, testnet5 or
 # regtest.

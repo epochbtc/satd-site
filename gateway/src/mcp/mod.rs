@@ -4,6 +4,8 @@
 //! |---|---|
 //! | `GET /api/v1/{network}/mcp/challenge` | a new challenge at the network's tip |
 //! | `POST /api/v1/{network}/mcp/token` | a token, for a challenge and a counter that solves it |
+//! | `GET /api/v1/{network}/mcp/tools` | whether the network's endpoint is served, and its tools ([`endpoint`]) |
+//! | `/mcp/`, `/signet/mcp/`, ... | the public MCP endpoint, for a token ([`endpoint`]) |
 //!
 //! The challenge carries a random nonce, the tip's height and hash, and the
 //! work asked for, under the gateway's HMAC key ([`mint`]): nothing is
@@ -24,6 +26,7 @@
 //! logged.
 
 pub mod chain;
+pub mod endpoint;
 pub mod mint;
 pub mod spent;
 
@@ -71,6 +74,8 @@ pub struct McpState {
     tokens: RateLimiter,
     tokens_global: RateLimiter,
     verifiers: Arc<tokio::sync::Semaphore>,
+    /// The public endpoint, when any network serves one.
+    pub endpoint: Option<Arc<endpoint::Endpoint>>,
 }
 
 impl McpState {
@@ -80,6 +85,7 @@ impl McpState {
         spent: Arc<Spent>,
         limits: &Limits,
         verifiers: usize,
+        endpoint: Option<Arc<endpoint::Endpoint>>,
     ) -> Self {
         let per_client = |b| RateLimiter::new(b, limits.idle_for(b), limits.max_clients);
         // One bucket for everyone: never swept.
@@ -93,6 +99,7 @@ impl McpState {
             tokens: per_client(limits.mcp_token),
             tokens_global: global(limits.mcp_token_global),
             verifiers: Arc::new(tokio::sync::Semaphore::new(verifiers.max(1))),
+            endpoint,
         }
     }
 

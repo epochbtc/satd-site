@@ -136,12 +136,32 @@ pub async fn start(config: &Config) -> Result<Running, StartError> {
     let mcp = match (&config.mcp, spent) {
         (Some(mcp), Some(spent)) => {
             let key = mcp::Key::load(&mcp.key_file).map_err(StartError::Mcp)?;
+            let endpoint = if mcp.endpoints.is_empty() {
+                None
+            } else {
+                let mut nodes = Vec::new();
+                for e in &mcp.endpoints {
+                    let node = Arc::new(
+                        mcp::endpoint::NodeMcp::new(e)
+                            .map_err(|err| StartError::Mcp(format!("endpoint: {err}")))?,
+                    );
+                    tokio::spawn(node.clone().run());
+                    nodes.push(node);
+                }
+                let endpoint = Arc::new(mcp::endpoint::Endpoint::new(
+                    nodes,
+                    mcp::endpoint::Settings::new(mcp, &config.limits),
+                ));
+                tokio::spawn(endpoint.clone().run_sweeper(windows.clone()));
+                Some(endpoint)
+            };
             Some(mcp::McpState::new(
                 mcp::Mint::new(key, mcp.work()),
                 windows,
                 spent,
                 &config.limits,
                 mcp.verifiers,
+                endpoint,
             ))
         }
         _ => None,
