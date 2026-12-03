@@ -530,6 +530,12 @@ async fn a_client_mints_one_token_an_hour() {
         );
     }
 
+    // The table forgets a client once its hour has refilled.
+    let mcp = gw.state.mcp.as_ref().unwrap();
+    assert_eq!(mcp.mint_clients(), 1);
+    mcp.sweep_at(std::time::Instant::now() + Duration::from_secs(3601));
+    assert_eq!(mcp.mint_clients(), 0);
+
     // Another client is not held up by this one.
     let response = reqwest::Client::new()
         .post(format!("http://{}/api/v1/regtest/mcp/token", gw.addr))

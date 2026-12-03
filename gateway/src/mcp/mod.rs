@@ -44,7 +44,7 @@ use serde_json::json;
 
 use crate::config::Limits;
 use crate::http::{AppState, client_addr, limited, same_origin};
-use crate::limit::{ClientKey, Decision, RateLimiter};
+use crate::limit::{Charged, ClientKey, Decision, RateLimiter};
 
 pub use chain::{ChainWindow, OnChain};
 pub use mint::{
@@ -142,6 +142,12 @@ impl McpState {
     pub fn sweep_at(&self, now: Instant) {
         self.challenges.sweep_at(now);
         self.tokens.sweep_at(now);
+        self.mints.sweep_at(now);
+    }
+
+    /// Clients the mint's hourly bucket is tracking.
+    pub fn mint_clients(&self) -> usize {
+        self.mints.tracked()
     }
 }
 
@@ -442,8 +448,10 @@ pub async fn token(
     if let Some(minted) = minted(mcp.mints.check(key)) {
         return minted;
     }
+    // Given back on every way out but a token issued, a client that goes
+    // away while its work is checked included.
+    let mint_charge = Charged::new(&mcp.mints, key);
     if let Some(limited) = charge(&mcp.tokens, &mcp.tokens_global, key) {
-        mcp.mints.refund(key);
         return limited;
     }
     let spent = mcp.spent.clone();
@@ -462,11 +470,8 @@ pub async fn token(
         }
     })
     .await;
-    if !matches!(checked, Ok(Checked::Minted)) {
-        mcp.mints.refund(key);
-    }
     match checked {
-        Ok(Checked::Minted) => {}
+        Ok(Checked::Minted) => mint_charge.keep(),
         Ok(Checked::NoWork) => {
             return refuse(
                 StatusCode::UNPROCESSABLE_ENTITY,

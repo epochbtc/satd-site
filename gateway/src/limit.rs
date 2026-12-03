@@ -171,6 +171,39 @@ impl RateLimiter {
     }
 }
 
+/// A request charged to a client's bucket, given back when dropped unless
+/// [`Charged::keep`] says the request came to something: so a handler that
+/// returns early, or whose client goes away mid-request, costs nothing.
+#[must_use = "dropping it at once gives the charge back"]
+pub struct Charged<'a> {
+    limiter: &'a RateLimiter,
+    key: ClientKey,
+    kept: bool,
+}
+
+impl<'a> Charged<'a> {
+    /// For a request `limiter` has already charged to `key`.
+    pub fn new(limiter: &'a RateLimiter, key: ClientKey) -> Self {
+        Self {
+            limiter,
+            key,
+            kept: false,
+        }
+    }
+
+    pub fn keep(mut self) {
+        self.kept = true;
+    }
+}
+
+impl Drop for Charged<'_> {
+    fn drop(&mut self) {
+        if !self.kept {
+            self.limiter.refund(self.key);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -225,6 +258,17 @@ mod tests {
         let hour = t0 + Duration::from_secs(3600);
         assert_eq!(l.peek_at(key(1), hour), Decision::Allowed);
         assert_eq!(l.check_at(key(1), hour), Decision::Allowed);
+    }
+
+    #[test]
+    fn a_charge_dropped_is_given_back_and_one_kept_is_not() {
+        let l = limiter(1, 1, 10);
+        let t0 = Instant::now();
+        assert_eq!(l.check_at(key(1), t0), Decision::Allowed);
+        drop(Charged::new(&l, key(1)));
+        assert_eq!(l.check_at(key(1), t0), Decision::Allowed);
+        Charged::new(&l, key(1)).keep();
+        assert!(matches!(l.check_at(key(1), t0), Decision::Limited { .. }));
     }
 
     #[test]
