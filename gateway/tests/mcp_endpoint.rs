@@ -158,6 +158,11 @@ async fn mcp(
             let id = message["id"].clone();
             match message["method"].as_str().unwrap_or("") {
                 "initialize" => {
+                    // A client named "slow" gets its answer late, so a test
+                    // can act while an initialize is at the node.
+                    if message["params"]["clientInfo"]["name"] == "slow" {
+                        tokio::time::sleep(Duration::from_millis(1500)).await;
+                    }
                     let s = format!("session-{}", node.next.fetch_add(1, Ordering::SeqCst));
                     node.sessions.lock().unwrap().insert(s.clone());
                     if own {
@@ -398,10 +403,14 @@ impl Client {
     }
 
     async fn initialize(&mut self) -> Answer {
+        self.initialize_as("test").await
+    }
+
+    async fn initialize_as(&mut self, name: &str) -> Answer {
         self.post(
             json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {
             "protocolVersion": "2025-06-18", "capabilities": {},
-            "clientInfo": {"name": "test", "version": "0"}}}),
+            "clientInfo": {"name": name, "version": "0"}}}),
         )
         .await
     }
@@ -723,6 +732,151 @@ async fn an_open_stream_keeps_the_session_live_and_streams_through() {
     assert_eq!(other.initialize().await.status, 200);
     let endpoint = gw.state.mcp.as_ref().unwrap().endpoint.as_ref().unwrap();
     assert_eq!(endpoint.streams_open(), 0);
+}
+
+/// A stream is counted on the session it was opened in, and only there:
+/// one left over from an ended session does not discharge the next.
+#[tokio::test]
+async fn a_stream_is_counted_on_its_own_session_only() {
+    let s = stand_in().await;
+    let dir = tempfile::tempdir().unwrap();
+    let gw = start(&s, dir.path(), |c| {
+        c.mcp.as_mut().unwrap().session_idle_secs = 1;
+    })
+    .await;
+    let t = token(gw.addr, "regtest").await;
+    let token = t["token"].as_str();
+    // Session A, with a stream.
+    let mut a = Client::new(gw.addr, "regtest", token);
+    assert_eq!(a.initialize().await.status, 200);
+    let stream_a = a.request(reqwest::Method::GET).send().await.unwrap();
+    assert_eq!(stream_a.status(), 200);
+    // A ends; B opens, with a stream of its own.
+    assert_eq!(a.delete().await, 200);
+    let mut b = Client::new(gw.addr, "regtest", token);
+    assert_eq!(b.initialize().await.status, 200);
+    let stream_b = b.request(reqwest::Method::GET).send().await.unwrap();
+    assert_eq!(stream_b.status(), 200);
+    // A's stream goes. B's is still open, so B stays live past its idle
+    // time and the token may not open a third session.
+    drop(stream_a);
+    tokio::time::sleep(Duration::from_millis(1300)).await;
+    let endpoint = gw.state.mcp.as_ref().unwrap().endpoint.as_ref().unwrap();
+    assert!(
+        endpoint
+            .sweep_at(std::time::Instant::now(), |_| None)
+            .is_empty()
+    );
+    let mut c = Client::new(gw.addr, "regtest", token);
+    assert_eq!(c.initialize().await.status, 409);
+    assert_eq!(b.call("get_crawl_info").await.status, 200);
+    drop(stream_b);
+}
+
+/// An initialize still at the node holds the token's session slot however
+/// long it takes, and the sweep does not free it.
+#[tokio::test]
+async fn an_initialize_at_the_node_holds_the_slot_until_it_settles() {
+    let s = stand_in().await;
+    let dir = tempfile::tempdir().unwrap();
+    let gw = start(&s, dir.path(), |_| {}).await;
+    let t = token(gw.addr, "regtest").await;
+    let token = t["token"].as_str().map(str::to_owned);
+    let addr = gw.addr;
+    let slow = tokio::spawn(async move {
+        let mut c = Client::new(addr, "regtest", token.as_deref());
+        let a = c.initialize_as("slow").await;
+        (a.status, c)
+    });
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    // A sweep far in the future: the initialize is still at the node.
+    let endpoint = gw.state.mcp.as_ref().unwrap().endpoint.as_ref().unwrap();
+    endpoint.sweep_at(
+        std::time::Instant::now() + Duration::from_secs(3600),
+        |_| None,
+    );
+    let mut other = Client::new(gw.addr, "regtest", t["token"].as_str());
+    let a = other.initialize().await;
+    assert_eq!(
+        (a.status, a.reason().as_str()),
+        (409, "session_open"),
+        "{}",
+        a.body
+    );
+    let (status, mut first) = slow.await.unwrap();
+    assert_eq!(status, 200);
+    // The slow client's session is the token's, and the only one at the node.
+    assert_eq!(first.call("get_crawl_info").await.status, 200);
+    let visitors: Vec<_> = {
+        let own = s.node.own.lock().unwrap().clone();
+        s.node
+            .sessions
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|x| !own.contains(*x))
+            .cloned()
+            .collect()
+    };
+    assert_eq!(visitors, vec![first.session.clone().unwrap()]);
+}
+
+/// An idle session given up for a new initialize is ended at the node even
+/// when the new initialize is then refused.
+#[tokio::test]
+async fn an_idle_session_is_ended_even_when_its_replacement_is_refused() {
+    let s = stand_in().await;
+    let dir = tempfile::tempdir().unwrap();
+    let gw = start(&s, dir.path(), |c| {
+        c.mcp.as_mut().unwrap().session_idle_secs = 1;
+        c.limits.mcp_global = Bucket {
+            per_minute: 1,
+            burst: 2,
+        };
+    })
+    .await;
+    let t = token(gw.addr, "regtest").await;
+    let mut a = Client::new(gw.addr, "regtest", t["token"].as_str());
+    assert_eq!(a.initialize().await.status, 200);
+    let old = a.session.clone().unwrap();
+    assert_eq!(a.call("get_crawl_info").await.status, 200);
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    let mut b = Client::new(gw.addr, "regtest", t["token"].as_str());
+    let r = b.initialize().await;
+    assert_eq!((r.status, r.reason().as_str()), (429, "busy"), "{}", r.body);
+    for _ in 0..100 {
+        if !s.node.sessions.lock().unwrap().contains(&old) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("the idle session was left open at the node");
+}
+
+/// Requests outside the session (the stateless form) do not keep it live.
+#[tokio::test]
+async fn requests_outside_the_session_do_not_keep_it_live() {
+    let s = stand_in().await;
+    let dir = tempfile::tempdir().unwrap();
+    let gw = start(&s, dir.path(), |c| {
+        c.mcp.as_mut().unwrap().session_idle_secs = 1;
+    })
+    .await;
+    let t = token(gw.addr, "regtest").await;
+    let mut a = Client::new(gw.addr, "regtest", t["token"].as_str());
+    assert_eq!(a.initialize().await.status, 200);
+    let mut stateless = Client::new(gw.addr, "regtest", t["token"].as_str());
+    for _ in 0..4 {
+        tokio::time::sleep(Duration::from_millis(350)).await;
+        let r = stateless
+            .post(json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}))
+            .await;
+        assert_eq!(r.status, 200);
+        assert!(stateless.session.is_none());
+    }
+    // The session itself was not used for over a second: it is idle.
+    let mut b = Client::new(gw.addr, "regtest", t["token"].as_str());
+    assert_eq!(b.initialize().await.status, 200);
 }
 
 #[tokio::test]

@@ -75,10 +75,6 @@ pub const SESSION_HEADER: &str = "mcp-session-id";
 /// window, so going quiet does not wipe a token's strikes early.
 const ENTRY_IDLE: Duration = Duration::from_secs(3600);
 
-/// How long an `initialize` may hold a token's session slot before its
-/// answer comes back.
-const OPENING_MAX: Duration = Duration::from_secs(60);
-
 /// A request's own answer, once it has started, may take this long in all.
 const POST_TIMEOUT: Duration = Duration::from_secs(120);
 
@@ -186,8 +182,9 @@ impl Settings {
 /// A token's session.
 #[derive(Debug)]
 enum Slot {
-    /// An `initialize` is at the node.
-    Opening { since: Instant },
+    /// An `initialize` is at the node: the request with this ticket holds
+    /// the slot until its answer settles it, or the request goes.
+    Opening { ticket: u64 },
     Open {
         id: String,
         last_used: Instant,
@@ -204,6 +201,8 @@ struct Entry {
     session: Option<Slot>,
     in_flight: u32,
     last_seen: Instant,
+    /// The last `initialize`'s ticket.
+    tickets: u64,
 }
 
 #[derive(Debug, Default)]
@@ -519,7 +518,13 @@ fn read_messages(body: &[u8]) -> Result<Asked, ()> {
 struct Hold {
     endpoint: Arc<Endpoint>,
     token: [u8; 16],
+    /// A `GET`: one of the streams open at the node.
     stream: bool,
+    /// The session the request was admitted to, by its ID: only that
+    /// session is touched when the hold goes, never one opened since.
+    session: Option<String>,
+    /// The `initialize` this request is, by its ticket.
+    opening: Option<u64>,
 }
 
 impl Drop for Hold {
@@ -529,18 +534,28 @@ impl Drop for Hold {
             self.endpoint.streams.fetch_sub(1, Ordering::SeqCst);
         }
         let mut table = self.endpoint.lock();
-        if let Some(entry) = table.tokens.get_mut(&self.token) {
-            entry.in_flight = entry.in_flight.saturating_sub(1);
-            entry.last_seen = now;
-            if let Some(Slot::Open {
-                last_used, streams, ..
-            }) = &mut entry.session
-            {
+        let Some(entry) = table.tokens.get_mut(&self.token) else {
+            return;
+        };
+        entry.in_flight = entry.in_flight.saturating_sub(1);
+        entry.last_seen = now;
+        match &mut entry.session {
+            Some(Slot::Open {
+                id,
+                last_used,
+                streams,
+            }) if Some(&*id) == self.session.as_ref() => {
                 *last_used = now;
                 if self.stream {
                     *streams = streams.saturating_sub(1);
                 }
             }
+            // An `initialize` that went without its answer settling it
+            // (the client left): the slot is free again.
+            Some(Slot::Opening { ticket }) if Some(*ticket) == self.opening => {
+                entry.session = None;
+            }
+            _ => {}
         }
     }
 }
@@ -652,8 +667,8 @@ impl Refusal {
 enum Session {
     /// None: the stateless form, or a request the node will refuse.
     None,
-    /// It opens the token's session.
-    Opening,
+    /// It opens the token's session; its ticket.
+    Opening(u64),
     /// It belongs to the token's open session, `id`.
     In(String),
 }
@@ -701,7 +716,7 @@ impl Endpoint {
         session_id: Option<&str>,
         asked: &Asked,
         now: Instant,
-    ) -> Result<(Hold, Session, Option<String>), Refusal> {
+    ) -> Result<(Hold, Session), Refusal> {
         let s = &self.settings;
         let mut table = self.lock();
         if table.dropped.contains_key(&info.id) {
@@ -732,6 +747,7 @@ impl Endpoint {
             session: None,
             in_flight: 0,
             last_seen: now,
+            tickets: 0,
         });
         entry.last_seen = now;
 
@@ -803,7 +819,6 @@ impl Endpoint {
         }
 
         // The session.
-        let mut close = None;
         let stream = *method == Method::GET;
         let session = match (session_id, asked.initialize && *method == Method::POST) {
             (Some(sid), _) => match &entry.session {
@@ -821,10 +836,8 @@ impl Endpoint {
             (None, true) => {
                 let live = match &entry.session {
                     None => None,
-                    Some(Slot::Opening { since }) => {
-                        let age = now.duration_since(*since);
-                        (age < OPENING_MAX).then(|| OPENING_MAX - age)
-                    }
+                    // Its `initialize` is still at the node.
+                    Some(Slot::Opening { .. }) => Some(POST_TIMEOUT),
                     Some(Slot::Open {
                         last_used, streams, ..
                     }) => {
@@ -851,11 +864,16 @@ impl Endpoint {
                     .retry(wait)
                     .token(info));
                 }
+                // The old session is idle: it ends at the node now, whatever
+                // becomes of this request.
                 if let Some(Slot::Open { id, .. }) = entry.session.take() {
-                    close = Some(id);
+                    self.end_later(&entry.network, id);
                 }
-                entry.session = Some(Slot::Opening { since: now });
-                Session::Opening
+                entry.tickets += 1;
+                entry.session = Some(Slot::Opening {
+                    ticket: entry.tickets,
+                });
+                Session::Opening(entry.tickets)
             }
             (None, false) => Session::None,
         };
@@ -871,7 +889,7 @@ impl Endpoint {
         let streams_full = stream && self.streams.load(Ordering::SeqCst) >= s.max_streams;
         if global.is_err() || streams_full {
             refund(entry);
-            if matches!(session, Session::Opening) {
+            if matches!(session, Session::Opening(_)) {
                 entry.session = None;
             }
             if streams_full && global.is_ok() {
@@ -902,54 +920,88 @@ impl Endpoint {
         entry.in_flight += 1;
         if stream {
             self.streams.fetch_add(1, Ordering::SeqCst);
-            if let Some(Slot::Open { streams, .. }) = &mut entry.session {
+        }
+        // Only a request in the session keeps it live, and only its own
+        // stream counts on it.
+        if let (
+            Session::In(sid),
+            Some(Slot::Open {
+                id,
+                last_used,
+                streams,
+            }),
+        ) = (&session, &mut entry.session)
+            && id == sid
+        {
+            *last_used = now;
+            if stream {
                 *streams += 1;
             }
         }
-        if let Some(Slot::Open { last_used, .. }) = &mut entry.session {
-            *last_used = now;
-        }
-        Ok((
-            Hold {
-                endpoint: self.clone(),
-                token: info.id,
-                stream,
+        let hold = Hold {
+            endpoint: self.clone(),
+            token: info.id,
+            stream,
+            session: match &session {
+                Session::In(sid) => Some(sid.clone()),
+                _ => None,
             },
-            session,
-            close,
-        ))
+            opening: match session {
+                Session::Opening(ticket) => Some(ticket),
+                _ => None,
+            },
+        };
+        Ok((hold, session))
     }
 
-    /// Record what the node's answer says about the token's session.
+    /// End a session at the node, in the background.
+    fn end_later(&self, network: &str, id: String) {
+        if let Some(node) = self.node(network).cloned() {
+            tokio::spawn(async move { node.end_session(&id).await });
+        }
+    }
+
+    /// Record what the node's answer says about the token's session. An
+    /// `initialize` settles only the slot it opened; a session the node
+    /// made for one that no longer holds it is ended at the node.
     fn settle(
         &self,
+        network: &str,
         token: &[u8; 16],
         session: &Session,
         method: &Method,
         answer: &reqwest::Response,
     ) {
         let now = Instant::now();
+        let status = answer.status();
+        let made = answer
+            .headers()
+            .get(SESSION_HEADER)
+            .and_then(|v| v.to_str().ok())
+            .filter(|v| !v.is_empty() && v.len() <= 256 && status.is_success())
+            .map(str::to_owned);
         let mut table = self.lock();
         let Some(entry) = table.tokens.get_mut(token) else {
+            if let (Session::Opening(_), Some(id)) = (session, made) {
+                drop(table);
+                self.end_later(network, id);
+            }
             return;
         };
-        let status = answer.status();
         match session {
-            Session::Opening => {
-                let id = answer
-                    .headers()
-                    .get(SESSION_HEADER)
-                    .and_then(|v| v.to_str().ok())
-                    .filter(|v| !v.is_empty() && v.len() <= 256);
-                entry.session = match (status.is_success(), id) {
-                    (true, Some(id)) => Some(Slot::Open {
-                        id: id.to_owned(),
+            Session::Opening(ticket) => {
+                if matches!(entry.session, Some(Slot::Opening { ticket: t }) if t == *ticket) {
+                    entry.session = made.map(|id| Slot::Open {
+                        id,
                         last_used: now,
                         streams: 0,
-                    }),
-                    // No session: the stateless form, or a refusal.
-                    _ => None,
-                };
+                    });
+                } else if let Some(id) = made {
+                    // This request lost the slot: its session is nobody's.
+                    let network = entry.network.clone();
+                    drop(table);
+                    self.end_later(&network, id);
+                }
             }
             Session::In(sid) => {
                 let ended = status == StatusCode::NOT_FOUND
@@ -959,16 +1011,6 @@ impl Endpoint {
                 }
             }
             Session::None => {}
-        }
-    }
-
-    /// Give a session slot back when its `initialize` never reached the
-    /// node.
-    fn abandon(&self, token: &[u8; 16]) {
-        if let Some(entry) = self.lock().tokens.get_mut(token)
-            && matches!(entry.session, Some(Slot::Opening { .. }))
-        {
-            entry.session = None;
         }
     }
 
@@ -988,13 +1030,11 @@ impl Endpoint {
                 Some(Slot::Open {
                     last_used, streams, ..
                 }) => *streams == 0 && now.duration_since(*last_used) >= idle,
-                Some(Slot::Opening { since }) => now.duration_since(*since) >= OPENING_MAX,
-                None => false,
+                // Held by its request until that settles or goes.
+                Some(Slot::Opening { .. }) | None => false,
             };
             if expired && let Some(Slot::Open { id, .. }) = entry.session.take() {
                 close.push((entry.network.clone(), id));
-            } else if expired {
-                entry.session = None;
             }
         }
         table.tokens.retain(|_, e| {
@@ -1224,7 +1264,7 @@ pub async fn serve(
         .and_then(|v| v.to_str().ok())
         .map(str::to_owned);
 
-    let (hold, session, close) = match endpoint.admit(
+    let (hold, session) = match endpoint.admit(
         &info,
         &method,
         session_id.as_deref(),
@@ -1234,10 +1274,6 @@ pub async fn serve(
         Ok(admitted) => admitted,
         Err(refusal) => return refusal.respond(asked.id),
     };
-    if let Some(old) = close {
-        let node = node.clone();
-        tokio::spawn(async move { node.end_session(&old).await });
-    }
 
     // Forward: the transport's headers, the gateway's token.
     let client = if method == Method::GET {
@@ -1257,9 +1293,8 @@ pub async fn serve(
     let answer = match forward.send().await {
         Ok(a) => a,
         Err(e) => {
-            if matches!(session, Session::Opening) {
-                endpoint.abandon(&info.id);
-            }
+            // The hold, dropped here, gives an `initialize`'s slot back.
+            drop(hold);
             tracing::warn!(network = %network, error = %e.without_url(), "MCP node not reached");
             return Refusal::new(
                 StatusCode::BAD_GATEWAY,
@@ -1270,7 +1305,7 @@ pub async fn serve(
             .respond(asked.id);
         }
     };
-    endpoint.settle(&info.id, &session, &method, &answer);
+    endpoint.settle(&network, &info.id, &session, &method, &answer);
     let status = answer.status();
     if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
         // The node refused the gateway's own token: a misconfiguration, not
