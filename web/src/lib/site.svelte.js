@@ -40,7 +40,7 @@ import { keepNodeAnswer } from './nodes.js';
  * @property {import('./check.js').CheckView} [check]  the check the visitor just asked for, on the page answering their form
  *
  * @typedef {{ per_minute: number, burst: number }} Bucket
- * @typedef {{ page: Bucket, download: Bucket, download_global: Bucket, check?: Bucket }} Limits
+ * @typedef {{ page: Bucket, download: Bucket, download_global: Bucket, check?: Bucket, mcp_calls?: Bucket }} Limits
  */
 
 /**

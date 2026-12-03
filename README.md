@@ -49,7 +49,9 @@ the built pages once, at startup: restart it after every frontend build.
 | `GET /api/v1/{network}/network/nodes/{id}` | one node by its ID (an onion by its address), and its history across the kept exports |
 | `GET /api/v1/{network}/mcp/challenge` | a proof-of-work challenge for an MCP token ([below](#mcp-tokens)) |
 | `POST /api/v1/{network}/mcp/token` | an MCP token, for a challenge and a counter that solves it |
-| `GET /`, `/about`, `/network`, `/network/software`, `/network/transport`, `/network/networks`, `/network/countries`, `/network/nodes`, `/network/nodes/{id}`, `/network/check`, `/network/method`, `/network/archive`, `/network/api` | mainnet's pages; `/signet`, `/signet/network` and so on for the others |
+| `GET /api/v1/{network}/mcp/tools` | whether the network's MCP endpoint is served, its path, and the tools the node offers it |
+| `/mcp/`, `/signet/mcp/`, ... (`POST`, `GET`, `DELETE`) | the public MCP endpoint, for a token ([below](#the-mcp-endpoint)) |
+| `GET /`, `/about`, `/mcp`, `/network`, `/network/software`, `/network/transport`, `/network/networks`, `/network/countries`, `/network/nodes`, `/network/nodes/{id}`, `/network/check`, `/network/method`, `/network/archive`, `/network/api` | mainnet's pages; `/signet`, `/signet/network` and so on for the others |
 | `POST /network/check`, `/signet/network/check`, ... | the node check: the check page with the node's answer |
 
 The network pages need a satd node of 0.8 or later running its crawl
@@ -155,7 +157,7 @@ ID through the form.
 
 ### MCP tokens
 
-The MCP endpoint (still to come) is open to anyone, read-only, and needs
+The MCP endpoint ([below](#the-mcp-endpoint)) is open to anyone, read-only, and needs
 a token, which takes about ten minutes of one desktop core to mint. The
 proof of work is the one limit that works the same over clearnet and
 onion, where there is no address to count by.
@@ -233,6 +235,66 @@ onion, where there is no address to count by.
   [`deploy/README.md`](deploy/README.md#mcp-tokens). Raise `difficulty`
   to make tokens dearer; a challenge already issued keeps its own.
 
+### The MCP endpoint
+
+`/mcp/` (mainnet) and `/signet/mcp/` and so on are the node's MCP server,
+read-only, for a token: the `/mcp` page beside each explains it, mints a
+token in the browser and prints the client configuration. `/mcp` without
+the slash reaches the endpoint too for anything but a page view (a `POST`,
+or a request with `Authorization`), and a browser following a link to
+`/mcp/` is sent to the page.
+
+- **Transport.** satd serves MCP's streamable HTTP, and the endpoint passes
+  it on unchanged: `POST` a message and read the answer as it streams
+  (JSON or server-sent events), `GET` the session's stream, `DELETE` to end
+  the session, with `Mcp-Session-Id`, `MCP-Protocol-Version` and the other
+  `Mcp-*` headers both ways. Both the session-based form and the stateless
+  one pass.
+- **Authorisation.** `Authorization: Bearer <token>`. The token is checked
+  (the MAC, the network, the expiry height) and the request forwarded under
+  the gateway's own node token (`[[mcp.endpoint]] token_file`), which holds
+  `mcp:read` only. The node never sees a visitor's token, address or any
+  header but the transport's own (`Content-Type`, `Accept`,
+  `Last-Event-ID`, `Mcp-*`). Withheld tools are the node's business: they
+  are invisible to `mcp:read`.
+- **Refusals** are JSON-RPC errors with an HTTP status: `error.message` for
+  people (with the token's expiry height and blocks left where it has
+  one), `error.data.reason` for programs, and `Retry-After` where waiting
+  helps.
+
+  | Status | `reason` | When |
+  |---|---|---|
+  | 401 | `no_token`, `malformed`, `unknown`, `expired` | no token, not this site's, or past its expiry height |
+  | 403 | `other_network` | a token minted for another network |
+  | 403 | `dropped` | a token that kept going over its limits |
+  | 404 | `no_session` | an `Mcp-Session-Id` this token does not hold (ended, idle, or another token's) |
+  | 404 | `not_offered` | no endpoint for this network |
+  | 409 | `session_open` | a second `initialize` while the token's session is live |
+  | 413 | `too_large` | a request over `[mcp] max_request_bytes` |
+  | 429 | `rate_limited`, `in_flight` | over the token's own limits |
+  | 429 | `busy` | over the limit for every token together |
+  | 502, 503 | `unavailable`, `busy` | the node is not answering, or too many streams are open |
+
+- **Limits, per token** (keyed by the token's random ID, in memory):
+  `[limits] mcp_calls` for tool calls (30 a minute to start), `mcp_requests`
+  for everything else, `[mcp] in_flight` requests at the node at once, and
+  one session at a time. A session is live while a request used it within
+  `[mcp] session_idle_secs` or a stream of it is open; after that the
+  gateway ends it at the node and the token may open another. A token
+  refused for its limits `[mcp] drop_after` times within an hour is dropped
+  until it expires, and must be minted again (a restart forgets drops).
+  Above all tokens, `[limits] mcp_global` and `[mcp] max_streams`.
+- **What is kept.** Per token in use: its counters and its session's ID,
+  forgotten an hour after it goes quiet. No token, session ID, message or
+  client address is logged.
+- **The tool list** on the page comes from the node: the gateway opens a
+  session of its own at startup and hourly, asks `tools/list`, and serves
+  the names and descriptions at `/api/v1/{network}/mcp/tools`.
+
+`cargo test` runs the endpoint against a stand-in MCP server; with
+`SATD_SITE_SATD=/path/to/satd` (0.8.0 or later) it also runs it through a
+real regtest node.
+
 ## How a page is served
 
 The frontend (`web/`, SvelteKit) is built ahead of time into one HTML file
@@ -275,7 +337,7 @@ real build.
 
 | Path | What |
 |---|---|
-| `gateway/` | The Rust server: node clients, snapshot cache, rate limits, JSON API, static file serving, the MCP token mint |
+| `gateway/` | The Rust server: node clients, snapshot cache, rate limits, JSON API, static file serving, the MCP token mint and endpoint |
 | `pow/` | The MCP tokens' proof of work: the challenge format, the Argon2id work, and the command-line solver `satd-mcp-solve` |
 | `pow-wasm/` | The same solver built for the browser (`wasm32-unknown-unknown`) |
 | `web/` | The SvelteKit frontend, built to static files the gateway serves |

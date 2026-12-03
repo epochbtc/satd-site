@@ -15,6 +15,8 @@
 //! | `GET /api/v1/{network}/network/nodes/{id}` | one node by its ID or onion, and its history across the kept exports |
 //! | `GET /api/v1/{network}/mcp/challenge` | a proof-of-work challenge for an MCP token ([`crate::mcp`]) |
 //! | `POST /api/v1/{network}/mcp/token` | an MCP token, for a solved challenge ([`crate::mcp`]) |
+//! | `GET /api/v1/{network}/mcp/tools` | whether the network's MCP endpoint is served, and its tools ([`crate::mcp::endpoint`]) |
+//! | `/mcp/`, `/signet/mcp/`, ... (any method) | the public MCP endpoint, for a token ([`crate::mcp::endpoint`]) |
 //! | `GET /`, `/about`, `/signet`, `/signet/about`, ... | a page of the built frontend, filled in from the cache ([`crate::page`]) |
 //! | `GET /network/nodes/{id}`, `/signet/network/nodes/{id}`, ... | one node's page: the built page for nodes, filled in for that node |
 //! | `POST /network/check`, `/signet/network/check`, ... | the node check's form: the page, with the node's answer ([`crate::check`]) |
@@ -656,6 +658,14 @@ async fn frontend(
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     request: Request,
 ) -> Response {
+    // The MCP endpoint lives beside its page: `/mcp/`, `/signet/mcp/`.
+    let path = request.uri().path().trim_start_matches('/');
+    if let Some(network) = crate::mcp::endpoint::network_of(path)
+        && crate::mcp::endpoint::is_for_endpoint(&request)
+    {
+        let network = network.to_owned();
+        return crate::mcp::endpoint::serve(state, peer, network, request).await;
+    }
     let Some(frontend) = &state.frontend else {
         return (StatusCode::NOT_FOUND, "not found\n").into_response();
     };
@@ -947,6 +957,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/{network}/network/nodes/{id}", get(node))
         .route("/{network}/mcp/challenge", get(crate::mcp::challenge))
         .route("/{network}/mcp/token", post(crate::mcp::token))
+        .route("/{network}/mcp/tools", get(crate::mcp::endpoint::tools))
         .fallback(api_not_found)
         .layer(middleware::from_fn_with_state(state.clone(), rate_limit));
 

@@ -25,6 +25,9 @@
 					href={href(net, '/network')}
 					aria-current={within.startsWith('/network') ? 'page' : undefined}>Network</a
 				>
+				<a href={href(net, '/mcp')} aria-current={within.startsWith('/mcp') ? 'page' : undefined}
+					>MCP</a
+				>
 			</nav>
 		</div>
 		<!-- Every network is in the page; the gateway's data-served on <html>
@@ -68,6 +71,10 @@
 		display: flex;
 		align-items: baseline;
 		gap: 1.25rem;
+	}
+	.sections nav {
+		display: flex;
+		gap: 1rem;
 	}
 	.sections nav a {
 		color: var(--ink-soft);

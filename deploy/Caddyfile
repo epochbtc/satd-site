@@ -30,10 +30,26 @@
 	}
 }
 
+# The gateway, as both site blocks reach it. The MCP endpoint (/mcp/,
+# /signet/mcp/, ... and the same without the slash) streams its answers as
+# server-sent events: it is passed through unbuffered and uncompressed, so
+# an event is never held back. Everything else is compressed.
+(gateway) {
+	@mcp path_regexp mcp ^/([a-z0-9]+/)?mcp/?$
+	handle @mcp {
+		reverse_proxy {$GATEWAY_ADDR} {
+			flush_interval -1
+		}
+	}
+	handle {
+		encode zstd gzip
+		reverse_proxy {$GATEWAY_ADDR}
+	}
+}
+
 # The site, over HTTPS. SITE_HOSTS is one or more names, comma-separated:
 # "example.org, www.example.org".
 {$SITE_HOSTS} {
-	encode zstd gzip
 	header {
 		# The gateway sets Content-Security-Policy, X-Frame-Options,
 		# Referrer-Policy and X-Content-Type-Options on its pages; they are
@@ -47,7 +63,7 @@
 	# Caddy is the gateway's only trusted proxy (its trusted_proxies is
 	# loopback). With no trusted_proxies of its own, Caddy replaces any
 	# X-Forwarded-For a client sends with the client's real address.
-	reverse_proxy {$GATEWAY_ADDR}
+	import gateway
 }
 
 # The onion service. tor forwards the onion's port 80 here (deploy/torrc).
@@ -56,13 +72,12 @@
 # they share one client bucket until circuit-keyed limits exist.
 http://{$SITE_ONION}:{$ONION_PORT} {
 	bind 127.0.0.1
-	encode zstd gzip
 	header {
 		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
 		Cross-Origin-Opener-Policy "same-origin"
 		-Server
 	}
-	reverse_proxy {$GATEWAY_ADDR}
+	import gateway
 }
 
 # The explorer (plan D12), off until it is deployed: a subdomain with its own

@@ -121,6 +121,7 @@ fn config(node: SocketAddr, dir: &std::path::Path) -> Config {
             iterations: WORK.iterations,
             difficulty: WORK.difficulty,
             verifiers: 2,
+            ..McpConfig::new(Default::default())
         }),
         limits: Limits {
             page: Bucket {

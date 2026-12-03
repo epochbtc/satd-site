@@ -154,6 +154,48 @@ pub struct McpConfig {
     /// memory.
     #[serde(default = "default_mcp_verifiers")]
     pub verifiers: usize,
+    /// The public MCP endpoint, one per network that serves it
+    /// (`[[mcp.endpoint]]`). Without any, the site mints tokens but serves
+    /// no endpoint.
+    #[serde(default, rename = "endpoint")]
+    pub endpoints: Vec<McpEndpointConfig>,
+    /// A session no request has used for this long, with no stream open,
+    /// is closed at the node and its token may open another, in seconds.
+    #[serde(default = "default_mcp_session_idle_secs")]
+    pub session_idle_secs: u64,
+    /// The largest request body read from a client, in bytes.
+    #[serde(default = "default_mcp_max_request_bytes")]
+    pub max_request_bytes: usize,
+    /// The most bytes of one answer passed on to a client; the answer is
+    /// cut there. A stream a client keeps open (`GET`) is not capped.
+    #[serde(default = "default_mcp_max_answer_bytes")]
+    pub max_answer_bytes: usize,
+    /// Requests one token may have at the node at once.
+    #[serde(default = "default_mcp_in_flight")]
+    pub in_flight: u32,
+    /// Streams (`GET`) open at the node for every token together. Each
+    /// holds a connection to the node for as long as its client keeps it.
+    #[serde(default = "default_mcp_max_streams")]
+    pub max_streams: usize,
+    /// A token refused for its limits this many times within an hour is
+    /// dropped: it must be minted again.
+    #[serde(default = "default_mcp_drop_after")]
+    pub drop_after: u32,
+}
+
+/// One network's public MCP endpoint: where the node's MCP server is, and
+/// the gateway's own token for it.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct McpEndpointConfig {
+    /// A `[[network]]`'s name.
+    pub network: String,
+    /// The node's MCP server (`-mcpport`), `http://127.0.0.1:<port>/`.
+    pub url: String,
+    /// A bearer token for it, read at startup. It must hold `mcp:read` and
+    /// nothing more: every visitor's call goes out under it, and the node
+    /// never sees a visitor's own token.
+    pub token_file: PathBuf,
 }
 
 impl McpConfig {
@@ -163,6 +205,76 @@ impl McpConfig {
             iterations: self.iterations,
             difficulty: self.difficulty,
         }
+    }
+}
+
+impl McpConfig {
+    /// A mint under `key_file` with every other setting at its default,
+    /// and no endpoint.
+    pub fn new(key_file: PathBuf) -> Self {
+        Self {
+            key_file,
+            memory_kib: default_mcp_memory_kib(),
+            iterations: default_mcp_iterations(),
+            difficulty: default_mcp_difficulty(),
+            verifiers: default_mcp_verifiers(),
+            endpoints: Vec::new(),
+            session_idle_secs: default_mcp_session_idle_secs(),
+            max_request_bytes: default_mcp_max_request_bytes(),
+            max_answer_bytes: default_mcp_max_answer_bytes(),
+            in_flight: default_mcp_in_flight(),
+            max_streams: default_mcp_max_streams(),
+            drop_after: default_mcp_drop_after(),
+        }
+    }
+
+    /// The endpoint for `network`, if it serves one.
+    pub fn endpoint(&self, network: &str) -> Option<&McpEndpointConfig> {
+        self.endpoints.iter().find(|e| e.network == network)
+    }
+
+    fn validate_endpoints(&self, networks: &[NetworkConfig]) -> Result<(), ConfigError> {
+        let invalid = |m: String| Err(ConfigError::Invalid(m));
+        let mut seen = BTreeSet::new();
+        for e in &self.endpoints {
+            if !networks.iter().any(|n| n.name == e.network) {
+                return invalid(format!(
+                    "mcp.endpoint: network {:?} is not a [[network]] served",
+                    e.network
+                ));
+            }
+            if !seen.insert(e.network.as_str()) {
+                return invalid(format!(
+                    "mcp.endpoint: network {:?} is given twice",
+                    e.network
+                ));
+            }
+            // As for rpc_url: no TLS client, the node is on loopback.
+            match reqwest::Url::parse(&e.url) {
+                Ok(url) if url.scheme() == "http" && url.has_host() => {}
+                _ => {
+                    return invalid(format!(
+                        "mcp.endpoint {:?}: url must be an http:// URL with a host (the node's \
+                         MCP server on loopback; https is not supported)",
+                        e.network
+                    ));
+                }
+            }
+        }
+        if self.session_idle_secs == 0 {
+            return invalid("mcp.session_idle_secs must be at least 1".into());
+        }
+        if self.max_request_bytes < 1024 || self.max_answer_bytes < 1024 {
+            return invalid(
+                "mcp.max_request_bytes and mcp.max_answer_bytes must be at least 1024".into(),
+            );
+        }
+        if self.in_flight == 0 || self.max_streams == 0 || self.drop_after == 0 {
+            return invalid(
+                "mcp.in_flight, mcp.max_streams and mcp.drop_after must be at least 1".into(),
+            );
+        }
+        Ok(())
     }
 }
 
@@ -209,6 +321,17 @@ pub struct Limits {
     /// MCP token requests for every client together: one bucket.
     #[serde(default = "default_mcp_token_global")]
     pub mcp_token_global: Bucket,
+    /// MCP tool calls (`tools/call`), per token.
+    #[serde(default = "default_mcp_calls")]
+    pub mcp_calls: Bucket,
+    /// Every other request to the MCP endpoint (`initialize`, `tools/list`,
+    /// pings, a stream, a session's end), per token.
+    #[serde(default = "default_mcp_requests")]
+    pub mcp_requests: Bucket,
+    /// Everything the MCP endpoint sends the node, for every token
+    /// together: one bucket, a tool call counting as one.
+    #[serde(default = "default_mcp_global")]
+    pub mcp_global: Bucket,
     /// Buckets idle this long are dropped, in seconds.
     #[serde(default = "default_idle_secs")]
     pub idle_secs: u64,
@@ -263,6 +386,9 @@ impl Default for Limits {
             mcp_challenge_global: default_mcp_challenge_global(),
             mcp_token: default_mcp_token(),
             mcp_token_global: default_mcp_token_global(),
+            mcp_calls: default_mcp_calls(),
+            mcp_requests: default_mcp_requests(),
+            mcp_global: default_mcp_global(),
             idle_secs: default_idle_secs(),
             max_clients: default_max_clients(),
         }
@@ -337,6 +463,46 @@ fn default_mcp_token_global() -> Bucket {
         per_minute: 60,
         burst: 60,
     }
+}
+/// Thirty tool calls a minute per token (plan: "to start").
+fn default_mcp_calls() -> Bucket {
+    Bucket {
+        per_minute: 30,
+        burst: 30,
+    }
+}
+/// A session's handshake, list and pings: well above what a client sends
+/// between its tool calls.
+fn default_mcp_requests() -> Bucket {
+    Bucket {
+        per_minute: 120,
+        burst: 60,
+    }
+}
+/// Ten a second for every token together, on average.
+fn default_mcp_global() -> Bucket {
+    Bucket {
+        per_minute: 600,
+        burst: 300,
+    }
+}
+fn default_mcp_session_idle_secs() -> u64 {
+    120
+}
+fn default_mcp_max_request_bytes() -> usize {
+    256 * 1024
+}
+fn default_mcp_max_answer_bytes() -> usize {
+    32 * 1024 * 1024
+}
+fn default_mcp_in_flight() -> u32 {
+    4
+}
+fn default_mcp_max_streams() -> usize {
+    32
+}
+fn default_mcp_drop_after() -> u32 {
+    20
 }
 fn default_mcp_memory_kib() -> u32 {
     65536
@@ -435,6 +601,11 @@ impl Config {
             let mut key = Some(mcp.key_file.clone());
             expand(&mut key)?;
             mcp.key_file = key.unwrap_or_default();
+            for endpoint in &mut mcp.endpoints {
+                let mut token = Some(endpoint.token_file.clone());
+                expand(&mut token)?;
+                endpoint.token_file = token.unwrap_or_default();
+            }
         }
         for net in &mut self.networks {
             expand(&mut net.rpc_cookie_file)?;
@@ -542,6 +713,9 @@ impl Config {
             ("mcp_challenge_global", l.mcp_challenge_global),
             ("mcp_token", l.mcp_token),
             ("mcp_token_global", l.mcp_token_global),
+            ("mcp_calls", l.mcp_calls),
+            ("mcp_requests", l.mcp_requests),
+            ("mcp_global", l.mcp_global),
         ] {
             if b.per_minute == 0 || b.burst == 0 {
                 return invalid(format!(
@@ -576,6 +750,7 @@ impl Config {
             if !(1..=MCP_VERIFIERS_MAX).contains(&mcp.verifiers) {
                 return invalid(format!("mcp.verifiers: 1 to {MCP_VERIFIERS_MAX}"));
             }
+            mcp.validate_endpoints(&self.networks)?;
         }
         if self.limits.max_clients == 0 {
             return invalid("limits.max_clients must be at least 1".into());
@@ -856,6 +1031,42 @@ mod tests {
         assert!(e.to_string().contains("mcp needs data_dir"), "{e}");
         let c = parse(&format!("data_dir = \"/d\"\n{mcp}{net}")).unwrap();
         assert_eq!(c.mcp.unwrap().difficulty, MCP_DIFFICULTY);
+    }
+
+    #[test]
+    fn an_mcp_endpoint_names_a_network_served_once_over_http() {
+        let base = "data_dir = \"/d\"\n[mcp]\nkey_file = \"~/mcp.key\"\n";
+        let net = "[[network]]\nname=\"main\"\nrpc_url=\"http://a\"\n";
+        let endpoint = |network: &str, url: &str| {
+            format!(
+                "[[mcp.endpoint]]\nnetwork = \"{network}\"\nurl = \"{url}\"\ntoken_file = \"~/m.token\"\n"
+            )
+        };
+        let ok = parse(&format!(
+            "{base}session_idle_secs = 60\n{}{net}",
+            endpoint("main", "http://127.0.0.1:8335/")
+        ))
+        .unwrap();
+        let mcp = ok.mcp.unwrap();
+        assert_eq!(mcp.session_idle_secs, 60);
+        let e = mcp.endpoint("main").unwrap();
+        assert_eq!(e.token_file, Path::new("/home/op/m.token"));
+        assert!(mcp.endpoint("signet").is_none());
+        assert_eq!(ok.limits.mcp_calls.per_minute, 30);
+
+        let e = parse(&format!("{base}{}{net}", endpoint("signet", "http://a/"))).unwrap_err();
+        assert!(e.to_string().contains("not a [[network]] served"), "{e}");
+        let twice = format!(
+            "{}{}",
+            endpoint("main", "http://a/"),
+            endpoint("main", "http://b/")
+        );
+        let e = parse(&format!("{base}{twice}{net}")).unwrap_err();
+        assert!(e.to_string().contains("twice"), "{e}");
+        let e = parse(&format!("{base}{}{net}", endpoint("main", "https://a/"))).unwrap_err();
+        assert!(e.to_string().contains("http://"), "{e}");
+        let e = parse(&format!("{base}in_flight = 0\n{net}")).unwrap_err();
+        assert!(e.to_string().contains("in_flight"), "{e}");
     }
 
     #[test]

@@ -90,11 +90,12 @@ The node flags the site uses, on each network it serves:
 | `-countryfile=<file>.mmdb` | Country totals for `/network/countries`. DB-IP's free IP-to-Country Lite file is CC BY 4.0: set `[site] country_credit` to credit it. |
 | `-crawlexportkeyfile` | Leave the default (`crawlexport.key` in the data directory). The key is created on the first export. It is what keeps node IDs from being turned back into addresses: keep it on the host, out of every backup that leaves it. |
 | `-authfile=<file>` and `-rpcauthbearer` | The gateway's tokens, below. |
+| `-mcp`, `-mcpport=<port>`, `-mcpauth` | The public MCP endpoint (`/mcp/`). Leave `-mcpbind` at its default, loopback: the gateway is the only client. `-mcpauth` makes the node check the gateway's token, so only `mcp:read`'s tools exist for it. |
 | `-rpcbind=127.0.0.1` | RPC on loopback only. |
 
 ## 2. The gateway's tokens
 
-The gateway holds three tokens per network, each with one job. Generate
+The gateway holds four tokens per network, each with one job. Generate
 each and its hash:
 
 ```sh
@@ -131,6 +132,15 @@ id = "site-check"
 hash = "sha256:<hash>"
 capabilities = ["crawl:check"]
 rate_limit = "1/s"
+
+# The public MCP endpoint: every visitor's call reaches the node under this
+# token, so it holds the read-only tools and nothing else. Its rate_limit is
+# the node's backstop above the gateway's own limits.
+[[token]]
+id = "site-mcp"
+hash = "sha256:<hash>"
+capabilities = ["mcp:read"]
+rate_limit = "20/s"
 ```
 
 The `id`s are the node's names for the tokens; the site never shows them.
@@ -171,6 +181,9 @@ In `satd-site.toml` (start from `satd-site.example.toml`):
   proxy. Nothing else may reach the gateway's port.
 - Each network's `rpc_token_file`, `crawl_export_token_file` and
   `crawl_check_token_file` under `/etc/satd-site/`.
+- `[[mcp.endpoint]]` for each network that serves the MCP endpoint: the
+  node's MCP address (`http://127.0.0.1:<-mcpport>/`) and
+  `token_file = "/etc/satd-site/<network>-mcp.token"`.
 - `[site] crawler_addresses`: the addresses the crawl dials from, shown on
   `/network/method`.
 - `[mcp]`, to mint MCP tokens ([below](#mcp-tokens)).
@@ -242,6 +255,28 @@ target/release/satd-mcp-solve calibrate --memory-kib 65536 --iterations 1 --seco
 A solve's length varies, as with any proof of work: the difficulty is the
 average number of hashes, and about one solve in twenty takes three times
 as long.
+
+### The MCP endpoint
+
+With `[[mcp.endpoint]]` for a network (above), `/mcp/` (or
+`/<network>/mcp/`) is the node's MCP server, read-only, for a minted token.
+Every call reaches the node under the `site-mcp` token. The limits are in
+`satd-site.toml` (`[limits] mcp_calls`, `mcp_requests`, `mcp_global` and
+the `[mcp]` endpoint settings); to switch the endpoint off, remove its
+`[[mcp.endpoint]]` and restart the gateway: the page then says the site
+serves none, and minting goes on.
+
+Answers stream as the node writes them. The Caddyfile passes `/mcp/` paths
+through unbuffered and uncompressed, so a stream of server-sent events is
+not held back.
+
+Check it from outside with a token you minted:
+
+```sh
+curl -s https://example.org/mcp/ -H "Authorization: Bearer $TOKEN" \
+  -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"check","version":"1"}}}'
+```
 
 ## 4. The onion service
 
