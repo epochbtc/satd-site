@@ -1032,8 +1032,12 @@ async fn a_built_page_is_never_sent_unfilled() {
         assert!(body.contains("<title>not found</title>"), "{path}: {body}");
         assert!(!body.contains("__SATD_"), "{path}: {body}");
     }
-    // An API miss is JSON, not the page, under any version.
-    for path in ["/api/v1/nope", "/api", "/api/v2/regtest/status"] {
+    // An API miss is JSON, not the page, under any version. `/api` itself
+    // is a page's path: without the page, it is the page's miss.
+    let (status, _, body) = get(gw.addr, "/api").await;
+    assert_eq!(status, 404);
+    assert!(body.contains("<title>not found</title>"), "{body}");
+    for path in ["/api/v1/nope", "/api/v2/regtest/status"] {
         let (status, _, body) = get(gw.addr, path).await;
         assert_eq!(status, 404, "{path}");
         assert!(body.starts_with('{'), "{path}: {body}");
@@ -1159,6 +1163,24 @@ async fn the_built_frontend_is_filled_in_on_every_page() {
         assert_eq!(embedded(&body).await["network"], "regtest", "{path}");
         assert!(body.contains(r#"data-served="regtest""#), "{path}");
     }
+    // The root's API page is at /api, beside the JSON under /api/v1 (here,
+    // without mainnet, it leads to regtest's), and a miss under /api/ is
+    // still the API's JSON miss.
+    let (status, headers, body) = get(gw.addr, "/api").await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(headers["content-type"], "text/html; charset=utf-8");
+    assert!(body.contains("The site’s API"), "{body}");
+    assert!(!body.contains("__SATD_"), "{body}");
+    let response = no_redirects()
+        .get(format!("http://{}/api/", gw.addr))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status().as_u16(), 302);
+    assert_eq!(response.headers()["location"], "/api");
+    let (status, _, body) = get(gw.addr, "/api/v2/regtest/status").await;
+    assert_eq!(status, 404);
+    assert!(body.starts_with('{'), "{body}");
     let (_, _, home) = get(gw.addr, "/regtest").await;
     assert!(home.contains(r#">150</span>"#), "{home}");
     // The countries' rows are in the page, for a visitor with script off.
