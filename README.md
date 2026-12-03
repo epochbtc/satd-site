@@ -319,9 +319,9 @@ or a request with `Authorization`), and a browser following a link to
   `in_flight`, `malformed`, `batch`, `too_large`) keeps the charge of the
   request it refuses, so refusals cost what requests cost and lead to
   `rate_limited` and its strikes; one that is the site's doing (everyone's
-  bucket, the stream cap, the node unavailable) gives it back. A refusal
-  no token's buckets can pay for (no token or not one of the site's, a
-  dropped token, a table of tokens full) costs the client's `[limits] page`
+  bucket, the stream cap, the table of tokens full, the node unavailable)
+  gives it back. A refusal no token's buckets can pay for (no token, not
+  one of the site's, a dropped token) costs the client's `[limits] page`
   bucket instead.
 - **What is kept.** Per token in use: its counters and its session's ID,
   forgotten an hour after it goes quiet. No token, session ID, message or

@@ -632,8 +632,8 @@ struct Refusal {
     message: String,
     retry_after: Option<u64>,
     token: Option<(u64, u64)>,
-    /// Charged to the client's page bucket: a refusal no token's buckets
-    /// pay for (a dropped token, a full table).
+    /// Charged to the client's page bucket: a refusal of a token that has
+    /// no buckets left to pay for it (a dropped token).
     per_client: bool,
 }
 
@@ -784,8 +784,7 @@ impl Endpoint {
                     "busy",
                     "The site's MCP endpoint is tracking as many tokens as it can: try again later.",
                 )
-                .retry(Duration::from_secs(60))
-                .per_client());
+                .retry(Duration::from_secs(60)));
             }
         }
         let entry = table.tokens.entry(info.id).or_insert_with(|| Entry {

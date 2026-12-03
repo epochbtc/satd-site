@@ -1306,10 +1306,10 @@ async fn a_dropped_tokens_refusals_are_charged_to_its_client() {
     assert_eq!(c.call("get_crawl_info").await.status, 429);
 }
 
-/// A token refused because the table is full costs its client's page
-/// bucket too.
+/// A token refused because the table is full is the site's doing: it
+/// costs the client nothing, not even its page bucket.
 #[tokio::test]
-async fn a_full_tables_refusals_are_charged_to_the_client() {
+async fn a_full_tables_refusals_cost_the_client_nothing() {
     let s = stand_in().await;
     let dir = tempfile::tempdir().unwrap();
     let gw = start(&s, dir.path(), |c| {
@@ -1329,7 +1329,9 @@ async fn a_full_tables_refusals_are_charged_to_the_client() {
     let mut c = Client::new(gw.addr, "regtest", two["token"].as_str());
     let a = c.initialize().await;
     assert_eq!((a.status, a.reason().as_str()), (503, "busy"), "{}", a.body);
-    assert_eq!(c.initialize().await.status, 429);
+    for _ in 0..3 {
+        assert_eq!(c.initialize().await.status, 503);
+    }
 }
 
 /// A browser following a link to a network's endpoint goes to its page,
