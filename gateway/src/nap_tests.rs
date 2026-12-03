@@ -211,7 +211,8 @@ fn a_report_of_many_keys_keeps_the_heaviest_and_counts_the_rest() {
     let rows = key_rows("main", &s);
     assert_eq!(rows.matches("<section class=\"key\">").count(), TOP_KEYS);
     assert!(rows.ends_with(&format!(
-        "<p class=\"more\">{} more keys with less weight are not shown here.</p>",
+        "<p class=\"more\">{} more keys with less weight are not shown here; \
+         <a href=\"/api/v1/main/nap/keys\" rel=\"external\">every key</a> is listed in the JSON.</p>",
         count((MAX_KEYS + 3 - TOP_KEYS) as u64)
     )));
     // The same rows from the whole report: what the app draws from the API.
@@ -282,4 +283,102 @@ fn a_keys_view_carries_the_reports_state_and_the_key_when_it_has_it() {
     assert_eq!((head.stale, head.height), (true, Some(150)));
     assert!(KeyView::of("nope", Some(&nap)).key.is_none());
     assert!(KeyView::of("a.small", None).nap.is_none());
+}
+
+/// What the overview's poll is answered with is the summary the page
+/// draws, serialized once when the report is stored, and every key is
+/// listed apart; a stale report is serialized again, once.
+#[test]
+fn the_overview_and_key_list_are_serialized_once_per_report() {
+    let mut a = report_answer();
+    let key = a["keys"][1].clone();
+    let keys: Vec<Value> = (0..TOP_KEYS + 7)
+        .map(|i| {
+            let mut k = key.clone();
+            k["key"] = json!(format!("k{i:04}"));
+            k["weight_sat"] = json!(1_000_000 - i);
+            let v = k["values"][0].clone();
+            k["values"] = json!(
+                (0..TOP_VALUES + 3)
+                    .map(|j| {
+                        let mut v = v.clone();
+                        v["value"] = json!(format!("v{j}"));
+                        v
+                    })
+                    .collect::<Vec<_>>()
+            );
+            k
+        })
+        .collect();
+    a["keys"] = json!(keys);
+    let cache = NapCache::new("regtest");
+    cache.store(NapState::Ready, Some(Report::project(&a).unwrap()));
+    let first = cache.get().unwrap();
+    let again = cache.get().unwrap();
+    assert!(Arc::ptr_eq(&first, &again), "one serialization per report");
+
+    let overview: Nap = serde_json::from_str(&first.overview_json).unwrap();
+    assert_eq!(overview, first.overview);
+    let r = overview.report.unwrap();
+    assert_eq!(r.keys.len(), TOP_KEYS);
+    assert_eq!(r.keys_left_out, 7);
+    assert!(
+        r.keys
+            .iter()
+            .all(|k| k.values.len() == TOP_VALUES && k.values_left_out == 3)
+    );
+    assert!(
+        r.keys
+            .iter()
+            .flat_map(|k| &k.values)
+            .all(|v| v.breakdowns.is_none())
+    );
+    // The page the gateway renders is drawn from the same summary.
+    assert_eq!(
+        key_rows("regtest", &r),
+        key_rows("regtest", first.nap.report.as_ref().unwrap())
+    );
+
+    let list: KeyList = serde_json::from_str(&first.keys_json).unwrap();
+    assert_eq!(list.keys.len(), TOP_KEYS + 7);
+    assert_eq!(list.keys[0].key, "k0000");
+    assert_eq!(list.keys[0].values, (TOP_VALUES + 3) as u64);
+
+    cache.mark_stale();
+    let stale = cache.get().unwrap();
+    assert!(!Arc::ptr_eq(&first, &stale));
+    assert!(stale.overview_json.contains(r#""stale":true"#));
+    assert!(stale.keys_json.contains(r#""stale":true"#));
+}
+
+/// After the newest kept export is dropped and before the next, the index
+/// has an older export's time and no rows: nothing is counted, rather than
+/// none of none.
+#[test]
+fn nodes_serving_nap_are_not_counted_from_an_index_without_rows() {
+    let row: crate::nodes::NodeRow = serde_json::from_value(json!({
+        "id": "00112233445566778899aabbccddeeff", "network": "ipv4", "port": "default",
+        "protocol_version": 70016, "user_agent": null, "height": 150,
+        "services": 1u64 | NODE_NAP, "transport": null, "v2_advertised": null,
+        "implementation": "satd", "confidence": null, "asn": null, "last_seen": null
+    }))
+    .unwrap();
+    let mut index = crate::nodes::NodeIndex {
+        times: vec![100, 200],
+        rows: vec![row],
+        ..Default::default()
+    };
+    assert_eq!(
+        NapPeers::of(&index),
+        Some(NapPeers {
+            t: 200,
+            total: 1,
+            serving: 1
+        })
+    );
+    index.retain(&[100]);
+    assert_eq!(index.latest(), Some(100));
+    assert!(index.rows.is_empty());
+    assert_eq!(NapPeers::of(&index), None);
+    assert_eq!(NapPeers::of(&crate::nodes::NodeIndex::default()), None);
 }

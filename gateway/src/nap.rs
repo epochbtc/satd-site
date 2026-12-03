@@ -279,6 +279,103 @@ pub struct NapPeers {
     pub serving: u64,
 }
 
+impl NapPeers {
+    /// The serving count in the crawl's latest kept export, or `None` when
+    /// there is none: before the first, and after the newest kept export
+    /// has been dropped and before the next, when the index holds no rows
+    /// though it still has an older export's time.
+    pub fn of(index: &crate::nodes::NodeIndex) -> Option<Self> {
+        if index.rows.is_empty() {
+            return None;
+        }
+        Some(Self {
+            t: index.latest()?,
+            total: index.rows.len() as u64,
+            serving: index.with_services(NODE_NAP) as u64,
+        })
+    }
+}
+
+/// Every key the gateway keeps of a report, without its values: what the
+/// overview's summary leaves out, listed for the API
+/// (`/api/v1/{network}/nap/keys`). At most [`MAX_KEYS`] entries.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct KeyList {
+    pub fetched_at: u64,
+    pub stale: bool,
+    pub state: NapState,
+    pub height: Option<u64>,
+    /// Heaviest first.
+    pub keys: Vec<KeyEntry>,
+    pub keys_left_out: u64,
+}
+
+/// One key in [`KeyList`]: its weights and how many values it has.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct KeyEntry {
+    pub key: String,
+    pub weight_sat: u64,
+    pub outpoints: u64,
+    pub coverage_ppm: u64,
+    pub withdrawn: Sum,
+    /// Every value the report has for the key, listed on its page or not.
+    pub values: u64,
+}
+
+impl KeyList {
+    pub fn of(nap: &Nap) -> Self {
+        let r = nap.report.as_ref();
+        Self {
+            fetched_at: nap.fetched_at,
+            stale: nap.stale,
+            state: nap.state,
+            height: r.map(|r| r.height),
+            keys: r.map_or_else(Vec::new, |r| {
+                r.keys
+                    .iter()
+                    .map(|k| KeyEntry {
+                        key: k.key.clone(),
+                        weight_sat: k.weight_sat,
+                        outpoints: k.outpoints,
+                        coverage_ppm: k.coverage_ppm,
+                        withdrawn: k.withdrawn,
+                        values: k.values_total(),
+                    })
+                    .collect()
+            }),
+            keys_left_out: r.map_or(0, |r| r.keys_left_out),
+        }
+    }
+}
+
+/// A report as served, built once each time it is stored: the report kept
+/// (key pages are read from it), the summary the overview draws, and that
+/// summary and the key list serialized, so an API request copies bytes.
+#[derive(Debug)]
+pub struct Served {
+    pub nap: Nap,
+    /// [`TOP_KEYS`] keys with [`TOP_VALUES`] values each, no breakdowns.
+    pub overview: Nap,
+    /// `overview` as JSON.
+    pub overview_json: String,
+    /// [`KeyList::of`] `nap`, as JSON.
+    pub keys_json: String,
+}
+
+impl Served {
+    pub fn new(nap: Nap) -> Self {
+        let overview = nap.summary(TOP_KEYS, TOP_VALUES);
+        let overview_json = serde_json::to_string(&overview).unwrap_or_else(|_| "null".into());
+        let keys_json = serde_json::to_string(&KeyList::of(&nap)).unwrap_or_else(|_| "null".into());
+        Self {
+            nap,
+            overview,
+            overview_json,
+            keys_json,
+        }
+    }
+}
+
 /// One key's page: the key asked for, the report's state, and the key when
 /// the report has it.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -474,7 +571,7 @@ fn unix_now() -> u64 {
 #[derive(Debug)]
 pub struct NapCache {
     network: String,
-    inner: RwLock<Option<Arc<Nap>>>,
+    inner: RwLock<Option<Arc<Served>>>,
     /// The last ask failed: logged once per outage.
     failing: AtomicBool,
 }
@@ -492,7 +589,7 @@ impl NapCache {
         &self.network
     }
 
-    pub fn get(&self) -> Option<Arc<Nap>> {
+    pub fn get(&self) -> Option<Arc<Served>> {
         self.inner
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -509,7 +606,7 @@ impl NapCache {
         *self
             .inner
             .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::new(nap));
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::new(Served::new(nap)));
     }
 
     /// The node did not answer: keep what is stored and mark it stale.
@@ -519,11 +616,11 @@ impl NapCache {
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(current) = guard.as_ref()
-            && !current.stale
+            && !current.nap.stale
         {
-            let mut nap = (**current).clone();
+            let mut nap = current.nap.clone();
             nap.stale = true;
-            *guard = Some(Arc::new(nap));
+            *guard = Some(Arc::new(Served::new(nap)));
         }
     }
 
@@ -798,8 +895,10 @@ pub fn key_rows(network: &str, report: &Report) -> String {
     let more = report.keys_total().saturating_sub(shown);
     if more > 0 {
         out.push_str(&format!(
-            "<p class=\"more\">{} with less weight are not shown here.</p>",
-            esc(&plural(more, "more key", "more keys"))
+            "<p class=\"more\">{} with less weight are not shown here; \
+             <a href=\"/api/v1/{}/nap/keys\" rel=\"external\">every key</a> is listed in the JSON.</p>",
+            esc(&plural(more, "more key", "more keys")),
+            esc(network),
         ));
     }
     out

@@ -13,7 +13,8 @@
 //! | `GET /api/v1/{network}/network/snapshots/{timestamp}` | one kept export, checked again as it is read ([`crate::history`]) |
 //! | `GET /api/v1/{network}/network/nodes` | one page of the latest kept export's nodes, filtered ([`crate::nodes`]) |
 //! | `GET /api/v1/{network}/network/nodes/{id}` | one node by its ID or onion, and its history across the kept exports |
-//! | `GET /api/v1/{network}/nap` | NAP's report without its breakdowns, and the peers serving NAP ([`crate::nap`]) |
+//! | `GET /api/v1/{network}/nap` | NAP's report as the overview draws it: the heaviest keys and values, the rest counted, and the peers serving NAP ([`crate::nap`]) |
+//! | `GET /api/v1/{network}/nap/keys` | every key kept of the report, with its weights and how many values it has |
 //! | `GET /api/v1/{network}/nap/keys/{key}` | one key of the report, with each value's breakdowns |
 //! | `GET /`, `/about`, `/signet`, `/signet/about`, ... | a page of the built frontend, filled in from the cache ([`crate::page`]) |
 //! | `GET /network/nodes/{id}`, `/signet/network/nodes/{id}`, ... | one node's page: the built page for nodes, filled in for that node |
@@ -95,7 +96,7 @@ impl AppState {
         self.histories.iter().find(|h| h.network() == name)
     }
 
-    fn nap(&self, name: &str) -> Option<Arc<crate::nap::Nap>> {
+    fn nap(&self, name: &str) -> Option<Arc<crate::nap::Served>> {
         self.naps
             .iter()
             .find(|n| n.network() == name)
@@ -105,11 +106,7 @@ impl AppState {
     /// The reachable nodes serving NAP in the crawl's latest kept export.
     fn nap_peers(&self, name: &str) -> Option<crate::nap::NapPeers> {
         let index = self.history(name).and_then(|h| h.nodes())?;
-        Some(crate::nap::NapPeers {
-            t: index.latest()?,
-            total: index.rows.len() as u64,
-            serving: index.with_services(crate::nap::NODE_NAP) as u64,
-        })
+        crate::nap::NapPeers::of(&index)
     }
 
     fn check_client(&self, name: &str) -> Option<&crate::node::CheckClient> {
@@ -528,27 +525,66 @@ async fn node(
     response
 }
 
-/// NAP's report, summarized: every key with its values' weights and
-/// shares, without the breakdowns, and the reachable nodes serving NAP.
-/// `nap` is null until the node has answered once.
+/// A JSON answer assembled from parts already serialized: each request
+/// copies bytes, and the report is serialized once per refresh.
+fn json_parts(parts: &[&str], max_age: &'static str) -> Response {
+    let mut response = parts.concat().into_response();
+    let h = response.headers_mut();
+    h.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+    h.insert(CACHE_CONTROL, HeaderValue::from_static(max_age));
+    response
+}
+
+fn json_string(s: &str) -> String {
+    serde_json::to_string(s).unwrap_or_else(|_| "\"\"".into())
+}
+
+/// NAP's report as the overview draws it: the heaviest [`TOP_KEYS`] keys
+/// with their heaviest [`TOP_VALUES`] values, without the breakdowns, the
+/// rest counted (`keys_left_out`, `values_left_out`), and the reachable
+/// nodes serving NAP. `nap` is null until the node has answered once.
+/// Every key is listed by `/nap/keys`, and each key's values by its own.
+///
+/// [`TOP_KEYS`]: crate::nap::TOP_KEYS
+/// [`TOP_VALUES`]: crate::nap::TOP_VALUES
 async fn nap(State(state): State<Arc<AppState>>, Path(network): Path<String>) -> Response {
     if state.network(&network).is_none() {
         return api_error(StatusCode::NOT_FOUND, "no such network");
     }
-    let nap = state
-        .nap(&network)
-        .map(|n| n.summary(crate::nap::MAX_KEYS, crate::nap::MAX_VALUES));
-    let mut response = Json(json!({
-        "network": network,
-        "nap": nap,
-        "peers": state.nap_peers(&network),
-    }))
-    .into_response();
-    response.headers_mut().insert(
-        CACHE_CONTROL,
-        HeaderValue::from_static("public, max-age=30"),
-    );
-    response
+    let served = state.nap(&network);
+    let peers = serde_json::to_string(&state.nap_peers(&network)).unwrap_or_else(|_| "null".into());
+    json_parts(
+        &[
+            "{\"network\":",
+            &json_string(&network),
+            ",\"nap\":",
+            served.as_ref().map_or("null", |s| s.overview_json.as_str()),
+            ",\"peers\":",
+            &peers,
+            "}",
+        ],
+        "public, max-age=30",
+    )
+}
+
+/// Every key the gateway keeps of the report, heaviest first, each with
+/// its weights and how many values it has ([`crate::nap::KeyList`]).
+/// `keys` is null until the node has answered once.
+async fn nap_keys(State(state): State<Arc<AppState>>, Path(network): Path<String>) -> Response {
+    if state.network(&network).is_none() {
+        return api_error(StatusCode::NOT_FOUND, "no such network");
+    }
+    let served = state.nap(&network);
+    json_parts(
+        &[
+            "{\"network\":",
+            &json_string(&network),
+            ",\"keys\":",
+            served.as_ref().map_or("null", |s| s.keys_json.as_str()),
+            "}",
+        ],
+        "public, max-age=30",
+    )
 }
 
 /// One key of NAP's report with each value's breakdowns, and the report's
@@ -565,7 +601,8 @@ async fn nap_key(
     if !crate::nap::valid_key(&key) {
         return api_error(StatusCode::NOT_FOUND, "no such key");
     }
-    let view = KeyView::of(&key, state.nap(&network).as_deref());
+    let served = state.nap(&network);
+    let view = KeyView::of(&key, served.as_ref().map(|s| &s.nap));
     let found = view.key.is_some();
     let mut body = json!({"network": network, "view": view});
     if !found {
@@ -690,15 +727,14 @@ fn render_asked(
     }
     // Only NAP's overview carries the report, and only a key's page its key.
     if template.uses(crate::nap::NAP_KEY_ROWS) {
-        embedded.nap = state
-            .nap(network)
-            .map(|n| n.summary(crate::nap::TOP_KEYS, crate::nap::TOP_VALUES));
+        embedded.nap = state.nap(network).map(|s| s.overview.clone());
         embedded.nap_peers = state.nap_peers(network);
     }
     if template.uses(crate::nap::NAP_VALUE_ROWS)
         && let Some(key) = ask.nap_key
     {
-        embedded.nap_key = Some(KeyView::of(key, state.nap(network).as_deref()));
+        let served = state.nap(network);
+        embedded.nap_key = Some(KeyView::of(key, served.as_ref().map(|s| &s.nap)));
     }
     if template.uses(explorer::NODE_HISTORY) {
         embedded.node = ask.node.and_then(|id| {
@@ -797,7 +833,7 @@ async fn frontend(
             // A key the report does not have is a miss, said on its own page.
             let missing = state
                 .nap(network)
-                .and_then(|n| n.report.as_ref().map(|r| r.key(&key).is_none()))
+                .and_then(|s| s.nap.report.as_ref().map(|r| r.key(&key).is_none()))
                 .unwrap_or(false);
             let status = if missing {
                 StatusCode::NOT_FOUND
@@ -1091,6 +1127,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/{network}/network/nodes", get(nodes))
         .route("/{network}/network/nodes/{id}", get(node))
         .route("/{network}/nap", get(nap))
+        .route("/{network}/nap/keys", get(nap_keys))
         .route("/{network}/nap/keys/{key}", get(nap_key))
         .fallback(api_not_found)
         .layer(middleware::from_fn_with_state(state.clone(), rate_limit));

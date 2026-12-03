@@ -47,7 +47,8 @@ the built pages once, at startup: restart it after every frontend build.
 | `GET /api/v1/{network}/network/snapshots/{timestamp}` | one kept export, in Bitnodes' snapshot shape; gzip-encoded when the client accepts it |
 | `GET /api/v1/{network}/network/nodes` | one page (100) of the newest kept export's nodes, by ID, filtered by `network`, `ua`, `height`, `services`, `transport`, `implementation`, `asn`, `seen`; `page` |
 | `GET /api/v1/{network}/network/nodes/{id}` | one node by its ID (an onion by its address), and its history across the kept exports |
-| `GET /api/v1/{network}/nap` | NAP's report without its breakdowns: each key and value's weight, coins, share and coverage, the counts of attestations, and the reachable nodes serving NAP |
+| `GET /api/v1/{network}/nap` | NAP's report as `/nap` draws it: the heaviest 100 keys with their heaviest 5 values (weight, coins, share, coverage), the rest counted, the counts of attestations, and the reachable nodes serving NAP |
+| `GET /api/v1/{network}/nap/keys` | every key kept of the report, heaviest first, with its weights and how many values it has |
 | `GET /api/v1/{network}/nap/keys/{key}` | one key of the report, each value broken down by coin value, anchor age, coin age and script type, with its concentration; 404, with the report's state, for a key it does not have |
 | `GET /`, `/about`, `/network`, `/network/software`, `/network/transport`, `/network/networks`, `/network/countries`, `/network/nodes`, `/network/nodes/{id}`, `/network/check`, `/network/method`, `/network/archive`, `/network/api`, `/nap`, `/nap/{key}`, `/nap/attest` | mainnet's pages; `/signet`, `/signet/network` and so on for the others |
 | `POST /network/check`, `/signet/network/check`, ... | the node check: the check page with the node's answer |
@@ -141,7 +142,8 @@ aggregator, is shown as such, and an empty report reads as an explanation.
   that submits or removes an attestation is on the allowlist.
 - **Bounded.** The heaviest 1,000 keys of a report are kept, each with its
   heaviest 200 values; the rest are counted. The overview shows the
-  heaviest 100 keys with 5 values each, and each key's page
+  heaviest 100 keys with 5 values each, and its JSON is the same summary,
+  serialized once per report; each key's page
   (`/nap/{key}`, the key one escaped path segment) all of its values,
   breaking down the heaviest 20.
 - **Nodes serving NAP** are counted from the crawl's latest kept export:

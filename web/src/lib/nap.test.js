@@ -75,7 +75,11 @@ test('the overview shows the heaviest keys and values, and counts the rest', () 
 	assert.equal(rows.split('<section class="key">').length - 1, TOP_KEYS);
 	assert.equal(rows.split('<tr><th scope="row">').length - 1, TOP_KEYS * TOP_VALUES);
 	assert.ok(rows.includes('>1 more value</a>'), rows.slice(0, 2000));
-	assert.ok(rows.endsWith('<p class="more">5 more keys with less weight are not shown here.</p>'));
+	assert.ok(
+		rows.endsWith(
+			'<p class="more">5 more keys with less weight are not shown here; <a href="/api/v1/main/nap/keys" rel="external">every key</a> is listed in the JSON.</p>'
+		)
+	);
 });
 
 test('a key’s page breaks down its heaviest values, and points at the JSON for the rest', () => {

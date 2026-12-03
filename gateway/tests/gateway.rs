@@ -32,7 +32,8 @@ struct FakeNode {
     height: AtomicU64,
     /// 0: `getnapreport` answers [`nap_report`]; 1: the node has no such
     /// method; 2: the aggregator is off; 3: an empty report; 4: the node
-    /// is busy (the tip kept changing).
+    /// is busy (the tip kept changing); 5: a report of [`MANY_KEYS`] keys
+    /// of [`MANY_VALUES`] values each.
     nap: AtomicU8,
     calls: Mutex<Vec<String>>,
     /// Each `dumpcrawlsnapshot` call's parameters and credential.
@@ -78,6 +79,30 @@ async fn rpc(
         "uptime" => json!(1234),
         "getnapreport" => match node.nap.load(Ordering::SeqCst) {
             0 => nap_report(),
+            5 => {
+                let mut r = nap_report();
+                let key = r["keys"][1].clone();
+                let keys: Vec<Value> = (0..MANY_KEYS)
+                    .map(|i| {
+                        let mut k = key.clone();
+                        k["key"] = json!(format!("k{i:04}"));
+                        k["weight_sat"] = json!(1_000_000 - i);
+                        let v = k["values"][0].clone();
+                        k["values"] = json!(
+                            (0..MANY_VALUES)
+                                .map(|j| {
+                                    let mut v = v.clone();
+                                    v["value"] = json!(format!("v{j}"));
+                                    v
+                                })
+                                .collect::<Vec<_>>()
+                        );
+                        k
+                    })
+                    .collect();
+                r["keys"] = json!(keys);
+                r
+            }
             3 => {
                 let mut r = nap_report();
                 r["keys"] = json!([]);
@@ -239,6 +264,10 @@ fn nap_report() -> Value {
 }
 
 const PLANTED: &str = "198.51.100.23:8333";
+
+/// More keys and values than the overview draws.
+const MANY_KEYS: usize = 130;
+const MANY_VALUES: usize = 9;
 
 /// An address a visitor checks.
 const CHECKED: &str = "203.0.113.50:8333";
@@ -2291,4 +2320,51 @@ async fn the_nodes_serving_nap_are_counted_from_the_latest_snapshot() {
     let (_, _, list) = get(gw.addr, "/api/v1/regtest/network/nodes?services=nap").await;
     let list: Value = serde_json::from_str(&list).unwrap();
     assert_eq!(list["list"]["matched"], 1, "{list}");
+}
+
+/// The overview's poll is answered with what the page draws (the heaviest
+/// 100 keys with 5 values each, the rest counted) and not the whole report;
+/// every key is listed apart, and each key's values on its own.
+#[tokio::test]
+async fn the_overviews_json_is_what_the_page_draws_and_every_key_is_listed_apart() {
+    let (node, node_addr) = fake_node().await;
+    node.nap.store(5, Ordering::SeqCst);
+    let gw = satd_site::start(&config(node_addr)).await.unwrap();
+    let body = wait_for(gw.addr, "/api/v1/regtest/nap", |_, b| {
+        b.contains(r#""state":"ready""#)
+    })
+    .await;
+    let (_, headers, _) = get(gw.addr, "/api/v1/regtest/nap").await;
+    assert_eq!(headers["content-type"], "application/json");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["network"], "regtest");
+    assert!(v["peers"].is_null());
+    let report = &v["nap"]["report"];
+    let keys = report["keys"].as_array().unwrap();
+    assert_eq!(keys.len(), 100);
+    assert_eq!(report["keys_left_out"], MANY_KEYS - 100);
+    for k in keys {
+        assert_eq!(k["values"].as_array().unwrap().len(), 5);
+        assert_eq!(k["values_left_out"], MANY_VALUES - 5);
+        assert!(k["values"][0].get("breakdowns").is_none());
+    }
+
+    let (status, headers, body) = get(gw.addr, "/api/v1/regtest/nap/keys").await;
+    assert_eq!(status, 200);
+    assert_eq!(headers["content-type"], "application/json");
+    let list: Value = serde_json::from_str(&body).unwrap();
+    let all = list["keys"]["keys"].as_array().unwrap();
+    assert_eq!(all.len(), MANY_KEYS);
+    assert_eq!(all[0]["key"], "k0000");
+    assert_eq!(all[0]["values"], MANY_VALUES);
+    assert_eq!(list["keys"]["state"], "ready");
+
+    // A key past the overview's hundred has its own page and JSON.
+    let (status, _, body) = get(gw.addr, "/api/v1/regtest/nap/keys/k0120").await;
+    assert_eq!(status, 200);
+    let one: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(
+        one["view"]["key"]["values"].as_array().unwrap().len(),
+        MANY_VALUES
+    );
 }

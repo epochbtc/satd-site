@@ -178,7 +178,9 @@ export function keyRows(network, report) {
 	}
 	const more = report.keys.length + report.keys_left_out - Math.min(report.keys.length, TOP_KEYS);
 	if (more > 0) {
-		out += `<p class="more">${esc(plural(more, 'more key', 'more keys'))} with less weight are not shown here.</p>`;
+		out +=
+			`<p class="more">${esc(plural(more, 'more key', 'more keys'))} with less weight are not shown here; ` +
+			`<a href="/api/v1/${esc(network)}/nap/keys" rel="external">every key</a> is listed in the JSON.</p>`;
 	}
 	return out;
 }
