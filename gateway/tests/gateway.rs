@@ -1146,6 +1146,7 @@ async fn the_built_frontend_is_filled_in_on_every_page() {
         "/regtest/network/check",
         "/regtest/network/archive",
         "/regtest/network/api",
+        "/regtest/api",
         "/regtest/network/nodes",
         "/regtest/nap",
         "/regtest/nap/attest",
@@ -1224,6 +1225,23 @@ async fn the_built_frontend_is_filled_in_on_every_page() {
     let (_, _, api) = get(gw.addr, "/regtest/network/api").await;
     assert!(api.contains("6,000 a minute, 1,000 at once"), "{api}");
     assert!(api.contains("sat-cli getcrawlinfo"), "{api}");
+    // The site's API page states every limit, the MCP ones too, and the
+    // JSON under it is still JSON.
+    let (status, _, site_api) = get(gw.addr, "/regtest/api").await;
+    assert_eq!(status, 200);
+    for words in [
+        "6,000 a minute, 1,000 at once",
+        "1 an hour, 1 at once",
+        "30 a minute, 30 at once",
+        "600 a minute, 300 at once",
+        "sat-cli -regtest getnapreport",
+    ] {
+        assert!(site_api.contains(words), "{words}: {site_api}");
+    }
+    let (status, headers, networks) = get(gw.addr, "/api/v1/networks").await;
+    assert_eq!(status, 200);
+    assert_eq!(headers["content-type"], "application/json");
+    assert!(networks.contains("regtest"), "{networks}");
     // Without the export: the pages say so.
     let (_, _, plain) = get(gw.addr, "/regtest/network/software").await;
     assert!(plain.contains(r#"data-bd="none""#), "{plain}");

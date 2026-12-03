@@ -74,6 +74,7 @@
 		<ul>
 			<li><a href="https://epochbtc.github.io/satd/">Operator Manual</a></li>
 			<li><a href="https://github.com/epochbtc/satd/releases">Releases</a></li>
+			<li><a href={href(net, '/api')}>API</a></li>
 			<li><a href={href(net, '/about')}>About this site</a></li>
 		</ul>
 	</footer>

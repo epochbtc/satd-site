@@ -143,6 +143,14 @@ const SLOTS: &[&str] = &[
     "lim_download",
     "lim_download_global",
     "lim_check",
+    "lim_mcp_challenge",
+    "lim_mcp_challenge_global",
+    "lim_mcp_token",
+    "lim_mcp_token_global",
+    "lim_mcp_mint",
+    "lim_mcp_calls",
+    "lim_mcp_requests",
+    "lim_mcp_global",
     // Whom the countries page credits for its country data, from `[site]`.
     "has_country_credit",
     "country_credit",
@@ -626,6 +634,14 @@ impl Values {
             set("lim_download", rate(l.download));
             set("lim_download_global", rate(l.download_global));
             set("lim_check", rate(l.check));
+            set("lim_mcp_challenge", rate(l.mcp_challenge));
+            set("lim_mcp_challenge_global", rate(l.mcp_challenge_global));
+            set("lim_mcp_token", rate(l.mcp_token));
+            set("lim_mcp_token_global", rate(l.mcp_token_global));
+            set("lim_mcp_mint", rate(l.mcp_mint));
+            set("lim_mcp_calls", rate(l.mcp_calls));
+            set("lim_mcp_requests", rate(l.mcp_requests));
+            set("lim_mcp_global", rate(l.mcp_global));
         }
         let archive = embedded.archive.as_deref().unwrap_or_default();
         set(

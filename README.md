@@ -54,7 +54,7 @@ the built pages once, at startup: restart it after every frontend build.
 | `GET /api/v1/{network}/nap` | NAP's report as `/nap` draws it: the heaviest 100 keys with their heaviest 5 values (weight, coins, share, coverage), the rest counted, the counts of attestations, and the reachable nodes serving NAP |
 | `GET /api/v1/{network}/nap/keys` | every key kept of the report, heaviest first, with its weights and how many values it has |
 | `GET /api/v1/{network}/nap/keys/{key}` | one key of the report, each value broken down by coin value, anchor age, coin age and script type, with its concentration; 404, with the report's state, for a key it does not have |
-| `GET /`, `/about`, `/network`, `/network/software`, `/network/transport`, `/network/networks`, `/network/countries`, `/network/nodes`, `/network/nodes/{id}`, `/network/check`, `/network/method`, `/network/archive`, `/network/api`, `/nap`, `/nap/{key}`, `/nap/attest`, `/mcp` | mainnet's pages; `/signet`, `/signet/network` and so on for the others |
+| `GET /`, `/about`, `/network`, `/network/software`, `/network/transport`, `/network/networks`, `/network/countries`, `/network/nodes`, `/network/nodes/{id}`, `/network/check`, `/network/method`, `/network/archive`, `/network/api`, `/nap`, `/nap/{key}`, `/nap/attest`, `/mcp`, `/api` | mainnet's pages; `/signet`, `/signet/network` and so on for the others |
 | `POST /network/check`, `/signet/network/check`, ... | the node check: the check page with the node's answer |
 
 The network pages need a satd node of 0.8 or later running its crawl

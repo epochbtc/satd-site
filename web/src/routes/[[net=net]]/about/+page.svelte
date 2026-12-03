@@ -5,6 +5,7 @@
 	import { networkName } from '#lib/format.js';
 
 	const net = $derived(page.params.net ?? 'main');
+	const prefix = $derived(net === 'main' ? '' : `/${net}`);
 	const named = $derived(site.operator ? 'yes' : 'no');
 	const contact = $derived(site.contact ? 'yes' : 'no');
 </script>
@@ -50,7 +51,7 @@
 			a timer and serves the last answer, so no visitor's request reaches the node.
 		</p>
 		<p class="prose">
-			The same answers are served as JSON under <a href="/api/v1/networks" rel="external"><code>/api/v1/</code></a>.
+			The same answers are served as JSON under <code>/api/v1/</code>: <a href="{prefix}/api">the API</a>.
 		</p>
 	</section>
 </article>

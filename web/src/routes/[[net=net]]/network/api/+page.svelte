@@ -102,7 +102,7 @@
 		Every number on these pages comes from these endpoints, as JSON, for {name}. Each is
 		<code>GET</code>, needs no key, and is answered from what the site holds, never by asking the node.
 		The node check has no JSON form: it is <a href="{prefix}/network/check">a form</a>, for a visitor
-		checking their own node.
+		checking their own node. The rest of the site’s endpoints: <a href="{prefix}/api">the API</a>.
 	</p>
 
 	<section aria-labelledby="endpoints">
