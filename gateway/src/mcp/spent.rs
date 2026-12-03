@@ -3,9 +3,10 @@
 //! A challenge is good for one token. Its nonce is kept until its block is
 //! too far below the tip for the challenge to be accepted at all
 //! ([`CHALLENGE_BLOCKS`]), so the table holds at most about a day of mints.
-//! With a data directory it is kept in a file too, so a restart does not
-//! let a used solution be spent again: one line per nonce, appended as it
-//! is spent and rewritten when the tip prunes it. A nonce names nobody.
+//! It is kept in a file in the data directory too, so a restart does not
+//! let a used solution be spent again: one line per nonce, appended and
+//! synced to disk before its token is issued, and rewritten (synced, then
+//! renamed into place) when the tip prunes it. A nonce names nobody.
 
 use std::collections::HashMap;
 use std::io::Write as _;
@@ -43,6 +44,9 @@ pub enum Spend {
     Recorded,
     /// Already spent.
     Spent,
+    /// It could not be written to disk, so it is not recorded: no token
+    /// may be issued for it now.
+    Unwritten,
     /// The table is full.
     Full,
 }
@@ -89,7 +93,12 @@ impl Spent {
                     }
                 }
             }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                // Created now, and its directory entry synced, so a spend
+                // appended later survives a crash.
+                std::fs::File::create(&file)?.sync_all()?;
+                sync_dir(dir)?;
+            }
             Err(e) => return Err(e),
         }
         Ok(Self {
@@ -140,10 +149,16 @@ impl Spent {
                 .create(true)
                 .append(true)
                 .open(file)
-                .and_then(|mut f| f.write_all(line.as_bytes()));
+                .and_then(|mut f| {
+                    f.write_all(line.as_bytes())?;
+                    f.sync_data()
+                });
             if let Err(e) = written {
-                // Still spent in memory: only a restart could forget it.
+                // Not durable, so not spent: a restart could forget it and
+                // let the solution mint again. The client may try again.
                 tracing::warn!(error = %e, "MCP mint: spent nonce not written to its file");
+                entries.remove(&nonce);
+                return Spend::Unwritten;
             }
         }
         Spend::Recorded
@@ -173,11 +188,26 @@ impl Spent {
             ));
         }
         let tmp = file.with_extension("tmp");
-        let written = std::fs::write(&tmp, text).and_then(|()| std::fs::rename(&tmp, file));
+        let written = (|| -> std::io::Result<()> {
+            let mut f = std::fs::File::create(&tmp)?;
+            f.write_all(text.as_bytes())?;
+            f.sync_all()?;
+            std::fs::rename(&tmp, file)?;
+            match file.parent() {
+                Some(dir) => sync_dir(dir),
+                None => Ok(()),
+            }
+        })();
         if let Err(e) = written {
             tracing::warn!(error = %e, "MCP mint: spent nonces' file not rewritten");
         }
     }
+}
+
+/// Sync a directory, so a file created or renamed in it stays after a
+/// crash.
+fn sync_dir(dir: &Path) -> std::io::Result<()> {
+    std::fs::File::open(dir)?.sync_all()
 }
 
 #[cfg(test)]

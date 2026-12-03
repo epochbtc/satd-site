@@ -51,7 +51,8 @@ idle_secs = 600
 max_clients = 100000
 
 # The MCP token mint: tokens for proof of work, on every network served.
-# Without this section the site mints none.
+# Without this section the site mints none. It needs data_dir, where it keeps
+# the challenges already traded for a token so a restart cannot reopen them.
 # [mcp]
 # The HMAC key challenges and tokens are made under. Generate it once on the
 # host (openssl rand -hex 32), readable by the gateway alone; replacing it

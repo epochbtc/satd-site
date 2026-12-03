@@ -61,8 +61,8 @@ pub async fn start(config: &Config) -> Result<Running, StartError> {
     let mut histories = Vec::new();
     let mut checks = Vec::new();
     let mut windows = Vec::new();
-    // The nonces already minted, kept across restarts when there is a data
-    // directory to keep them in.
+    // The nonces already minted, kept across restarts in the data directory
+    // (the configuration refuses [mcp] without one).
     let spent = match (&config.mcp, config.data_dir.as_deref()) {
         (None, _) => None,
         (Some(_), Some(dir)) => {
@@ -70,7 +70,11 @@ pub async fn start(config: &Config) -> Result<Running, StartError> {
                 StartError::Mcp(format!("spent nonces: {e}"))
             })?))
         }
-        (Some(_), None) => Some(Arc::new(mcp::Spent::in_memory())),
+        (Some(_), None) => {
+            return Err(StartError::Mcp(
+                "the mint needs data_dir, to keep the spent challenges in".into(),
+            ));
+        }
     };
     for net in &config.networks {
         if let (Some(export), Some(data_dir)) =

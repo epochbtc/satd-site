@@ -563,6 +563,13 @@ impl Config {
             ));
         }
         if let Some(mcp) = &self.mcp {
+            // The spent nonces must outlive a restart, or a solution could
+            // be traded for a second token after one.
+            if self.data_dir.is_none() {
+                return invalid(
+                    "mcp needs data_dir, to keep the spent challenges in across restarts".into(),
+                );
+            }
             mcp.work()
                 .check()
                 .map_err(|e| ConfigError::Invalid(format!("mcp: {e}")))?;
@@ -839,6 +846,16 @@ mod tests {
     fn both_credentials_are_refused() {
         let both = "[[network]]\nname=\"main\"\nrpc_url=\"http://a\"\nrpc_cookie_file=\"/c\"\nrpc_token_file=\"/t\"\n";
         assert!(parse(both).unwrap_err().to_string().contains("not both"));
+    }
+
+    #[test]
+    fn the_mint_needs_a_data_dir() {
+        let mcp = "[mcp]\nkey_file = \"/k\"\n";
+        let net = "[[network]]\nname=\"main\"\nrpc_url=\"http://a\"\n";
+        let e = parse(&format!("{mcp}{net}")).unwrap_err();
+        assert!(e.to_string().contains("mcp needs data_dir"), "{e}");
+        let c = parse(&format!("data_dir = \"/d\"\n{mcp}{net}")).unwrap();
+        assert_eq!(c.mcp.unwrap().difficulty, MCP_DIFFICULTY);
     }
 
     #[test]

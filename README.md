@@ -214,9 +214,10 @@ onion, where there is no address to count by.
   the expiry height. Replacing the key ends every challenge and every
   token at once.
 - **What is kept**: the nonces of challenges already traded for a token,
-  until their blocks are too far below the tip to be accepted
-  (`data_dir/mcp-spent`, so a restart does not let a solution be used
-  twice). Nothing names a client, and no challenge, solution or token is
+  until their blocks are too far below the tip to be accepted, in
+  `data_dir/mcp-spent`, synced to disk before the token is issued, so a
+  restart or a crash does not let a solution be used twice. `[mcp]`
+  therefore needs `data_dir`. Nothing names a client, and no challenge, solution or token is
   logged.
 - **Limits**: each endpoint has its own bucket per client and one for
   everyone (`[limits] mcp_challenge`, `mcp_token` and their `_global`),

@@ -384,7 +384,7 @@ pub async fn token(
             Ok(true) => match spent.spend(nonce, &chain, height) {
                 Spend::Recorded => Checked::Minted,
                 Spend::Spent => Checked::Spent,
-                Spend::Full => Checked::Full,
+                Spend::Full | Spend::Unwritten => Checked::Full,
             },
             _ => Checked::NoWork,
         }
@@ -410,7 +410,7 @@ pub async fn token(
             return refuse(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "unavailable",
-                "the mint is full for now: try again after the next block",
+                "the mint cannot record a spent challenge now: send this one again later",
             );
         }
         Err(_) => {
