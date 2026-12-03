@@ -879,8 +879,8 @@ async fn frontend(
     let path = decoded.as_str();
 
     // Under /api/ but not a version this gateway serves: JSON, as the
-    // API's own misses are.
-    if path == "api" || path.starts_with("api/") {
+    // API's own misses are. `/api` itself is a page, the API's own.
+    if path.starts_with("api/") {
         if let Some(limited) = over_limit(&state, peer, request.headers()) {
             return limited;
         }

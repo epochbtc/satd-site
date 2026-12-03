@@ -44,7 +44,19 @@ import { keepKeyAnswer, keyJson } from './nap.js';
  * @property {import('./nap.js').KeyView} [nap_key]  one NAP key and the report's state, on its page only
  *
  * @typedef {{ per_minute?: number, per_hour?: number, burst: number }} Bucket
- * @typedef {{ page: Bucket, download: Bucket, download_global: Bucket, check?: Bucket, mcp_calls?: Bucket, mcp_mint?: Bucket }} Limits
+ * @typedef {object} Limits
+ * @property {Bucket} page
+ * @property {Bucket} download
+ * @property {Bucket} download_global
+ * @property {Bucket} [check]
+ * @property {Bucket} [mcp_challenge]
+ * @property {Bucket} [mcp_challenge_global]
+ * @property {Bucket} [mcp_token]
+ * @property {Bucket} [mcp_token_global]
+ * @property {Bucket} [mcp_mint]
+ * @property {Bucket} [mcp_calls]
+ * @property {Bucket} [mcp_requests]
+ * @property {Bucket} [mcp_global]
  */
 
 /**

@@ -35,7 +35,8 @@ export default defineConfig({
 		})
 	],
 	server: {
-		// `npm run dev` against a gateway on its default address.
-		proxy: { '/api': process.env.SATD_SITE_GATEWAY ?? 'http://127.0.0.1:8080' }
+		// `npm run dev` against a gateway on its default address. Only the
+		// JSON: `/api` itself is a page.
+		proxy: { '/api/v1': process.env.SATD_SITE_GATEWAY ?? 'http://127.0.0.1:8080' }
 	}
 });
