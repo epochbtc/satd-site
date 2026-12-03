@@ -321,6 +321,9 @@ pub struct Limits {
     /// MCP token requests for every client together: one bucket.
     #[serde(default = "default_mcp_token_global")]
     pub mcp_token_global: Bucket,
+    /// MCP tokens minted, per client: charged only for a token issued.
+    #[serde(default = "default_mcp_mint")]
+    pub mcp_mint: Bucket,
     /// MCP tool calls (`tools/call`), per token.
     #[serde(default = "default_mcp_calls")]
     pub mcp_calls: Bucket,
@@ -342,17 +345,58 @@ pub struct Limits {
     pub max_clients: usize,
 }
 
-#[derive(Debug, Clone, Copy, Deserialize, serde::Serialize, PartialEq)]
+/// A token bucket: `burst` at once, refilled at `per_minute` or
+/// `per_hour` (exactly one of the two is set).
+#[derive(Debug, Clone, Copy, Default, Deserialize, serde::Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Bucket {
+    #[serde(default, skip_serializing_if = "is_zero")]
     pub per_minute: u32,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub per_hour: u32,
     pub burst: u32,
 }
 
+fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+
 impl Bucket {
+    /// `burst` at once, `n` more a minute.
+    pub const fn per_minute(n: u32, burst: u32) -> Self {
+        Self {
+            per_minute: n,
+            per_hour: 0,
+            burst,
+        }
+    }
+
+    /// `burst` at once, `n` more an hour.
+    pub const fn per_hour(n: u32, burst: u32) -> Self {
+        Self {
+            per_minute: 0,
+            per_hour: n,
+            burst,
+        }
+    }
+
+    /// Requests added back each second.
+    pub fn per_sec(self) -> f64 {
+        if self.per_hour > 0 {
+            f64::from(self.per_hour) / 3600.0
+        } else {
+            f64::from(self.per_minute) / 60.0
+        }
+    }
+
     /// How long an emptied bucket takes to refill, in seconds.
     pub fn refill_secs(self) -> u64 {
-        (u64::from(self.burst) * 60).div_ceil(u64::from(self.per_minute.max(1)))
+        let (n, secs) = if self.per_hour > 0 {
+            (self.per_hour, 3600)
+        } else {
+            (self.per_minute, 60)
+        };
+        (u64::from(self.burst) * secs).div_ceil(u64::from(n.max(1)))
     }
 }
 
@@ -386,6 +430,7 @@ impl Default for Limits {
             mcp_challenge_global: default_mcp_challenge_global(),
             mcp_token: default_mcp_token(),
             mcp_token_global: default_mcp_token_global(),
+            mcp_mint: default_mcp_mint(),
             mcp_calls: default_mcp_calls(),
             mcp_requests: default_mcp_requests(),
             mcp_global: default_mcp_global(),
@@ -408,83 +453,54 @@ fn default_crawl_poll_secs() -> u64 {
     crate::status::CRAWL_POLL_SECS
 }
 fn default_page() -> Bucket {
-    Bucket {
-        per_minute: 60,
-        burst: 30,
-    }
+    Bucket::per_minute(60, 30)
 }
 /// A mainnet export is a megabyte or more: a few in a row, then one each
 /// half minute.
 fn default_download() -> Bucket {
-    Bucket {
-        per_minute: 2,
-        burst: 6,
-    }
+    Bucket::per_minute(2, 6)
 }
 /// One a second for every client together, on average.
 fn default_download_global() -> Bucket {
-    Bucket {
-        per_minute: 60,
-        burst: 60,
-    }
+    Bucket::per_minute(60, 60)
 }
 /// A check takes up to a minute of the node's time: three in a row, then
 /// one a minute.
 fn default_check() -> Bucket {
-    Bucket {
-        per_minute: 1,
-        burst: 3,
-    }
+    Bucket::per_minute(1, 3)
 }
 /// A challenge costs one HMAC: a few in a row, then two a minute.
 fn default_mcp_challenge() -> Bucket {
-    Bucket {
-        per_minute: 2,
-        burst: 10,
-    }
+    Bucket::per_minute(2, 10)
 }
 fn default_mcp_challenge_global() -> Bucket {
-    Bucket {
-        per_minute: 600,
-        burst: 600,
-    }
+    Bucket::per_minute(600, 600)
 }
 /// A token request costs the gateway one Argon2id hash, and a client needs
 /// one token a month: three tries, then one a minute.
 fn default_mcp_token() -> Bucket {
-    Bucket {
-        per_minute: 1,
-        burst: 3,
-    }
+    Bucket::per_minute(1, 3)
 }
 /// One a second for every client together, on average.
 fn default_mcp_token_global() -> Bucket {
-    Bucket {
-        per_minute: 60,
-        burst: 60,
-    }
+    Bucket::per_minute(60, 60)
+}
+/// One token an hour per client (plan), whatever its tries cost.
+fn default_mcp_mint() -> Bucket {
+    Bucket::per_hour(1, 1)
 }
 /// Thirty tool calls a minute per token (plan: "to start").
 fn default_mcp_calls() -> Bucket {
-    Bucket {
-        per_minute: 30,
-        burst: 30,
-    }
+    Bucket::per_minute(30, 30)
 }
 /// A session's handshake, list and pings: well above what a client sends
 /// between its tool calls.
 fn default_mcp_requests() -> Bucket {
-    Bucket {
-        per_minute: 120,
-        burst: 60,
-    }
+    Bucket::per_minute(120, 60)
 }
 /// Ten a second for every token together, on average.
 fn default_mcp_global() -> Bucket {
-    Bucket {
-        per_minute: 600,
-        burst: 300,
-    }
+    Bucket::per_minute(600, 300)
 }
 fn default_mcp_session_idle_secs() -> u64 {
     120
@@ -713,14 +729,18 @@ impl Config {
             ("mcp_challenge_global", l.mcp_challenge_global),
             ("mcp_token", l.mcp_token),
             ("mcp_token_global", l.mcp_token_global),
+            ("mcp_mint", l.mcp_mint),
             ("mcp_calls", l.mcp_calls),
             ("mcp_requests", l.mcp_requests),
             ("mcp_global", l.mcp_global),
         ] {
-            if b.per_minute == 0 || b.burst == 0 {
+            if (b.per_minute == 0) == (b.per_hour == 0) {
                 return invalid(format!(
-                    "limits.{name}: per_minute and burst must be at least 1"
+                    "limits.{name}: give per_minute or per_hour, one of the two"
                 ));
+            }
+            if b.burst == 0 {
+                return invalid(format!("limits.{name}: burst must be at least 1"));
             }
         }
         // A bucket dropped as idle comes back full. If that could happen
@@ -1073,5 +1093,51 @@ mod tests {
     fn zero_limits_are_refused() {
         let zero = "[limits]\npage = { per_minute = 0, burst = 1 }\n[[network]]\nname=\"main\"\nrpc_url=\"http://a\"\n";
         assert!(parse(zero).unwrap_err().to_string().contains("per_minute"));
+    }
+
+    #[test]
+    fn a_bucket_refills_by_the_minute_or_by_the_hour() {
+        let net = "[[network]]\nname=\"main\"\nrpc_url=\"http://a\"\n";
+        // The mint's default: one token an hour, kept for that hour.
+        let c = parse(net).unwrap();
+        assert_eq!(c.limits.mcp_mint, Bucket::per_hour(1, 1));
+        assert_eq!(c.limits.mcp_mint.refill_secs(), 3600);
+        assert_eq!(
+            c.limits.idle_for(c.limits.mcp_mint),
+            std::time::Duration::from_secs(3600)
+        );
+        let c = parse(&format!(
+            "[limits]\nmcp_mint = {{ per_hour = 2, burst = 3 }}\n{net}"
+        ))
+        .unwrap();
+        assert_eq!(c.limits.mcp_mint, Bucket::per_hour(2, 3));
+        assert_eq!(c.limits.mcp_mint.refill_secs(), 5400);
+        assert!((c.limits.mcp_mint.per_sec() - 2.0 / 3600.0).abs() < 1e-12);
+        assert!((Bucket::per_minute(30, 1).per_sec() - 0.5).abs() < 1e-12);
+        // One of the two, never both or neither.
+        for bucket in [
+            "{ per_minute = 1, per_hour = 1, burst = 1 }",
+            "{ burst = 1 }",
+            "{ per_hour = 0, burst = 1 }",
+        ] {
+            let e = parse(&format!("[limits]\nmcp_mint = {bucket}\n{net}"))
+                .unwrap_err()
+                .to_string();
+            assert!(
+                e.contains("limits.mcp_mint: give per_minute or per_hour"),
+                "{e}"
+            );
+        }
+        let e = parse(&format!(
+            "[limits]\nmcp_mint = {{ per_hour = 1, burst = 0 }}\n{net}"
+        ))
+        .unwrap_err()
+        .to_string();
+        assert!(e.contains("limits.mcp_mint: burst"), "{e}");
+        // As the API states it: only the rate that is set.
+        let json = serde_json::to_value(Bucket::per_hour(1, 1)).unwrap();
+        assert_eq!(json, serde_json::json!({"per_hour": 1, "burst": 1}));
+        let json = serde_json::to_value(Bucket::per_minute(60, 30)).unwrap();
+        assert_eq!(json, serde_json::json!({"per_minute": 60, "burst": 30}));
     }
 }

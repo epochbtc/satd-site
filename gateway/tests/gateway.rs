@@ -355,10 +355,7 @@ fn config(node: SocketAddr) -> Config {
         site: Default::default(),
         mcp: None,
         limits: Limits {
-            page: Bucket {
-                per_minute: 6000,
-                burst: 1000,
-            },
+            page: Bucket::per_minute(6000, 1000),
             ..Limits::default()
         },
         networks: vec![NetworkConfig {
@@ -810,10 +807,7 @@ async fn before_the_node_answers_status_is_503_and_not_ready() {
 async fn over_the_limit_is_429_with_retry_after_and_health_is_not_charged() {
     let (_node, node_addr) = fake_node().await;
     let mut config = config(node_addr);
-    config.limits.page = Bucket {
-        per_minute: 1,
-        burst: 3,
-    };
+    config.limits.page = Bucket::per_minute(1, 3);
     let gw = satd_site::start(&config).await.unwrap();
 
     let mut statuses = Vec::new();
@@ -1108,10 +1102,7 @@ async fn pages_are_charged_to_the_client_and_files_are_not() {
     let dir = fixture_frontend();
     let mut config = config(node_addr);
     config.static_dir = Some(dir.path().to_owned());
-    config.limits.page = Bucket {
-        per_minute: 1,
-        burst: 2,
-    };
+    config.limits.page = Bucket::per_minute(1, 2);
     config.limits.idle_secs = 120;
     let gw = satd_site::start(&config).await.unwrap();
     for _ in 0..5 {
@@ -1368,20 +1359,11 @@ async fn downloads_are_charged_per_client_and_for_everyone() {
     }
     // One download per client.
     let mut per_client = with_history(node_addr, dir.path().join("a").as_path());
-    per_client.limits.download = Bucket {
-        per_minute: 1,
-        burst: 1,
-    };
+    per_client.limits.download = Bucket::per_minute(1, 1);
     // One for everyone, and plenty per client.
     let mut shared = with_history(node_addr, dir.path().join("b").as_path());
-    shared.limits.download = Bucket {
-        per_minute: 6000,
-        burst: 1000,
-    };
-    shared.limits.download_global = Bucket {
-        per_minute: 1,
-        burst: 1,
-    };
+    shared.limits.download = Bucket::per_minute(6000, 1000);
+    shared.limits.download_global = Bucket::per_minute(1, 1);
     for config in [per_client, shared] {
         let gw = satd_site::start(&config).await.unwrap();
         let body = wait_for(gw.addr, "/api/v1/regtest/network/snapshots", |_, b| {
@@ -1826,10 +1808,7 @@ async fn a_check_the_gateway_refuses_never_reaches_the_node() {
     let dir = tempfile::tempdir().unwrap();
     let frontend = check_frontend();
     let mut limited = with_check(node_addr, dir.path(), frontend.path());
-    limited.limits.check = Bucket {
-        per_minute: 1,
-        burst: 1,
-    };
+    limited.limits.check = Bucket::per_minute(1, 1);
     let gw = satd_site::start(&limited).await.unwrap();
 
     for headers in [

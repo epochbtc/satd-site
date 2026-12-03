@@ -19,7 +19,7 @@
 	const view = $derived(served.net === net ? served.view : null);
 	const offered = $derived(site.checkOffered[net] ?? true);
 	const c = $derived(/** @type {Record<string, string | undefined>} */ (checkSlots(offered, view)));
-	const limit = $derived(site.limits?.check ? rate(site.limits.check.per_minute, site.limits.check.burst) : undefined);
+	const limit = $derived(site.limits?.check ? rate(site.limits.check) : undefined);
 
 	/** @param {string} n */
 	const t = (n) => slot(n, c[n]);

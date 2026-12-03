@@ -111,7 +111,7 @@ impl From<Bucket> for Rate {
     fn from(b: Bucket) -> Self {
         Rate {
             burst: f64::from(b.burst),
-            per_sec: f64::from(b.per_minute) / 60.0,
+            per_sec: b.per_sec(),
         }
     }
 }
@@ -831,10 +831,16 @@ impl Endpoint {
                     "This token kept going over its limits and has been dropped: mint a new one.",
                 ));
             }
+            let calls = self.settings.calls_bucket;
             let message = if is_call {
                 format!(
-                    "This token's limit is {} tool calls a minute: wait {} s.",
-                    self.settings.calls_bucket.per_minute,
+                    "This token's limit is {} tool calls {}: wait {} s.",
+                    crate::page::count(u64::from(calls.per_hour.max(calls.per_minute))),
+                    if calls.per_hour > 0 {
+                        "an hour"
+                    } else {
+                        "a minute"
+                    },
                     wait.as_secs_f64().ceil().max(1.0)
                 )
             } else {

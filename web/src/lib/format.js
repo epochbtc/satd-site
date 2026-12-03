@@ -80,12 +80,14 @@ export function size(bytes) {
 }
 
 /**
- * A token bucket in words: `60 a minute, 30 at once`.
- * @param {number} perMinute
- * @param {number} burst
+ * A token bucket in words: `60 a minute, 30 at once` or `1 an hour, 1 at
+ * once`.
+ * @param {{ per_minute?: number, per_hour?: number, burst: number }} b
  */
-export function rate(perMinute, burst) {
-	return `${count(perMinute)} a minute, ${count(burst)} at once`;
+export function rate(b) {
+	const hourly = (b.per_hour ?? 0) > 0;
+	const n = hourly ? (b.per_hour ?? 0) : (b.per_minute ?? 0);
+	return `${count(n)} ${hourly ? 'an hour' : 'a minute'}, ${count(b.burst)} at once`;
 }
 
 /** A Unix time as `HH:MM UTC`. @param {number} unix */
