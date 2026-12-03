@@ -76,6 +76,10 @@ struct McpNode {
     /// gateway's own tool list).
     seen: Mutex<Vec<(Option<String>, Vec<String>)>>,
     calls: AtomicU64,
+    /// Every request that reached the node, the gateway's own included.
+    requests: AtomicU64,
+    /// Ending a session takes the node two seconds.
+    slow_delete: std::sync::atomic::AtomicBool,
 }
 
 /// A body that sends one event and then stays open until dropped.
@@ -107,6 +111,7 @@ async fn mcp(
     method: Method,
     body: Bytes,
 ) -> Response {
+    node.requests.fetch_add(1, Ordering::SeqCst);
     let session = headers
         .get("mcp-session-id")
         .and_then(|v| v.to_str().ok())
@@ -136,6 +141,9 @@ async fn mcp(
     }
     match method {
         Method::DELETE => {
+            if node.slow_delete.load(Ordering::SeqCst) {
+                tokio::time::sleep(Duration::from_secs(2)).await;
+            }
             let Some(s) = session else {
                 return StatusCode::BAD_REQUEST.into_response();
             };
@@ -961,6 +969,154 @@ async fn a_request_over_the_size_limit_is_refused() {
     let a = c.post(json!("not a message")).await;
     assert_eq!(a.status, 400);
     assert_eq!(a.message()["error"]["code"], -32700);
+}
+
+/// satd's MCP server takes one message per request (a batch gets 415):
+/// the gateway refuses a batch itself, and charges it like any request.
+#[tokio::test]
+async fn a_batch_is_refused_before_the_node_and_charged() {
+    let s = stand_in().await;
+    let dir = tempfile::tempdir().unwrap();
+    let gw = start(&s, dir.path(), |c| {
+        c.limits.mcp_requests = Bucket {
+            per_minute: 1,
+            burst: 2,
+        };
+    })
+    .await;
+    let t = token(gw.addr, "regtest").await;
+    let mut c = Client::new(gw.addr, "regtest", t["token"].as_str());
+    let before = s.node.requests.load(Ordering::SeqCst);
+    let batch = json!([
+        {"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+        {"jsonrpc": "2.0", "id": 2, "method": "ping"},
+        {"jsonrpc": "2.0", "id": 3, "method": "ping"}
+    ]);
+    for _ in 0..2 {
+        let a = c.post(batch.clone()).await;
+        assert_eq!(
+            (a.status, a.reason().as_str()),
+            (400, "batch"),
+            "{}",
+            a.body
+        );
+        assert_eq!(a.message()["error"]["code"], -32600);
+    }
+    let a = c.post(batch).await;
+    assert_eq!((a.status, a.reason().as_str()), (429, "rate_limited"));
+    assert_eq!(s.node.requests.load(Ordering::SeqCst), before);
+}
+
+/// The sweep ends idle sessions at the node side by side: a slow node
+/// holds up neither the sweep nor the other sessions' ends.
+#[tokio::test]
+async fn idle_sessions_are_ended_at_the_node_side_by_side() {
+    let s = stand_in().await;
+    let dir = tempfile::tempdir().unwrap();
+    let gw = start(&s, dir.path(), |_| {}).await;
+    let mut ids = Vec::new();
+    for _ in 0..3 {
+        let t = token(gw.addr, "regtest").await;
+        let mut c = Client::new(gw.addr, "regtest", t["token"].as_str());
+        assert_eq!(c.initialize().await.status, 200);
+        ids.push(c.session.clone().unwrap());
+    }
+    s.node.slow_delete.store(true, Ordering::SeqCst);
+    let endpoint = gw.state.mcp.as_ref().unwrap().endpoint.as_ref().unwrap();
+    let t0 = std::time::Instant::now();
+    endpoint.close_idle(
+        std::time::Instant::now() + Duration::from_secs(3600),
+        |_| None,
+    );
+    assert!(
+        t0.elapsed() < Duration::from_millis(500),
+        "{:?}",
+        t0.elapsed()
+    );
+    // Three ends of two seconds each: about two seconds side by side, six
+    // one after another.
+    loop {
+        let open = ids
+            .iter()
+            .filter(|id| s.node.sessions.lock().unwrap().contains(*id))
+            .count();
+        if open == 0 {
+            break;
+        }
+        assert!(
+            t0.elapsed() < Duration::from_millis(3500),
+            "{open} still open"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// A refusal of the token's own making (a session it does not hold, a
+/// second session) is charged like the request it is, so refusals cannot
+/// be had for nothing.
+#[tokio::test]
+async fn refusals_of_the_tokens_own_making_are_charged() {
+    let s = stand_in().await;
+    let dir = tempfile::tempdir().unwrap();
+    let gw = start(&s, dir.path(), |c| {
+        c.limits.mcp_requests = Bucket {
+            per_minute: 1,
+            burst: 4,
+        };
+    })
+    .await;
+    let t = token(gw.addr, "regtest").await;
+    let mut a = Client::new(gw.addr, "regtest", t["token"].as_str());
+    assert_eq!(a.initialize().await.status, 200);
+    let mut b = Client::new(gw.addr, "regtest", t["token"].as_str());
+    assert_eq!(b.initialize().await.status, 409);
+    let mut lost = Client::new(gw.addr, "regtest", t["token"].as_str());
+    lost.session = Some("not-a-session".into());
+    let list = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"});
+    for _ in 0..2 {
+        assert_eq!(lost.post(list.clone()).await.status, 404);
+    }
+    let r = lost.post(list).await;
+    assert_eq!(
+        (r.status, r.reason().as_str()),
+        (429, "rate_limited"),
+        "{}",
+        r.body
+    );
+}
+
+/// A request the node fails (here, a node not answering) is the site's
+/// doing: its charge is given back.
+#[tokio::test]
+async fn a_request_the_node_fails_is_not_charged() {
+    let s = stand_in().await;
+    let dir = tempfile::tempdir().unwrap();
+    let dead = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    let gw = start(&s, dir.path(), |c| {
+        c.limits.mcp_requests = Bucket {
+            per_minute: 1,
+            burst: 2,
+        };
+        // The listener above is closed again by now: nothing answers there.
+        for e in &mut c.mcp.as_mut().unwrap().endpoints {
+            e.url = format!("http://{dead}/");
+        }
+    })
+    .await;
+    let t = token(gw.addr, "regtest").await;
+    let mut c = Client::new(gw.addr, "regtest", t["token"].as_str());
+    for _ in 0..4 {
+        let a = c.initialize().await;
+        assert_eq!(
+            (a.status, a.reason().as_str()),
+            (502, "unavailable"),
+            "{}",
+            a.body
+        );
+    }
 }
 
 #[tokio::test]

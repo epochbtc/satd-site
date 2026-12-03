@@ -75,6 +75,9 @@ pub const SESSION_HEADER: &str = "mcp-session-id";
 /// window, so going quiet does not wipe a token's strikes early.
 const ENTRY_IDLE: Duration = Duration::from_secs(3600);
 
+/// Ending a session at the node may take this long.
+const END_TIMEOUT: Duration = Duration::from_secs(10);
+
 /// A request's own answer, once it has started, may take this long in all.
 const POST_TIMEOUT: Duration = Duration::from_secs(120);
 
@@ -283,6 +286,7 @@ impl NodeMcp {
         let _ = self
             .request(&self.post, Method::DELETE)
             .header(SESSION_HEADER, id)
+            .timeout(END_TIMEOUT)
             .send()
             .await;
     }
@@ -492,24 +496,32 @@ struct Asked {
     id: Option<Value>,
 }
 
-fn read_messages(body: &[u8]) -> Result<Asked, ()> {
-    let value: Value = serde_json::from_slice(body).map_err(|_| ())?;
-    let mut asked = Asked::default();
-    let messages = match &value {
-        Value::Array(items) if !items.is_empty() => items.as_slice(),
-        Value::Object(_) => std::slice::from_ref(&value),
-        _ => return Err(()),
+/// Why a request's body is refused before it reaches the node.
+#[derive(Debug, PartialEq, Eq)]
+enum BodyError {
+    /// Not one JSON-RPC message as JSON.
+    Malformed,
+    /// A JSON-RPC batch. satd's MCP server (rmcp) takes one message per
+    /// request and answers a batch 415, as MCP has since 2025-06-18.
+    Batch,
+}
+
+fn read_messages(body: &[u8]) -> Result<Asked, BodyError> {
+    let value: Value = serde_json::from_slice(body).map_err(|_| BodyError::Malformed)?;
+    let Value::Object(message) = &value else {
+        return Err(if value.is_array() {
+            BodyError::Batch
+        } else {
+            BodyError::Malformed
+        });
     };
-    for m in messages {
-        match m.get("method").and_then(Value::as_str) {
-            Some("tools/call") => asked.calls += 1,
-            Some("initialize") => asked.initialize = true,
-            _ => {}
-        }
+    let mut asked = Asked::default();
+    match message.get("method").and_then(Value::as_str) {
+        Some("tools/call") => asked.calls = 1,
+        Some("initialize") => asked.initialize = true,
+        _ => {}
     }
-    if let Value::Object(o) = &value {
-        asked.id = o.get("id").cloned();
-    }
+    asked.id = message.get("id").cloned();
     Ok(asked)
 }
 
@@ -601,6 +613,8 @@ impl Stream for Metered {
 /// A refusal, as a JSON-RPC error a client shows, with an HTTP status.
 struct Refusal {
     status: StatusCode,
+    /// The JSON-RPC error code.
+    code: i64,
     reason: &'static str,
     message: String,
     retry_after: Option<u64>,
@@ -611,11 +625,17 @@ impl Refusal {
     fn new(status: StatusCode, reason: &'static str, message: impl Into<String>) -> Self {
         Refusal {
             status,
+            code: -32001,
             reason,
             message: message.into(),
             retry_after: None,
             token: None,
         }
+    }
+
+    fn code(mut self, code: i64) -> Self {
+        self.code = code;
+        self
     }
 
     fn retry(mut self, wait: Duration) -> Self {
@@ -645,7 +665,7 @@ impl Refusal {
         let body = json!({
             "jsonrpc": "2.0",
             "id": id.unwrap_or(Value::Null),
-            "error": {"code": -32001, "message": self.message, "data": data},
+            "error": {"code": self.code, "message": self.message, "data": data},
         });
         let mut response = (self.status, Json(body)).into_response();
         let h = response.headers_mut();
@@ -715,6 +735,7 @@ impl Endpoint {
         method: &Method,
         session_id: Option<&str>,
         asked: &Asked,
+        reject: Option<Refusal>,
         now: Instant,
     ) -> Result<(Hold, Session), Refusal> {
         let s = &self.settings;
@@ -797,6 +818,13 @@ impl Endpoint {
                     .token(info),
             );
         }
+        // From here a refusal keeps what the request was charged, unless it
+        // is the site's doing (everyone's bucket, the stream cap): a token
+        // cannot have refusals for nothing, and one that keeps asking for
+        // them runs into its limits, and its strikes.
+        if let Some(refusal) = reject {
+            return Err(refusal);
+        }
         let refund = |entry: &mut Entry| {
             if calls > 0.0 {
                 entry.calls.give(s.calls, calls);
@@ -805,7 +833,6 @@ impl Endpoint {
             }
         };
         if entry.in_flight >= s.in_flight {
-            refund(entry);
             return Err(Refusal::new(
                 StatusCode::TOO_MANY_REQUESTS,
                 "in_flight",
@@ -824,7 +851,6 @@ impl Endpoint {
             (Some(sid), _) => match &entry.session {
                 Some(Slot::Open { id, .. }) if id == sid => Session::In(sid.to_owned()),
                 _ => {
-                    refund(entry);
                     return Err(Refusal::new(
                         StatusCode::NOT_FOUND,
                         "no_session",
@@ -850,7 +876,6 @@ impl Endpoint {
                     }
                 };
                 if let Some(wait) = live {
-                    refund(entry);
                     return Err(Refusal::new(
                         StatusCode::CONFLICT,
                         "session_open",
@@ -954,6 +979,19 @@ impl Endpoint {
         Ok((hold, session))
     }
 
+    /// Give back what a request was charged, when the node failed it: the
+    /// site's doing, not the token's.
+    fn refund(&self, token: &[u8; 16], calls: u32) {
+        let s = &self.settings;
+        if let Some(entry) = self.lock().tokens.get_mut(token) {
+            if calls > 0 {
+                entry.calls.give(s.calls, f64::from(calls));
+            } else {
+                entry.requests.give(s.requests, 1.0);
+            }
+        }
+    }
+
     /// End a session at the node, in the background.
     fn end_later(&self, network: &str, id: String) {
         if let Some(node) = self.node(network).cloned() {
@@ -1051,18 +1089,22 @@ impl Endpoint {
         let mut ticker = tokio::time::interval(Duration::from_secs(60));
         loop {
             ticker.tick().await;
-            let close = self.sweep_at(Instant::now(), |network| {
+            self.close_idle(Instant::now(), |network| {
                 windows
                     .iter()
                     .find(|w| w.network() == network)
                     .and_then(|w| w.tip())
                     .map(|(h, _)| h)
             });
-            for (network, id) in close {
-                if let Some(node) = self.node(&network) {
-                    node.end_session(&id).await;
-                }
-            }
+        }
+    }
+
+    /// Sweep at `now`, and end the idle sessions at the node, each in a
+    /// task of its own: a node slow to answer delays none of the others,
+    /// and not the next sweep.
+    pub fn close_idle(&self, now: Instant, tip: impl Fn(&str) -> Option<u64>) {
+        for (network, id) in self.sweep_at(now, tip) {
+            self.end_later(&network, id);
         }
     }
 }
@@ -1220,40 +1262,50 @@ pub async fn serve(
 
     // The body: read whole (it is one message, or a few), capped, and read
     // for what it asks.
+    // A body refused here is still charged to the token, as any request
+    // is (`Endpoint::admit`).
+    let mut reject = None;
     let body = match axum::body::to_bytes(request.into_body(), endpoint.settings.max_request_bytes)
         .await
     {
         Ok(b) => b,
         Err(_) => {
-            return Refusal::new(
+            reject = Some(Refusal::new(
                 StatusCode::PAYLOAD_TOO_LARGE,
                 "too_large",
                 format!(
                     "A request may be at most {} bytes.",
                     endpoint.settings.max_request_bytes
                 ),
-            )
-            .respond(None);
+            ));
+            Bytes::new()
         }
     };
-    let asked = if method == Method::POST {
+    let asked = if method == Method::POST && reject.is_none() {
         match read_messages(&body) {
             Ok(a) => a,
-            Err(()) => {
-                let mut r = Refusal::new(
-                    StatusCode::BAD_REQUEST,
-                    "malformed",
-                    "Send a JSON-RPC message as JSON.",
-                )
-                .respond(None);
+            Err(BodyError::Malformed) => {
                 // JSON-RPC's own code for a parse error.
-                *r.body_mut() = Body::from(
-                    json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32700,
-                        "message": "Send a JSON-RPC message as JSON.",
-                        "data": {"reason": "malformed"}}})
-                    .to_string(),
+                reject = Some(
+                    Refusal::new(
+                        StatusCode::BAD_REQUEST,
+                        "malformed",
+                        "Send one JSON-RPC message as JSON.",
+                    )
+                    .code(-32700),
                 );
-                return r;
+                Asked::default()
+            }
+            Err(BodyError::Batch) => {
+                reject = Some(
+                    Refusal::new(
+                        StatusCode::BAD_REQUEST,
+                        "batch",
+                        "Send one JSON-RPC message per request: the node takes no batches.",
+                    )
+                    .code(-32600),
+                );
+                Asked::default()
             }
         }
     } else {
@@ -1269,6 +1321,7 @@ pub async fn serve(
         &method,
         session_id.as_deref(),
         &asked,
+        reject,
         Instant::now(),
     ) {
         Ok(admitted) => admitted,
@@ -1295,6 +1348,7 @@ pub async fn serve(
         Err(e) => {
             // The hold, dropped here, gives an `initialize`'s slot back.
             drop(hold);
+            endpoint.refund(&info.id, asked.calls);
             tracing::warn!(network = %network, error = %e.without_url(), "MCP node not reached");
             return Refusal::new(
                 StatusCode::BAD_GATEWAY,
@@ -1312,6 +1366,7 @@ pub async fn serve(
         // the visitor's doing.
         tracing::warn!(network = %network, status = status.as_u16(),
             "the node refused the gateway's MCP token");
+        endpoint.refund(&info.id, asked.calls);
         return Refusal::new(
             StatusCode::BAD_GATEWAY,
             "unavailable",
@@ -1320,6 +1375,7 @@ pub async fn serve(
         .respond(asked.id);
     }
     if status == StatusCode::TOO_MANY_REQUESTS {
+        endpoint.refund(&info.id, asked.calls);
         return Refusal::new(
             StatusCode::TOO_MANY_REQUESTS,
             "busy",
@@ -1400,22 +1456,23 @@ mod tests {
     }
 
     #[test]
-    fn tool_calls_are_counted_in_one_message_or_a_batch() {
+    fn a_tool_call_is_read_from_one_message_and_a_batch_is_refused() {
         let one = read_messages(br#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{}}"#)
             .unwrap();
         assert_eq!((one.calls, one.initialize), (1, false));
         assert_eq!(one.id, Some(json!(7)));
         let batch = read_messages(
-            br#"[{"jsonrpc":"2.0","id":1,"method":"tools/call"},{"jsonrpc":"2.0","id":2,"method":"tools/call"},{"jsonrpc":"2.0","method":"notifications/initialized"}]"#,
-        )
-        .unwrap();
-        assert_eq!(batch.calls, 2);
-        assert_eq!(batch.id, None);
+            br#"[{"jsonrpc":"2.0","id":1,"method":"tools/call"},{"jsonrpc":"2.0","method":"notifications/initialized"}]"#,
+        );
+        assert_eq!(batch.unwrap_err(), BodyError::Batch);
+        assert_eq!(read_messages(b"[]").unwrap_err(), BodyError::Batch);
         let init = read_messages(br#"{"jsonrpc":"2.0","id":0,"method":"initialize"}"#).unwrap();
         assert!(init.initialize);
-        assert!(read_messages(b"[]").is_err());
-        assert!(read_messages(b"not json").is_err());
-        assert!(read_messages(b"3").is_err());
+        assert_eq!(
+            read_messages(b"not json").unwrap_err(),
+            BodyError::Malformed
+        );
+        assert_eq!(read_messages(b"3").unwrap_err(), BodyError::Malformed);
     }
 
     #[test]

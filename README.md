@@ -264,6 +264,7 @@ or a request with `Authorization`), and a browser following a link to
 
   | Status | `reason` | When |
   |---|---|---|
+  | 400 | `malformed`, `batch` | not one JSON-RPC message as JSON; a batch (satd's server takes one message per request) |
   | 401 | `no_token`, `malformed`, `unknown`, `expired` | no token, not this site's, or past its expiry height |
   | 403 | `other_network` | a token minted for another network |
   | 403 | `dropped` | a token that kept going over its limits |
@@ -284,6 +285,11 @@ or a request with `Authorization`), and a browser following a link to
   refused for its limits `[mcp] drop_after` times within an hour is dropped
   until it expires, and must be minted again (a restart forgets drops).
   Above all tokens, `[limits] mcp_global` and `[mcp] max_streams`.
+  A refusal of the token's own making (`no_session`, `session_open`,
+  `in_flight`, `malformed`, `batch`, `too_large`) keeps the charge of the
+  request it refuses, so refusals cost what requests cost and lead to
+  `rate_limited` and its strikes; one that is the site's doing (everyone's
+  bucket, the stream cap, the node unavailable) gives it back.
 - **What is kept.** Per token in use: its counters and its session's ID,
   forgotten an hour after it goes quiet. No token, session ID, message or
   client address is logged.
