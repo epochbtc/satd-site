@@ -34,7 +34,7 @@ use std::time::{Duration, Instant};
 use axum::Json;
 use axum::extract::{ConnectInfo, Path, Request, State};
 use axum::http::header::{CACHE_CONTROL, RETRY_AFTER};
-use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 use serde_json::json;
@@ -210,6 +210,7 @@ pub async fn challenge(
     State(state): State<Arc<AppState>>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     Path(network): Path<String>,
+    uri: Uri,
     headers: HeaderMap,
 ) -> Response {
     if state.network(&network).is_none() {
@@ -221,6 +222,15 @@ pub async fn challenge(
     let Some(window) = mcp.window(&network) else {
         return no_network();
     };
+    // Another site's page could otherwise spend its visitors' challenges,
+    // and everyone's, with requests whose answers it cannot even read.
+    if !same_origin(&headers, uri.authority().map(|a| a.as_str())) {
+        return refuse(
+            StatusCode::FORBIDDEN,
+            "cross_site",
+            "a challenge is asked for from this site's own pages or a client of its own, not another site's",
+        );
+    }
     // The free checks first: a client retrying through an outage spends
     // none of its challenges.
     if let Some(refused) = node_unready(&state, &network) {

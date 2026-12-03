@@ -666,3 +666,42 @@ async fn retries_through_an_outage_spend_no_budget() {
     let (status, v) = mint(gw.addr, "regtest", &kept, solve(&kept)).await;
     assert_eq!(status, 200, "the token budget is whole: {v}");
 }
+
+/// Another site's page cannot spend its visitors' challenges: a cross-site
+/// request is refused before anything is charged.
+#[tokio::test]
+async fn a_cross_site_challenge_request_is_refused_and_costs_nothing() {
+    let (_node, node_addr) = fake_node().await;
+    let dir = tempfile::tempdir().unwrap();
+    let mut config = config(node_addr, dir.path());
+    config.limits.mcp_challenge = Bucket {
+        per_minute: 1,
+        burst: 1,
+    };
+    let gw = satd_site::start(&config).await.unwrap();
+    let mcp = gw.state.mcp.as_ref().unwrap();
+    while mcp.tip_height("regtest").is_none() {
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    let url = format!("http://{}/api/v1/regtest/mcp/challenge", gw.addr);
+    for _ in 0..3 {
+        let response = reqwest::Client::new()
+            .get(&url)
+            .header("sec-fetch-site", "cross-site")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status().as_u16(), 403);
+        let v: Value = response.json().await.unwrap();
+        assert_eq!(v["reason"], "cross_site");
+    }
+    // This site's own page, and a client that sends no such header.
+    let response = reqwest::Client::new()
+        .get(&url)
+        .header("sec-fetch-site", "same-origin")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status().as_u16(), 200, "the budget is whole");
+    assert_eq!(get(gw.addr, "/api/v1/regtest/mcp/challenge").await.0, 429);
+}
