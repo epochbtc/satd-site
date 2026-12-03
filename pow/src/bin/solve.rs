@@ -30,9 +30,12 @@ struct Args {
     /// with. Read from standard input when left out or `-`.
     challenge: Option<String>,
     /// Threads to search with. Each holds the challenge's memory (64 MiB
-    /// at the default parameters).
+    /// at the default parameters). At most this machine's cores, and 64.
     #[arg(long, short = 'j', default_value_t = 1)]
     threads: u32,
+    /// The first counter to try (for tests).
+    #[arg(long, default_value_t = 0, hide = true)]
+    start_counter: u64,
     /// No progress on standard error.
     #[arg(long, short)]
     quiet: bool,
@@ -65,7 +68,12 @@ fn main() -> ExitCode {
             seconds,
             minutes,
         }) => calibrate(memory_kib, iterations, seconds, minutes),
-        None => solve(args.challenge.as_deref(), args.threads.max(1), args.quiet),
+        None => solve(
+            args.challenge.as_deref(),
+            args.threads,
+            args.start_counter,
+            args.quiet,
+        ),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -117,9 +125,29 @@ fn minutes(secs: f64) -> String {
     }
 }
 
-fn solve(arg: Option<&str>, threads: u32, quiet: bool) -> Result<(), String> {
+/// The most threads, whatever the machine: each holds the challenge's
+/// memory, up to 1 GiB at the format's bound.
+const THREADS_MAX: u32 = 64;
+
+/// `asked`, but at least 1 and at most the machine's cores and
+/// [`THREADS_MAX`].
+fn thread_count(asked: u32) -> u32 {
+    let cores = std::thread::available_parallelism()
+        .map(|n| u32::try_from(n.get()).unwrap_or(u32::MAX))
+        .unwrap_or(1);
+    asked.clamp(1, cores.clamp(1, THREADS_MAX))
+}
+
+fn solve(arg: Option<&str>, asked: u32, first: u64, quiet: bool) -> Result<(), String> {
     let text = read_challenge(arg)?;
+    // Decoding refuses work out of bounds, a difficulty above 2^40 among it.
     let signed = Signed::decode(&text).map_err(|e| e.to_string())?;
+    let threads = thread_count(asked);
+    if threads != asked.max(1) && !quiet {
+        eprintln!(
+            "{asked} threads asked; capped at {threads} (this machine's cores, at most {THREADS_MAX})"
+        );
+    }
     let c = &signed.challenge;
     let work = c.work;
     if !quiet {
@@ -135,6 +163,7 @@ fn solve(arg: Option<&str>, threads: u32, quiet: bool) -> Result<(), String> {
         );
     }
     let done = AtomicBool::new(false);
+    let finished = std::sync::atomic::AtomicU32::new(0);
     let hashes = AtomicU64::new(0);
     let found = AtomicU64::new(u64::MAX);
     let start = Instant::now();
@@ -142,21 +171,26 @@ fn solve(arg: Option<&str>, threads: u32, quiet: bool) -> Result<(), String> {
         let mut workers = Vec::new();
         for t in 0..threads {
             let mut solver = Solver::new(&signed).map_err(|e| e.to_string())?;
-            let (done, hashes, found) = (&done, &hashes, &found);
+            let (done, hashes, found, finished) = (&done, &hashes, &found, &finished);
             workers.push(scope.spawn(move || {
-                let mut counter = u64::from(t);
-                while !done.load(Ordering::Relaxed) {
+                // Each thread's counters, until the counter space runs out.
+                let mut next = first.checked_add(u64::from(t));
+                while let Some(counter) = next {
+                    if done.load(Ordering::Relaxed) {
+                        break;
+                    }
                     if solver.solves(counter) {
                         found.fetch_min(counter, Ordering::SeqCst);
                         done.store(true, Ordering::SeqCst);
                     }
                     hashes.fetch_add(1, Ordering::Relaxed);
-                    counter = counter.saturating_add(u64::from(threads));
+                    next = counter.checked_add(u64::from(threads));
                 }
+                finished.fetch_add(1, Ordering::SeqCst);
             }));
         }
         let mut last = Instant::now();
-        while !done.load(Ordering::SeqCst) {
+        while !done.load(Ordering::SeqCst) && finished.load(Ordering::SeqCst) < threads {
             std::thread::sleep(Duration::from_millis(100));
             if !quiet && last.elapsed() >= Duration::from_secs(10) {
                 last = Instant::now();
@@ -176,6 +210,9 @@ fn solve(arg: Option<&str>, threads: u32, quiet: bool) -> Result<(), String> {
         }
         Ok(())
     })?;
+    if !done.load(Ordering::SeqCst) {
+        return Err("no counter solves the challenge: every counter was tried".into());
+    }
     let counter = found.load(Ordering::SeqCst);
     if !quiet {
         eprintln!(
@@ -200,7 +237,7 @@ fn calibrate(
     let work = Work {
         memory_kib,
         iterations,
-        difficulty: u64::MAX,
+        difficulty: satd_site_pow::DIFFICULTY_MAX,
     };
     let challenge = Challenge {
         network: "regtest".into(),

@@ -55,6 +55,10 @@ pub const NETWORK_MAX: usize = 16;
 pub const MEMORY_KIB_MIN: u32 = 8;
 pub const MEMORY_KIB_MAX: u32 = 1 << 20;
 pub const ITERATIONS_MAX: u32 = 64;
+/// The largest difficulty a challenge may ask for: 2^40 hashes, centuries
+/// of one core at any memory, so far past any sensible setting that a
+/// challenge asking more is a mistake or an attack on its solver.
+pub const DIFFICULTY_MAX: u64 = 1 << 40;
 /// The longest challenge text accepted: far above any valid one, so a
 /// solver or the gateway never decodes an unbounded input.
 pub const TEXT_MAX: usize = 256;
@@ -81,6 +85,9 @@ impl Work {
         }
         if self.difficulty == 0 {
             return Err(FormatError::Work("difficulty is zero"));
+        }
+        if self.difficulty > DIFFICULTY_MAX {
+            return Err(FormatError::Work("difficulty above 2^40"));
         }
         Ok(())
     }
@@ -424,6 +431,10 @@ mod tests {
             },
             Work {
                 difficulty: 0,
+                ..c.work
+            },
+            Work {
+                difficulty: DIFFICULTY_MAX + 1,
                 ..c.work
             },
         ] {
