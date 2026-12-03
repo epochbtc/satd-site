@@ -9,6 +9,7 @@
 //! test runs the same through a real regtest node.
 
 use std::collections::HashSet;
+use std::future::Future as _;
 use std::net::SocketAddr;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -83,6 +84,29 @@ struct McpNode {
     /// The gateway's own initialize is answered with an error, in a
     /// session the node made all the same.
     own_init_error: std::sync::atomic::AtomicBool,
+    /// The gateway's own initialize is answered in a session, but the
+    /// connection breaks partway through the answer's body.
+    own_init_cut: std::sync::atomic::AtomicBool,
+}
+
+/// A body that sends a part, waits for it to reach the client, and then
+/// fails, breaking the connection.
+struct CutStream {
+    first: Option<Bytes>,
+    wait: Pin<Box<tokio::time::Sleep>>,
+}
+
+impl futures_core::Stream for CutStream {
+    type Item = Result<Bytes, std::io::Error>;
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        if let Some(b) = self.first.take() {
+            return Poll::Ready(Some(Ok(b)));
+        }
+        match self.wait.as_mut().poll(cx) {
+            Poll::Ready(()) => Poll::Ready(Some(Err(std::io::Error::other("cut")))),
+            Poll::Pending => Poll::Pending,
+        }
+    }
 }
 
 /// A body that sends one event and then stays open until dropped.
@@ -179,6 +203,15 @@ async fn mcp(
                     if own {
                         node.own.lock().unwrap().insert(s.clone());
                     }
+                    if own && node.own_init_cut.load(Ordering::SeqCst) {
+                        let body = Body::from_stream(CutStream {
+                            first: Some(Bytes::from_static(b"event: message\ndata: {\"jsonrpc\"")),
+                            wait: Box::pin(tokio::time::sleep(Duration::from_millis(200))),
+                        });
+                        let mut r = ([("content-type", "text/event-stream")], body).into_response();
+                        r.headers_mut().insert("mcp-session-id", s.parse().unwrap());
+                        return r;
+                    }
                     if own && node.own_init_error.load(Ordering::SeqCst) {
                         let mut r = sse(json!({"jsonrpc": "2.0", "id": id,
                             "error": {"code": -32603, "message": "not now"}}));
@@ -198,6 +231,11 @@ async fn mcp(
                 "tools/call" => {
                     node.calls.fetch_add(1, Ordering::SeqCst);
                     let name = message["params"]["name"].as_str().unwrap_or("");
+                    // A tool that takes its time, so a test can act while a
+                    // call is at the node.
+                    if name == "slow" {
+                        tokio::time::sleep(Duration::from_millis(2500)).await;
+                    }
                     sse(json!({"jsonrpc": "2.0", "id": id, "result": {
                         "content": [{"type": "text", "text": format!("called {name}")}],
                         "isError": false}}))
@@ -1180,6 +1218,118 @@ async fn the_tool_lists_session_is_ended_when_initialize_fails() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     panic!("the gateway's own session was left open at the node");
+}
+
+/// The gateway's own session for the tool list is ended even when the
+/// connection breaks partway through the initialize's answer.
+#[tokio::test]
+async fn the_tool_lists_session_is_ended_when_the_answer_is_cut() {
+    let s = stand_in().await;
+    s.node.own_init_cut.store(true, Ordering::SeqCst);
+    let dir = tempfile::tempdir().unwrap();
+    let _gw = start(&s, dir.path(), |_| {}).await;
+    for _ in 0..200 {
+        let own = s.node.own.lock().unwrap().clone();
+        let open = own
+            .iter()
+            .filter(|o| s.node.sessions.lock().unwrap().contains(*o))
+            .count();
+        if own.len() >= 2 && open == 0 {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("the gateway's own session was left open at the node");
+}
+
+/// A request of the session still at the node keeps the session live past
+/// the idle time: another initialize is refused, not given the slot.
+#[tokio::test]
+async fn a_call_at_the_node_keeps_its_session_live() {
+    let s = stand_in().await;
+    let dir = tempfile::tempdir().unwrap();
+    let gw = start(&s, dir.path(), |c| {
+        c.mcp.as_mut().unwrap().session_idle_secs = 1;
+    })
+    .await;
+    let t = token(gw.addr, "regtest").await;
+    let mut first = Client::new(gw.addr, "regtest", t["token"].as_str());
+    assert_eq!(first.initialize().await.status, 200);
+    let session = first.session.clone().unwrap();
+    let slow = tokio::spawn(async move { first.call("slow").await.status });
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let mut second = Client::new(gw.addr, "regtest", t["token"].as_str());
+    let a = second.initialize().await;
+    assert_eq!(
+        (a.status, a.reason().as_str()),
+        (409, "session_open"),
+        "{}",
+        a.body
+    );
+    assert!(s.node.sessions.lock().unwrap().contains(&session));
+    assert_eq!(slow.await.unwrap(), 200);
+    // Live for the idle time after the call, too.
+    assert_eq!(second.initialize().await.status, 409);
+}
+
+/// A dropped token's refusals cost its client's page bucket, as a request
+/// with no usable token does: they cannot be had for free.
+#[tokio::test]
+async fn a_dropped_tokens_refusals_are_charged_to_its_client() {
+    let s = stand_in().await;
+    let dir = tempfile::tempdir().unwrap();
+    let gw = start(&s, dir.path(), |c| {
+        c.limits.mcp_calls = Bucket {
+            per_minute: 1,
+            burst: 1,
+        };
+        c.limits.page = Bucket {
+            per_minute: 1,
+            burst: 2,
+        };
+        c.mcp.as_mut().unwrap().drop_after = 1;
+    })
+    .await;
+    // Minted at a gateway of the same key with room in its page bucket (the
+    // challenge is a page request).
+    let mint = tempfile::tempdir().unwrap();
+    let minter = start(&s, mint.path(), |_| {}).await;
+    let t = token(minter.addr, "regtest").await;
+    let mut c = Client::new(gw.addr, "regtest", t["token"].as_str());
+    assert_eq!(c.initialize().await.status, 200);
+    assert_eq!(c.call("get_crawl_info").await.status, 200);
+    assert_eq!(c.call("get_crawl_info").await.status, 429);
+    assert_eq!(c.call("get_crawl_info").await.reason(), "dropped");
+    // The page bucket's two, then the client's limit.
+    assert_eq!(c.call("get_crawl_info").await.status, 403);
+    assert_eq!(c.call("get_crawl_info").await.status, 403);
+    assert_eq!(c.call("get_crawl_info").await.status, 429);
+}
+
+/// A token refused because the table is full costs its client's page
+/// bucket too.
+#[tokio::test]
+async fn a_full_tables_refusals_are_charged_to_the_client() {
+    let s = stand_in().await;
+    let dir = tempfile::tempdir().unwrap();
+    let gw = start(&s, dir.path(), |c| {
+        c.limits.max_clients = 1;
+        c.limits.page = Bucket {
+            per_minute: 1,
+            burst: 1,
+        };
+    })
+    .await;
+    let mint = tempfile::tempdir().unwrap();
+    let minter = start(&s, mint.path(), |_| {}).await;
+    let one = token(minter.addr, "regtest").await;
+    let two = token(minter.addr, "regtest").await;
+    let mut c = Client::new(gw.addr, "regtest", one["token"].as_str());
+    assert_eq!(c.initialize().await.status, 200);
+    let mut c = Client::new(gw.addr, "regtest", two["token"].as_str());
+    let a = c.initialize().await;
+    assert_eq!((a.status, a.reason().as_str()), (503, "busy"), "{}", a.body);
+    assert_eq!(c.initialize().await.status, 429);
 }
 
 /// A browser following a link to a network's endpoint goes to its page,

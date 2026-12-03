@@ -72,8 +72,8 @@ max_clients = 100000
 # Solutions checked at once, each one hash with its memory.
 # verifiers = 2
 # The public endpoint's limits. A token has one session at a time; a session
-# with no request for session_idle_secs and no stream open is ended, and the
-# token may open another.
+# with no request at the node (no stream open) for session_idle_secs is
+# ended, and the token may open another.
 # session_idle_secs = 120
 # max_request_bytes = 262144
 # An answer longer than this is cut (a stream a client holds open is not).

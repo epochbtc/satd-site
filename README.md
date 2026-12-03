@@ -308,8 +308,9 @@ or a request with `Authorization`), and a browser following a link to
 - **Limits, per token** (keyed by the token's random ID, in memory):
   `[limits] mcp_calls` for tool calls (30 a minute to start), `mcp_requests`
   for everything else, `[mcp] in_flight` requests at the node at once, and
-  one session at a time. A session is live while a request used it within
-  `[mcp] session_idle_secs` or a stream of it is open; after that the
+  one session at a time. A session is live while a request of it is at
+  the node (an open stream among them) and for `[mcp] session_idle_secs`
+  after the last one; after that the
   gateway ends it at the node and the token may open another. A token
   refused for its limits `[mcp] drop_after` times within an hour is dropped
   until it expires, and must be minted again (a restart forgets drops).
@@ -318,7 +319,10 @@ or a request with `Authorization`), and a browser following a link to
   `in_flight`, `malformed`, `batch`, `too_large`) keeps the charge of the
   request it refuses, so refusals cost what requests cost and lead to
   `rate_limited` and its strikes; one that is the site's doing (everyone's
-  bucket, the stream cap, the node unavailable) gives it back.
+  bucket, the stream cap, the node unavailable) gives it back. A refusal
+  no token's buckets can pay for (no token or not one of the site's, a
+  dropped token, a table of tokens full) costs the client's `[limits] page`
+  bucket instead.
 - **What is kept.** Per token in use: its counters and its session's ID,
   forgotten an hour after it goes quiet. No token, session ID, message or
   client address is logged.

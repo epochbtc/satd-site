@@ -29,7 +29,8 @@
 //! request and is named by the node's `Mcp-Session-Id`, which the endpoint
 //! ties to the token: another token cannot use it, and the token cannot
 //! open a second one while it is live. A session is live while a request
-//! has used it within `[mcp] session_idle_secs` or a stream of it is open;
+//! of it is at the node (a stream open among them) and for
+//! `[mcp] session_idle_secs` after the last one;
 //! after that, or once the client ends it with `DELETE`, the token may
 //! open another (the endpoint ends the old one at the node). A request
 //! with no session (the transport's stateless form) is limited by the
@@ -191,7 +192,9 @@ enum Slot {
     Open {
         id: String,
         last_used: Instant,
-        streams: u32,
+        /// Its requests at the node, streams among them: the session is
+        /// live while any is.
+        busy: u32,
     },
 }
 
@@ -291,14 +294,16 @@ impl NodeMcp {
             .await;
     }
 
-    /// One message to the node, in a session or not: its answer's
-    /// session ID and the JSON-RPC message in it with `id`, if any.
+    /// One message to the node, in a session or not: the session ID its
+    /// answer names, if it got that far, and the JSON-RPC message in the
+    /// answer with `id`, if any. The session ID comes back even when the
+    /// rest fails, so a session the node made can be ended.
     async fn send(
         &self,
         session: Option<&str>,
         body: &Value,
         id: Option<u64>,
-    ) -> Result<(Option<String>, Option<Value>), String> {
+    ) -> (Option<String>, Result<Option<Value>, String>) {
         let mut request = self
             .request(&self.post, Method::POST)
             .header(CONTENT_TYPE, "application/json")
@@ -308,34 +313,40 @@ impl NodeMcp {
         if let Some(s) = session {
             request = request.header(SESSION_HEADER, s);
         }
-        let mut response = request
-            .send()
-            .await
-            .map_err(|e| e.without_url().to_string())?;
-        if !response.status().is_success() {
-            return Err(format!("HTTP {}", response.status().as_u16()));
-        }
+        let mut response = match request.send().await {
+            Ok(r) => r,
+            Err(e) => return (None, Err(e.without_url().to_string())),
+        };
         let session = response
             .headers()
             .get(SESSION_HEADER)
             .and_then(|v| v.to_str().ok())
             .map(str::to_owned);
+        if !response.status().is_success() {
+            return (session, Err(format!("HTTP {}", response.status().as_u16())));
+        }
         let Some(id) = id else {
-            return Ok((session, None));
+            return (session, Ok(None));
         };
         let mut bytes = Vec::new();
-        while let Some(chunk) = response.chunk().await.map_err(|e| e.to_string())? {
+        loop {
+            let chunk = match response.chunk().await {
+                Ok(Some(chunk)) => chunk,
+                Ok(None) => break,
+                Err(e) => return (session, Err(e.without_url().to_string())),
+            };
             if bytes.len() + chunk.len() > TOOLS_MAX_BYTES {
-                return Err(format!("answer over {TOOLS_MAX_BYTES} bytes"));
+                return (session, Err(format!("answer over {TOOLS_MAX_BYTES} bytes")));
             }
             bytes.extend_from_slice(&chunk);
             // A stream of events stays open until its answer has been sent:
             // stop at the answer.
             if let Some(found) = find_answer(&bytes, id) {
-                return Ok((session, Some(found)));
+                return (session, Ok(Some(found)));
             }
         }
-        Ok((session, find_answer(&bytes, id)))
+        let found = find_answer(&bytes, id);
+        (session, Ok(found))
     }
 
     /// Ask the node for its tool list, as a client would: a session of its
@@ -345,11 +356,11 @@ impl NodeMcp {
             "protocolVersion": TOOLS_PROTOCOL,
             "capabilities": {},
             "clientInfo": {"name": "satd-site", "version": env!("CARGO_PKG_VERSION")}}});
-        let (session, answer) = self.send(None, &init, Some(1)).await?;
+        let (session, answer) = self.send(None, &init, Some(1)).await;
         // From here the session the node made, if any, is ended whatever
-        // happens.
+        // happens, a failure reading the initialize's answer included.
         let result = async {
-            let answer = answer.ok_or("no answer to initialize")?;
+            let answer = answer?.ok_or("no answer to initialize")?;
             if let Some(e) = answer.get("error") {
                 return Err(format!("initialize: {e}"));
             }
@@ -359,7 +370,8 @@ impl NodeMcp {
                 &json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
                 None,
             )
-            .await?;
+            .await
+            .1?;
             let mut tools = Vec::new();
             let mut cursor: Option<String> = None;
             for page in 0..20u64 {
@@ -368,13 +380,14 @@ impl NodeMcp {
                     params["cursor"] = json!(c);
                 }
                 let id = 2 + page;
-                let (_, answer) = self
+                let answer = self
                     .send(
                         s,
                         &json!({"jsonrpc": "2.0", "id": id, "method": "tools/list", "params": params}),
                         Some(id),
                     )
-                    .await?;
+                    .await
+                    .1?;
                 let result = answer
                     .as_ref()
                     .and_then(|a| a.get("result"))
@@ -557,12 +570,10 @@ impl Drop for Hold {
             Some(Slot::Open {
                 id,
                 last_used,
-                streams,
+                busy,
             }) if Some(&*id) == self.session.as_ref() => {
                 *last_used = now;
-                if self.stream {
-                    *streams = streams.saturating_sub(1);
-                }
+                *busy = busy.saturating_sub(1);
             }
             // An `initialize` that went without its answer settling it
             // (the client left): the slot is free again.
@@ -621,6 +632,9 @@ struct Refusal {
     message: String,
     retry_after: Option<u64>,
     token: Option<(u64, u64)>,
+    /// Charged to the client's page bucket: a refusal no token's buckets
+    /// pay for (a dropped token, a full table).
+    per_client: bool,
 }
 
 impl Refusal {
@@ -632,7 +646,13 @@ impl Refusal {
             message: message.into(),
             retry_after: None,
             token: None,
+            per_client: false,
         }
+    }
+
+    fn per_client(mut self) -> Self {
+        self.per_client = true;
+        self
     }
 
     fn code(mut self, code: i64) -> Self {
@@ -747,7 +767,8 @@ impl Endpoint {
                 StatusCode::FORBIDDEN,
                 "dropped",
                 "This token kept going over its limits and has been dropped: mint a new one.",
-            ));
+            )
+            .per_client());
         }
         if !table.tokens.contains_key(&info.id) && table.tokens.len() >= s.max_tokens {
             // An entry with a session is kept: the sweep ends the session
@@ -763,7 +784,8 @@ impl Endpoint {
                     "busy",
                     "The site's MCP endpoint is tracking as many tokens as it can: try again later.",
                 )
-                .retry(Duration::from_secs(60)));
+                .retry(Duration::from_secs(60))
+                .per_client());
             }
         }
         let entry = table.tokens.entry(info.id).or_insert_with(|| Entry {
@@ -875,10 +897,10 @@ impl Endpoint {
                     // Its `initialize` is still at the node.
                     Some(Slot::Opening { .. }) => Some(POST_TIMEOUT),
                     Some(Slot::Open {
-                        last_used, streams, ..
+                        last_used, busy, ..
                     }) => {
                         let idle = now.duration_since(*last_used);
-                        if *streams > 0 {
+                        if *busy > 0 {
                             Some(s.session_idle)
                         } else {
                             (idle < s.session_idle).then(|| s.session_idle - idle)
@@ -956,22 +978,20 @@ impl Endpoint {
         if stream {
             self.streams.fetch_add(1, Ordering::SeqCst);
         }
-        // Only a request in the session keeps it live, and only its own
-        // stream counts on it.
+        // Only a request in the session keeps it live: from now until its
+        // answer is done (or its stream closes), and then for the idle time.
         if let (
             Session::In(sid),
             Some(Slot::Open {
                 id,
                 last_used,
-                streams,
+                busy,
             }),
         ) = (&session, &mut entry.session)
             && id == sid
         {
             *last_used = now;
-            if stream {
-                *streams += 1;
-            }
+            *busy += 1;
         }
         let hold = Hold {
             endpoint: self.clone(),
@@ -1042,7 +1062,7 @@ impl Endpoint {
                     entry.session = made.map(|id| Slot::Open {
                         id,
                         last_used: now,
-                        streams: 0,
+                        busy: 0,
                     });
                 } else if let Some(id) = made {
                     // This request lost the slot: its session is nobody's.
@@ -1076,8 +1096,8 @@ impl Endpoint {
         for entry in table.tokens.values_mut() {
             let expired = match &entry.session {
                 Some(Slot::Open {
-                    last_used, streams, ..
-                }) => *streams == 0 && now.duration_since(*last_used) >= idle,
+                    last_used, busy, ..
+                }) => *busy == 0 && now.duration_since(*last_used) >= idle,
                 // Held by its request until that settles or goes.
                 Some(Slot::Opening { .. }) | None => false,
             };
@@ -1223,9 +1243,9 @@ pub async fn serve(
         return response;
     }
 
-    // A request with no usable token costs its client's page bucket, so
-    // refusals cannot be had for free.
-    let cheap_refusal = |refusal: Refusal| {
+    // A request with no usable token, or one no token's buckets pay for,
+    // costs its client's page bucket, so refusals cannot be had for free.
+    let cheap_refusal = |refusal: Refusal, id: Option<Value>| {
         let key = ClientKey::from(crate::http::client_addr(
             peer.ip(),
             &headers,
@@ -1234,17 +1254,20 @@ pub async fn serve(
         if let Some(limited) = crate::http::limited(state.limiter.check(key)) {
             return limited;
         }
-        refusal.respond(None)
+        refusal.respond(id)
     };
     let Some(token) = bearer(&headers) else {
-        return cheap_refusal(Refusal::new(
-            StatusCode::UNAUTHORIZED,
-            "no_token",
-            format!(
-                "This MCP endpoint needs a token, sent as Authorization: Bearer <token>. Mint \
+        return cheap_refusal(
+            Refusal::new(
+                StatusCode::UNAUTHORIZED,
+                "no_token",
+                format!(
+                    "This MCP endpoint needs a token, sent as Authorization: Bearer <token>. Mint \
                  one at {page} on this site."
+                ),
             ),
-        ));
+            None,
+        );
     };
     // The MAC and the network are checked before the tip is needed, so a
     // token that is not this site's is refused the same way at any time.
@@ -1260,7 +1283,7 @@ pub async fn serve(
             if let TokenRefusal::Expired { expiry_height, .. } = refusal {
                 r.token = Some((expiry_height, 0));
             }
-            return cheap_refusal(r);
+            return cheap_refusal(r, None);
         }
     };
     if tip.is_none() {
@@ -1338,6 +1361,7 @@ pub async fn serve(
         Instant::now(),
     ) {
         Ok(admitted) => admitted,
+        Err(refusal) if refusal.per_client => return cheap_refusal(refusal, asked.id),
         Err(refusal) => return refusal.respond(asked.id),
     };
 
