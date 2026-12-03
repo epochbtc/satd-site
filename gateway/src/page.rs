@@ -1364,7 +1364,7 @@ mod tests {
         assert_eq!(
             v.text("methods"),
             Some(
-                "getblockchaininfo, getnetworkinfo, uptime, getcrawlinfo, dumpcrawlsnapshot, checkcrawlnode, getnapreport"
+                "getblockchaininfo, getnetworkinfo, uptime, getcrawlinfo, dumpcrawlsnapshot, checkcrawlnode, getblockhash, getnapreport"
             )
         );
     }

@@ -353,6 +353,7 @@ fn config(node: SocketAddr) -> Config {
         data_dir: None,
         trusted_proxies: vec![],
         site: Default::default(),
+        mcp: None,
         limits: Limits {
             page: Bucket {
                 per_minute: 6000,
@@ -973,7 +974,7 @@ async fn a_page_is_sent_with_its_markers_filled_from_the_cache() {
     assert!(body.contains("by Example &lt;Ops&gt;"), "{body}");
     assert!(
         body.contains(
-            "methods getblockchaininfo, getnetworkinfo, uptime, getcrawlinfo, dumpcrawlsnapshot, checkcrawlnode, getnapreport"
+            "methods getblockchaininfo, getnetworkinfo, uptime, getcrawlinfo, dumpcrawlsnapshot, checkcrawlnode, getblockhash, getnapreport"
         ),
         "{body}"
     );

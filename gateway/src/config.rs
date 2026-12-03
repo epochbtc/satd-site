@@ -50,6 +50,9 @@ pub struct Config {
     /// Who runs the site, for its about page.
     #[serde(default)]
     pub site: SiteConfig,
+    /// The MCP token mint. Without it the site mints no tokens.
+    #[serde(default)]
+    pub mcp: Option<McpConfig>,
     /// The networks served, in the order given. At least one.
     #[serde(rename = "network")]
     pub networks: Vec<NetworkConfig>,
@@ -128,6 +131,44 @@ pub struct NetworkConfig {
     pub crawl_check_token_file: Option<PathBuf>,
 }
 
+/// The MCP token mint: proof of work for a token (`crate::mcp`).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct McpConfig {
+    /// The HMAC key challenges and tokens are made under: at least 32
+    /// bytes as hex (`openssl rand -hex 32`), read at startup. Replacing
+    /// it ends every challenge and every token at once.
+    pub key_file: PathBuf,
+    /// Argon2id's memory per hash, in KiB.
+    #[serde(default = "default_mcp_memory_kib")]
+    pub memory_kib: u32,
+    /// Argon2id's iterations per hash.
+    #[serde(default = "default_mcp_iterations")]
+    pub iterations: u32,
+    /// The expected number of hashes a solution takes. With the memory and
+    /// iterations, it sets how long a mint takes; raise it to make tokens
+    /// dearer.
+    #[serde(default = "default_mcp_difficulty")]
+    pub difficulty: u64,
+    /// The most solutions checked at once. Each check is one hash, with its
+    /// memory.
+    #[serde(default = "default_mcp_verifiers")]
+    pub verifiers: usize,
+}
+
+impl McpConfig {
+    pub fn work(&self) -> satd_site_pow::Work {
+        satd_site_pow::Work {
+            memory_kib: self.memory_kib,
+            iterations: self.iterations,
+            difficulty: self.difficulty,
+        }
+    }
+}
+
+/// The most `[mcp] verifiers`.
+pub const MCP_VERIFIERS_MAX: usize = 16;
+
 /// The shortest `crawl_export_secs`: the node builds the whole export for
 /// each call.
 pub const CRAWL_EXPORT_SECS_MIN: u64 = 600;
@@ -155,6 +196,19 @@ pub struct Limits {
     /// its own: one check of an address every ten minutes, four at once.
     #[serde(default = "default_check")]
     pub check: Bucket,
+    /// MCP challenges, per client, charged as well as `page`.
+    #[serde(default = "default_mcp_challenge")]
+    pub mcp_challenge: Bucket,
+    /// MCP challenges for every client together: one bucket.
+    #[serde(default = "default_mcp_challenge_global")]
+    pub mcp_challenge_global: Bucket,
+    /// MCP token requests (each checks a solution's work), per client,
+    /// charged as well as `page`.
+    #[serde(default = "default_mcp_token")]
+    pub mcp_token: Bucket,
+    /// MCP token requests for every client together: one bucket.
+    #[serde(default = "default_mcp_token_global")]
+    pub mcp_token_global: Bucket,
     /// Buckets idle this long are dropped, in seconds.
     #[serde(default = "default_idle_secs")]
     pub idle_secs: u64,
@@ -189,7 +243,12 @@ impl Limits {
 
     /// The same for a client's check bucket.
     pub fn check_idle(&self) -> std::time::Duration {
-        std::time::Duration::from_secs(self.idle_secs.max(self.check.refill_secs()))
+        self.idle_for(self.check)
+    }
+
+    /// How long a client's bucket of `bucket`'s size is kept while idle.
+    pub fn idle_for(&self, bucket: Bucket) -> std::time::Duration {
+        std::time::Duration::from_secs(self.idle_secs.max(bucket.refill_secs()))
     }
 }
 
@@ -200,6 +259,10 @@ impl Default for Limits {
             download: default_download(),
             download_global: default_download_global(),
             check: default_check(),
+            mcp_challenge: default_mcp_challenge(),
+            mcp_challenge_global: default_mcp_challenge_global(),
+            mcp_token: default_mcp_token(),
+            mcp_token_global: default_mcp_token_global(),
             idle_secs: default_idle_secs(),
             max_clients: default_max_clients(),
         }
@@ -247,6 +310,51 @@ fn default_check() -> Bucket {
         burst: 3,
     }
 }
+/// A challenge costs one HMAC: a few in a row, then two a minute.
+fn default_mcp_challenge() -> Bucket {
+    Bucket {
+        per_minute: 2,
+        burst: 10,
+    }
+}
+fn default_mcp_challenge_global() -> Bucket {
+    Bucket {
+        per_minute: 600,
+        burst: 600,
+    }
+}
+/// A token request costs the gateway one Argon2id hash, and a client needs
+/// one token a month: three tries, then one a minute.
+fn default_mcp_token() -> Bucket {
+    Bucket {
+        per_minute: 1,
+        burst: 3,
+    }
+}
+/// One a second for every client together, on average.
+fn default_mcp_token_global() -> Bucket {
+    Bucket {
+        per_minute: 60,
+        burst: 60,
+    }
+}
+fn default_mcp_memory_kib() -> u32 {
+    65536
+}
+fn default_mcp_iterations() -> u32 {
+    1
+}
+fn default_mcp_difficulty() -> u64 {
+    MCP_DIFFICULTY
+}
+fn default_mcp_verifiers() -> usize {
+    2
+}
+
+/// The default difficulty: about ten minutes of one desktop core at the
+/// default memory and iterations (measured, deploy/README.md).
+pub const MCP_DIFFICULTY: u64 = 22_000;
+
 fn default_idle_secs() -> u64 {
     600
 }
@@ -282,6 +390,10 @@ impl Config {
     /// server looks a path up only when asked for it, so without this a
     /// misspelt `static_dir` would start and answer 404 to every page.
     pub fn check_files(&self) -> Result<(), ConfigError> {
+        if let Some(mcp) = &self.mcp {
+            crate::mcp::Key::load(&mcp.key_file)
+                .map_err(|e| ConfigError::Invalid(format!("mcp.key_file: {e}")))?;
+        }
         if let Some(dir) = &self.static_dir {
             let shell = dir.join("index.html");
             if !shell.is_file() {
@@ -319,6 +431,11 @@ impl Config {
         };
         expand(&mut self.static_dir)?;
         expand(&mut self.data_dir)?;
+        if let Some(mcp) = &mut self.mcp {
+            let mut key = Some(mcp.key_file.clone());
+            expand(&mut key)?;
+            mcp.key_file = key.unwrap_or_default();
+        }
         for net in &mut self.networks {
             expand(&mut net.rpc_cookie_file)?;
             expand(&mut net.rpc_token_file)?;
@@ -421,6 +538,10 @@ impl Config {
             ("download", l.download),
             ("download_global", l.download_global),
             ("check", l.check),
+            ("mcp_challenge", l.mcp_challenge),
+            ("mcp_challenge_global", l.mcp_challenge_global),
+            ("mcp_token", l.mcp_token),
+            ("mcp_token_global", l.mcp_token_global),
         ] {
             if b.per_minute == 0 || b.burst == 0 {
                 return invalid(format!(
@@ -440,6 +561,21 @@ impl Config {
                 "limits.idle_secs must be at least {} (the time an empty bucket takes to refill)",
                 refill_secs.max(1)
             ));
+        }
+        if let Some(mcp) = &self.mcp {
+            // The spent nonces must outlive a restart, or a solution could
+            // be traded for a second token after one.
+            if self.data_dir.is_none() {
+                return invalid(
+                    "mcp needs data_dir, to keep the spent challenges in across restarts".into(),
+                );
+            }
+            mcp.work()
+                .check()
+                .map_err(|e| ConfigError::Invalid(format!("mcp: {e}")))?;
+            if !(1..=MCP_VERIFIERS_MAX).contains(&mcp.verifiers) {
+                return invalid(format!("mcp.verifiers: 1 to {MCP_VERIFIERS_MAX}"));
+            }
         }
         if self.limits.max_clients == 0 {
             return invalid("limits.max_clients must be at least 1".into());
@@ -710,6 +846,16 @@ mod tests {
     fn both_credentials_are_refused() {
         let both = "[[network]]\nname=\"main\"\nrpc_url=\"http://a\"\nrpc_cookie_file=\"/c\"\nrpc_token_file=\"/t\"\n";
         assert!(parse(both).unwrap_err().to_string().contains("not both"));
+    }
+
+    #[test]
+    fn the_mint_needs_a_data_dir() {
+        let mcp = "[mcp]\nkey_file = \"/k\"\n";
+        let net = "[[network]]\nname=\"main\"\nrpc_url=\"http://a\"\n";
+        let e = parse(&format!("{mcp}{net}")).unwrap_err();
+        assert!(e.to_string().contains("mcp needs data_dir"), "{e}");
+        let c = parse(&format!("data_dir = \"/d\"\n{mcp}{net}")).unwrap();
+        assert_eq!(c.mcp.unwrap().difficulty, MCP_DIFFICULTY);
     }
 
     #[test]

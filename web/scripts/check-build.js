@@ -92,6 +92,11 @@ const pages = files.filter((f) => f.endsWith('.html')).map((f) => relative(root,
 for (const want of ['index.html', 'about.html', 'signet.html', 'signet/about.html', '404.html']) {
 	if (!pages.includes(want)) problems.push(`missing page ${want}`);
 }
+// The MCP token solver: its worker, and the WebAssembly the worker loads
+// (scripts/build-wasm.js puts it in static/ before the build).
+for (const want of ['mcp-solver/worker.js', 'mcp-solver/solver.js', 'mcp-solver/solver.wasm']) {
+	if (!files.some((f) => relative(root, f) === want)) problems.push(`missing ${want}`);
+}
 
 if (problems.length) {
 	console.error(problems.join('\n'));

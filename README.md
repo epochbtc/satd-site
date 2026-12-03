@@ -47,6 +47,8 @@ the built pages once, at startup: restart it after every frontend build.
 | `GET /api/v1/{network}/network/snapshots/{timestamp}` | one kept export, in Bitnodes' snapshot shape; gzip-encoded when the client accepts it |
 | `GET /api/v1/{network}/network/nodes` | one page (100) of the newest kept export's nodes, by ID, filtered by `network`, `ua`, `height`, `services`, `transport`, `implementation`, `asn`, `seen`; `page` |
 | `GET /api/v1/{network}/network/nodes/{id}` | one node by its ID (an onion by its address), and its history across the kept exports |
+| `GET /api/v1/{network}/mcp/challenge` | a proof-of-work challenge for an MCP token ([below](#mcp-tokens)) |
+| `POST /api/v1/{network}/mcp/token` | an MCP token, for a challenge and a counter that solves it |
 | `GET /api/v1/{network}/nap` | NAP's report as `/nap` draws it: the heaviest 100 keys with their heaviest 5 values (weight, coins, share, coverage), the rest counted, the counts of attestations, and the reachable nodes serving NAP |
 | `GET /api/v1/{network}/nap/keys` | every key kept of the report, heaviest first, with its weights and how many values it has |
 | `GET /api/v1/{network}/nap/keys/{key}` | one key of the report, each value broken down by coin value, anchor age, coin age and script type, with its concentration; 404, with the report's state, for a key it does not have |
@@ -180,6 +182,86 @@ ID through the form.
   `Sec-Fetch-Site`, or, from a browser too old to send that, by an
   `Origin` that is not this host).
 
+### MCP tokens
+
+The MCP endpoint (still to come) is open to anyone, read-only, and needs
+a token, which takes about ten minutes of one desktop core to mint. The
+proof of work is the one limit that works the same over clearnet and
+onion, where there is no address to count by.
+
+1. `GET /api/v1/{network}/mcp/challenge` answers a challenge: a random
+   nonce, the network's tip height and hash, and the work asked for, under
+   the gateway's HMAC key (`[mcp] key_file`), so the gateway keeps nothing
+   per challenge. The tip's hash cannot be known in advance, so work cannot
+   be done ahead and stockpiled.
+
+   ```json
+   {"network": "main", "challenge": "AQRtYWlu...", "height": 925000,
+    "block_hash": "00000000...", "algorithm": "argon2id", "memory_kib": 65536,
+    "iterations": 1, "difficulty": 22000, "valid_through_height": 925144,
+    "token_blocks": 4320}
+   ```
+
+2. The client finds a counter whose Argon2id hash over the challenge meets
+   the difficulty: `difficulty` is the expected number of hashes. The
+   format and the work are specified in `pow/src/lib.rs`; Argon2id is
+   memory-hard, so a GPU or a rented fleet gains far less than with a plain
+   hash. Two solvers ship here, both built from that code:
+   - `satd-mcp-solve` (`cargo build --release -p satd-site-pow`), for an
+     agent or a script. It makes no request of its own:
+
+     ```sh
+     curl -s https://SITE/api/v1/main/mcp/challenge | satd-mcp-solve \
+       | curl -s -H 'content-type: application/json' --data-binary @- \
+           https://SITE/api/v1/main/mcp/token
+     ```
+
+   - the browser's: `web/static/mcp-solver/` (a web worker running the
+     solver's WebAssembly build) and `web/src/lib/mcp.js`, which the `/mcp`
+     page drives.
+
+3. `POST /api/v1/{network}/mcp/token` with `{"challenge": "...", "counter":
+   N}` answers a token when the challenge was made here for this network,
+   its block is still on the best chain and at most 144 blocks (about a
+   day) below the tip, it has not been used before, and the counter does
+   the work:
+
+   ```json
+   {"network": "main", "token": "satdmcp1_...", "issued_height": 925000,
+    "expiry_height": 929320, "blocks_left": 4318, "difficulty": 22000}
+   ```
+
+   A refusal is `{"error": "<message>", "reason": "<code>"}`, the code one
+   of `malformed`, `unknown_challenge`, `other_network`, `stale`,
+   `not_best_chain`, `spent`, `no_work`, `cross_site`, `unavailable`,
+   `busy` or `not_offered`.
+
+- **A token** is a random ID, its network and its expiry height, under the
+  same key: stateless to check, naming no person and no address. It is
+  valid for 4,320 blocks (about 30 days) from its challenge's height,
+  counted on its own network's chain; no clock is involved. A refusal says
+  the expiry height. Replacing the key ends every challenge and every
+  token at once.
+- **What is kept**: the nonces of challenges already traded for a token,
+  until their blocks are too far below the tip to be accepted, in
+  `data_dir/mcp-spent`, synced to disk before the token is issued, so a
+  restart or a crash does not let a solution be used twice; and each
+  network's highest tip, in `data_dir/mcp-highest`, so a restart while a
+  reorg holds the tip lower measures from the higher one. `[mcp]`
+  therefore needs `data_dir`. Nothing names a client, and no challenge, solution or token is
+  logged.
+- **Limits**: each endpoint has its own bucket per client and one for
+  everyone (`[limits] mcp_challenge`, `mcp_token` and their `_global`),
+  charged as well as the API's own: a challenge once the mint can issue
+  one, a token request once its free checks pass, so retrying through an
+  outage costs nothing. Checking a solution costs the gateway
+  one Argon2id hash with its memory, so at most `[mcp] verifiers` run at
+  once; past that the answer is 503 with `Retry-After`.
+- **Difficulty**: `[mcp] memory_kib`, `iterations` and `difficulty`.
+  The defaults, and how they were measured, are in
+  [`deploy/README.md`](deploy/README.md#mcp-tokens). Raise `difficulty`
+  to make tokens dearer; a challenge already issued keeps its own.
+
 ## How a page is served
 
 The frontend (`web/`, SvelteKit) is built ahead of time into one HTML file
@@ -209,6 +291,10 @@ cargo deny check
 cd web && npm run check && npm test && npm run build
 ```
 
+`npm test` and `npm run build` first build the MCP solver's WebAssembly
+(`web/scripts/build-wasm.js`), which needs the Rust target:
+`rustup target add wasm32-unknown-unknown`.
+
 `npm run dev` serves the frontend with live reload and sends `/api/` to a
 gateway on `127.0.0.1:8080` (`SATD_SITE_GATEWAY` to change it). With
 `SATD_SITE_WEB_BUILD=web/build`, `cargo test` also fills every page of the
@@ -218,7 +304,9 @@ real build.
 
 | Path | What |
 |---|---|
-| `gateway/` | The Rust server: node clients, snapshot cache, rate limits, JSON API, static file serving |
+| `gateway/` | The Rust server: node clients, snapshot cache, rate limits, JSON API, static file serving, the MCP token mint |
+| `pow/` | The MCP tokens' proof of work: the challenge format, the Argon2id work, and the command-line solver `satd-mcp-solve` |
+| `pow-wasm/` | The same solver built for the browser (`wasm32-unknown-unknown`) |
 | `web/` | The SvelteKit frontend, built to static files the gateway serves |
 | `deploy/` | Deployment: systemd, Caddy, tor and firewall examples, and an exposure check |
 

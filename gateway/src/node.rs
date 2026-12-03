@@ -33,6 +33,10 @@ pub enum Method {
     /// visitor's address and the visitor's IP; the node writes nothing for
     /// it. Its answer is projected field by field (`crate::check`).
     CheckCrawlNode,
+    /// The hash of the best chain's block at a height: the MCP mint's view
+    /// of the chain's last blocks (`crate::mcp::chain`). Sent only by
+    /// [`NodeClient::block_hash`], with a height.
+    GetBlockHash,
     /// The NAP aggregator's report (`crate::nap`): weights and counts per
     /// key and value, no outpoint and no peer address. Read-only; the
     /// node computes it once per tip and set.
@@ -40,13 +44,14 @@ pub enum Method {
 }
 
 impl Method {
-    pub const ALL: [Method; 7] = [
+    pub const ALL: [Method; 8] = [
         Method::GetBlockchainInfo,
         Method::GetNetworkInfo,
         Method::Uptime,
         Method::GetCrawlInfo,
         Method::DumpCrawlSnapshot,
         Method::CheckCrawlNode,
+        Method::GetBlockHash,
         Method::GetNapReport,
     ];
 
@@ -58,6 +63,7 @@ impl Method {
             Method::GetCrawlInfo => "getcrawlinfo",
             Method::DumpCrawlSnapshot => "dumpcrawlsnapshot",
             Method::CheckCrawlNode => "checkcrawlnode",
+            Method::GetBlockHash => "getblockhash",
             Method::GetNapReport => "getnapreport",
         }
     }
@@ -254,6 +260,13 @@ impl NodeClient {
         answer.result()
     }
 
+    /// `getblockhash height`: the best chain's block at `height`.
+    pub async fn block_hash(&self, height: u64) -> Result<Value, NodeError> {
+        self.call_raw_with(Method::GetBlockHash, json!([height]))
+            .await?
+            .result()
+    }
+
     /// Send the call and read the answer whole, unparsed.
     async fn call_raw(&self, method: Method) -> Result<RawAnswer, NodeError> {
         self.call_raw_with(method, json!([])).await
@@ -353,6 +366,7 @@ mod tests {
                 "getcrawlinfo",
                 "dumpcrawlsnapshot",
                 "checkcrawlnode",
+                "getblockhash",
                 "getnapreport"
             ]
         );
