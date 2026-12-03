@@ -10,6 +10,7 @@
 //! from a half-made one.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
@@ -36,6 +37,10 @@ struct Window {
 pub struct ChainWindow {
     network: String,
     inner: RwLock<Option<Arc<Window>>>,
+    /// The highest tip a window was built for since the gateway started.
+    /// A reorg can lower the tip; what has passed its height limit at the
+    /// highest stays past it (`highest_tip`).
+    highest: AtomicU64,
 }
 
 /// Whether a block is on the best chain, as far as the window knows.
@@ -56,6 +61,7 @@ impl ChainWindow {
         Self {
             network: network.into(),
             inner: RwLock::new(None),
+            highest: AtomicU64::new(0),
         }
     }
 
@@ -73,6 +79,15 @@ impl ChainWindow {
     /// The tip the window was last built for.
     pub fn tip(&self) -> Option<(u64, [u8; 32])> {
         self.get().map(|w| (w.tip_height, w.tip_hash))
+    }
+
+    /// The highest tip height seen, never lowered by a reorg: what a
+    /// challenge's age, a spent nonce's pruning and a token's expiry are
+    /// measured against, so a reorg that lowers the tip reopens none of
+    /// them. `None` until a window is built.
+    pub fn highest_tip(&self) -> Option<u64> {
+        self.get()
+            .map(|w| w.tip_height.max(self.highest.load(Ordering::SeqCst)))
     }
 
     pub fn on_best_chain(&self, height: u64, hash: &[u8; 32]) -> OnChain {
@@ -144,6 +159,7 @@ impl ChainWindow {
             tip_hash,
             hashes,
         }));
+        self.highest.fetch_max(tip_height, Ordering::SeqCst);
         Ok(())
     }
 
@@ -187,6 +203,7 @@ impl ChainWindow {
                     failing = false;
                     let spent = spent.clone();
                     let network = self.network.clone();
+                    let height = self.highest_tip().unwrap_or(height);
                     // Pruning may rewrite the spent file: off the workers.
                     let _ =
                         tokio::task::spawn_blocking(move || spent.prune(&network, height)).await;

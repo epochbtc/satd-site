@@ -468,7 +468,7 @@ async fn both_endpoints_are_limited_per_client_and_for_everyone() {
     assert!(response.headers().contains_key("retry-after"));
 
     let text = c["challenge"].as_str().unwrap();
-    assert_eq!(mint(gw.addr, "regtest", text, 0).await.0 / 100, 4);
+    assert_eq!(mint(gw.addr, "regtest", text, miss(text)).await.0, 422);
     let (status, _) = mint(gw.addr, "regtest", text, solve(text)).await;
     assert_eq!(status, 429);
 
@@ -551,4 +551,52 @@ async fn the_browser_solver_is_served_from_the_build() {
             assert_eq!(&body[..4], b"\0asm");
         }
     }
+}
+
+/// A reorg to a chain shorter by more than the spent table's margin: the
+/// challenges and tokens measured against the higher tip stay as they were.
+#[tokio::test]
+async fn a_reorg_that_lowers_the_tip_reopens_nothing() {
+    let (node, node_addr) = fake_node().await;
+    let dir = tempfile::tempdir().unwrap();
+    let gw = satd_site::start(&config(node_addr, dir.path()))
+        .await
+        .unwrap();
+    let used = challenge_at(gw.addr, "regtest", 150).await;
+    let used = used["challenge"].as_str().unwrap().to_owned();
+    let unused = challenge_at(gw.addr, "regtest", 150).await;
+    let unused = unused["challenge"].as_str().unwrap().to_owned();
+    let (status, v) = mint(gw.addr, "regtest", &used, solve(&used)).await;
+    assert_eq!(status, 200, "{v}");
+    let token = v["token"].as_str().unwrap().to_owned();
+    let mcp = gw.state.mcp.as_ref().unwrap();
+
+    // The tip rises far enough for the spent nonce to be pruned...
+    node.height.store(150 + 157, Ordering::SeqCst);
+    challenge_at(gw.addr, "regtest", 307).await;
+    for _ in 0..400 {
+        if mcp.spent.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert!(mcp.spent.is_empty(), "pruned at the higher tip");
+
+    // ... then a reorg replaces blocks 200 and up with a shorter chain, so
+    // block 150 is on the best chain and 140 below the new tip.
+    node.fork.store(5, Ordering::SeqCst);
+    node.fork_from.store(200, Ordering::SeqCst);
+    node.height.store(290, Ordering::SeqCst);
+    challenge_at(gw.addr, "regtest", 290).await;
+    assert_eq!(mcp.tip_height("regtest"), Some(290));
+    assert_eq!(mcp.highest_tip("regtest"), Some(307));
+
+    for text in [&used, &unused] {
+        let (status, v) = mint(gw.addr, "regtest", text, solve(text)).await;
+        assert_eq!((status, v["reason"].as_str()), (410, Some("stale")), "{v}");
+    }
+    // A token's blocks left count from the highest tip, whatever tip the
+    // caller passes.
+    let info = mcp.verify_token("regtest", &token, 290).unwrap();
+    assert_eq!(info.blocks_left, 150 + TOKEN_BLOCKS - 307);
 }

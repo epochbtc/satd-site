@@ -103,17 +103,27 @@ impl McpState {
         self.window(network).and_then(|w| w.tip()).map(|(h, _)| h)
     }
 
+    /// The highest tip the mint has seen on `network`: a reorg never lowers
+    /// it.
+    pub fn highest_tip(&self, network: &str) -> Option<u64> {
+        self.window(network).and_then(|w| w.highest_tip())
+    }
+
     /// Check a token presented on `network`, whose tip is `tip_height`.
-    /// Stateless: the MAC, the network and the expiry height. A refusal's
-    /// `Display` is the message for the client, and gives the expiry
-    /// height; a valid token's [`TokenInfo`] gives the blocks left.
+    /// Stateless: the MAC, the network and the expiry height. The expiry is
+    /// measured against the higher of `tip_height` and the highest tip the
+    /// mint has seen, so a reorg that lowers the tip does not bring an
+    /// expired token back. A refusal's `Display` is the message for the
+    /// client, and gives the expiry height; a valid token's [`TokenInfo`]
+    /// gives the blocks left.
     pub fn verify_token(
         &self,
         network: &str,
         token: &str,
         tip_height: u64,
     ) -> Result<TokenInfo, TokenRefusal> {
-        self.mint.verify_token(network, token, tip_height)
+        let tip = tip_height.max(self.highest_tip(network).unwrap_or(0));
+        self.mint.verify_token(network, token, tip)
     }
 
     pub fn sweep_at(&self, now: Instant) {
@@ -325,7 +335,9 @@ pub async fn token(
         return refused;
     }
     let c = &signed.challenge;
-    let Some((tip, _)) = window.tip() else {
+    // Measured from the highest tip seen, so a reorg that lowers the tip
+    // does not bring a stale challenge back.
+    let Some(tip) = window.highest_tip() else {
         return refuse(
             StatusCode::SERVICE_UNAVAILABLE,
             "unavailable",
