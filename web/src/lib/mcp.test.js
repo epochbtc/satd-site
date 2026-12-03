@@ -173,3 +173,24 @@ test('the worker count and the estimate', () => {
 	assert.deepEqual(estimate(600, 0, 0), { rate: 0, expectedSecs: null });
 	assert.deepEqual(estimate(600, 10, 5), { rate: 2, expectedSecs: 300 });
 });
+
+test('a worker that cannot be made ends the solve and stops the ones already started', async () => {
+	/** @type {any[]} */
+	const made = [];
+	class Limited {
+		constructor() {
+			if (made.length === 1) throw new Error('no more workers');
+			this.terminated = false;
+			/** @type {any} */
+			this.onmessage = null;
+			made.push(this);
+		}
+		postMessage() {}
+		terminate() {
+			this.terminated = true;
+		}
+	}
+	await assert.rejects(solve('ch', { workers: 3, Worker: /** @type {any} */ (Limited) }), /no more workers/);
+	assert.equal(made.length, 1);
+	assert.ok(made[0].terminated, 'the first worker was stopped');
+});

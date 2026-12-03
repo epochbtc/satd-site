@@ -68,24 +68,30 @@ export function solve(challenge, options = {}) {
 		const abort = () => finish(() => reject(new DOMException('solving stopped', 'AbortError')));
 		if (options.signal?.aborted) return abort();
 		options.signal?.addEventListener('abort', abort);
-		for (let i = 0; i < n; i++) {
-			const w = new W(url, { type: 'module' });
-			w.onmessage = (/** @type {MessageEvent} */ e) => {
-				const m = e.data;
-				if (done) return;
-				if (m.type === 'progress') {
-					counts[i] = m.hashes;
-					options.onProgress?.({ hashes: total() });
-				} else if (m.type === 'found') {
-					counts[i] = m.hashes;
-					finish(() => resolve({ challenge, counter: m.counter, hashes: total() }));
-				} else {
-					finish(() => reject(new Error(m.message ?? 'the solver failed')));
-				}
-			};
-			w.onerror = () => finish(() => reject(new Error('the solver could not start')));
-			workers.push(w);
-			w.postMessage({ challenge, start: i, stride: n });
+		// A worker that cannot be made (too many, or no memory) ends the
+		// solve, and the ones already started with it.
+		try {
+			for (let i = 0; i < n; i++) {
+				const w = new W(url, { type: 'module' });
+				w.onmessage = (/** @type {MessageEvent} */ e) => {
+					const m = e.data;
+					if (done) return;
+					if (m.type === 'progress') {
+						counts[i] = m.hashes;
+						options.onProgress?.({ hashes: total() });
+					} else if (m.type === 'found') {
+						counts[i] = m.hashes;
+						finish(() => resolve({ challenge, counter: m.counter, hashes: total() }));
+					} else {
+						finish(() => reject(new Error(m.message ?? 'the solver failed')));
+					}
+				};
+				w.onerror = () => finish(() => reject(new Error('the solver could not start')));
+				workers.push(w);
+				w.postMessage({ challenge, start: i, stride: n });
+			}
+		} catch (e) {
+			finish(() => reject(e));
 		}
 	});
 }
