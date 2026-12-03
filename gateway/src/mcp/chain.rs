@@ -5,9 +5,11 @@
 //! A task follows the status poll's tip. When the tip changes it asks the
 //! node `getblockhash` for each height of the window, from the tip down,
 //! until a height whose hash it already holds: below that the chains agree.
-//! A new block costs two calls; a reorg as many as it is deep; a start
-//! [`WINDOW`] + 1. A window is swapped in whole, so a refusal never comes
-//! from a half-made one.
+//! A new block costs one call; a reorg as many as it is deep; a start
+//! [`WINDOW`]. Then the window's lowest height, its middle and the tip are
+//! asked again, three calls more, and the window is installed only if all
+//! three still match (see `update` for what that cannot catch). A window is
+//! swapped in whole, so a refusal never comes from a half-made one.
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -155,12 +157,25 @@ impl ChainWindow {
         for h in missing {
             hashes.insert(h, block_hash(h).await?);
         }
-        // Every hash was asked of the best chain at some moment. If the tip
-        // is still the best chain's block at its height now, that chain held
-        // it throughout and every hash is its ancestor's; if not, a reorg
-        // came between the calls.
-        if block_hash(tip_height).await? != tip_hash {
-            return Ok(false);
+        // Every hash was asked of the best chain at some moment, so a reorg
+        // between the calls would leave a window of two chains. Ask again,
+        // now, for the window's lowest height, its middle and the tip: if
+        // any differs from what the window holds, the chain moved, and
+        // nothing is installed.
+        //
+        // This does not close the gap: a chain that went to another branch
+        // and back during the build (A, B, A) can leave B's hashes at
+        // heights these three miss. Closing it needs each block's parent
+        // (getblockheader), which the gateway does not call. The effect is
+        // bounded: such a window gives wrong answers for those heights only
+        // until the next tip change builds it again.
+        let middle = low + (tip_height - low) / 2;
+        let mut recheck = vec![low, middle, tip_height];
+        recheck.dedup();
+        for h in recheck {
+            if hashes.get(&h) != Some(&block_hash(h).await?) {
+                return Ok(false);
+            }
         }
         *self
             .inner
@@ -285,7 +300,7 @@ mod tests {
         };
         assert_eq!(w.on_best_chain(1, &[0; 32]), OnChain::Unknown);
         build(&w, &c, 1000).await;
-        assert_eq!(c.calls.lock().unwrap().len(), WINDOW as usize + 1);
+        assert_eq!(c.calls.lock().unwrap().len(), WINDOW as usize + 3);
         assert_eq!(w.on_best_chain(1000, &c.at(1000)), OnChain::Yes);
         assert_eq!(w.on_best_chain(856, &c.at(856)), OnChain::Yes);
         assert_eq!(w.on_best_chain(855, &c.at(855)), OnChain::Unknown);
@@ -295,8 +310,8 @@ mod tests {
         build(&w, &c, 1001).await;
         assert_eq!(
             *c.calls.lock().unwrap(),
-            [1000, 1001],
-            "one below, and the tip again"
+            [1000, 857, 929, 1001],
+            "one below, then the bottom, the middle and the tip again"
         );
         assert_eq!(w.on_best_chain(857, &c.at(857)), OnChain::Yes);
         assert_eq!(w.on_best_chain(856, &c.at(856)), OnChain::Unknown);
@@ -305,7 +320,10 @@ mod tests {
         c.fork_from = 999;
         c.fork = 1;
         build(&w, &c, 1002).await;
-        assert_eq!(*c.calls.lock().unwrap(), [1001, 1000, 999, 998, 1002]);
+        assert_eq!(
+            *c.calls.lock().unwrap(),
+            [1001, 1000, 999, 998, 858, 930, 1002]
+        );
         assert_eq!(w.on_best_chain(999, &hash(0, 999)), OnChain::No);
         assert_eq!(w.on_best_chain(999, &hash(1, 999)), OnChain::Yes);
         assert_eq!(w.on_best_chain(998, &hash(0, 998)), OnChain::Yes);
@@ -357,6 +375,30 @@ mod tests {
         assert!(built);
         assert_eq!(w.on_best_chain(992, &hash(7, 992)), OnChain::Yes);
         assert_eq!(w.on_best_chain(989, &hash(0, 989)), OnChain::Yes);
+    }
+
+    /// The chain goes to another branch and back during one build (A, B,
+    /// A): the tip is A's again at the end, but the window would hold B's
+    /// hashes at the heights asked meanwhile. Rechecking the lowest and the
+    /// middle height catches a flap over either.
+    #[tokio::test]
+    async fn a_flap_during_a_build_over_the_middle_or_bottom_installs_nothing() {
+        // A fresh window for tip 1000 spans 856 to 1000; the walk asks 999,
+        // 998, ... in call order, so call n asks height 1000 - n.
+        for (calls, fork_from) in [(60..=80, 900), (139..=144, 850)] {
+            let w = ChainWindow::new("regtest");
+            let n = std::sync::atomic::AtomicU64::new(0);
+            let built = w
+                .update(1000, hash(0, 1000), |h| {
+                    let call = n.fetch_add(1, Ordering::SeqCst) + 1;
+                    let on_b = calls.contains(&call) && h >= fork_from;
+                    std::future::ready(Ok(hash(if on_b { 9 } else { 0 }, h)))
+                })
+                .await
+                .unwrap();
+            assert!(!built, "a flap over calls {calls:?} was installed");
+            assert_eq!(w.tip(), None);
+        }
     }
 
     #[tokio::test]
