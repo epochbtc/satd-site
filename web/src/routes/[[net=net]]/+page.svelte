@@ -80,15 +80,15 @@
 				software they run, how many speak the encrypted v2 transport. No node's clearnet address is
 				published.
 			</dd>
-			<dt>Node attestations</dt>
+			<dt><a href="{net === 'main' ? '' : `/${net}`}/nap">Node attestations</a></dt>
 			<dd>
-				What coin holders have signed about the software they run, weighted by the coins behind each
+				What coin holders have signed with the keys of their coins, weighted by the coins behind each
 				statement.
 			</dd>
 			<dt>MCP for agents</dt>
 			<dd>A read-only MCP endpoint that an agent can query with a token earned by proof of work.</dd>
 		</dl>
-		<p class="prose">The survey's counts are here now; the rest is still to come.</p>
+		<p class="prose">The survey and the attestations are here now; MCP is still to come.</p>
 	</section>
 
 	<section class="own flow" aria-labelledby="own">

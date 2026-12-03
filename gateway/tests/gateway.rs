@@ -30,6 +30,11 @@ struct FakeNode {
     /// node's own addresses, the crawl's proxy and bind.
     plant: AtomicBool,
     height: AtomicU64,
+    /// 0: `getnapreport` answers [`nap_report`]; 1: the node has no such
+    /// method; 2: the aggregator is off; 3: an empty report; 4: the node
+    /// is busy (the tip kept changing); 5: a report of [`MANY_KEYS`] keys
+    /// of [`MANY_VALUES`] values each.
+    nap: AtomicU8,
     calls: Mutex<Vec<String>>,
     /// Each `dumpcrawlsnapshot` call's parameters and credential.
     exports: Mutex<Vec<(Value, String)>>,
@@ -57,7 +62,8 @@ async fn rpc(
     let result = match method.as_str() {
         "getblockchaininfo" => json!({
             "chain": "regtest", "blocks": node.height.load(Ordering::SeqCst), "headers": 150,
-            "bestblockhash": "ab".repeat(32), "initialblockdownload": false,
+            "bestblockhash": format!("{:064x}", node.height.load(Ordering::SeqCst)),
+            "initialblockdownload": false,
             "warnings": ["internal warning text"]}),
         "getnetworkinfo" => {
             let local = if node.plant.load(Ordering::SeqCst) {
@@ -71,6 +77,60 @@ async fn rpc(
             "localaddresses": [{"address": local, "port": 8333, "score": 1}]})
         }
         "uptime" => json!(1234),
+        "getnapreport" => match node.nap.load(Ordering::SeqCst) {
+            0 => nap_report(),
+            5 => {
+                let mut r = nap_report();
+                let key = r["keys"][1].clone();
+                let keys: Vec<Value> = (0..MANY_KEYS)
+                    .map(|i| {
+                        let mut k = key.clone();
+                        k["key"] = json!(format!("k{i:04}"));
+                        k["weight_sat"] = json!(1_000_000 - i);
+                        let v = k["values"][0].clone();
+                        k["values"] = json!(
+                            (0..MANY_VALUES)
+                                .map(|j| {
+                                    let mut v = v.clone();
+                                    v["value"] = json!(format!("v{j}"));
+                                    v
+                                })
+                                .collect::<Vec<_>>()
+                        );
+                        k
+                    })
+                    .collect();
+                r["keys"] = json!(keys);
+                r
+            }
+            3 => {
+                let mut r = nap_report();
+                r["keys"] = json!([]);
+                r["counting"] = json!(0);
+                r["attestations"] = json!(2);
+                r
+            }
+            mode => {
+                let (code, message) = match mode {
+                    1 => (-32601, "Method not found"),
+                    2 => (-1, "the NAP aggregator is disabled"),
+                    _ => (
+                        -1,
+                        "the chain tip kept changing while the NAP set was judged",
+                    ),
+                };
+                let status = if code == -32601 {
+                    StatusCode::NOT_FOUND
+                } else {
+                    StatusCode::INTERNAL_SERVER_ERROR
+                };
+                return (
+                    status,
+                    Json(json!({"result": null, "error": {"code": code, "message": message}, "id": 0})),
+                )
+                    .into_response();
+            }
+        },
         "dumpcrawlsnapshot" => {
             let auth = headers
                 .get("authorization")
@@ -162,7 +222,52 @@ fn crawl_info() -> Value {
     })
 }
 
+/// `getnapreport` as satd answers it (`node/src/nap/report.rs`): keys in
+/// byte order, values heaviest first, every bucket listed, and what the
+/// gateway must not pass on.
+fn nap_report() -> Value {
+    let value = |value: &str, w: u64, n: u64, share: u64, cov: u64, tiers: [u64; 4]| {
+        let b = |label: &str, name: &str, w: u64, n: u64| json!({name: label, "weight_sat": w, "outpoints": n});
+        json!({
+            "value": value, "weight_sat": w, "outpoints": n, "share_ppm": share, "coverage_ppm": cov,
+            "value_tiers": [b("<0.01", "tier", tiers[0], u64::from(tiers[0] > 0)),
+                            b("0.01-1", "tier", tiers[1], u64::from(tiers[1] > 0)),
+                            b("1-100", "tier", tiers[2], u64::from(tiers[2] > 0)),
+                            b(">=100", "tier", tiers[3], u64::from(tiers[3] > 0))],
+            "anchor_age": [b("<2016", "blocks", w, n), b("<13104", "blocks", 0, 0),
+                           b("<26208", "blocks", 0, 0)],
+            "coin_age": [b("<13104", "blocks", 0, 0), b("<52416", "blocks", w, n),
+                         b("<104832", "blocks", 0, 0), b("<262080", "blocks", 0, 0),
+                         b(">=262080", "blocks", 0, 0)],
+            "script_types": [b("p2pkh", "type", 0, 0), b("p2sh", "type", 0, 0),
+                             b("p2wpkh", "type", w, n), b("p2wsh", "type", 0, 0),
+                             b("p2tr", "type", 0, 0), b("other", "type", 0, 0)],
+            "concentration": {"top10_ppm": 1_000_000, "top100_ppm": 1_000_000},
+            "source": PLANTED
+        })
+    };
+    json!({
+        "height": 150, "hash": format!("{:064x}", 150), "utxo_total_sat": 750_012_345_678u64,
+        "digest": "cd".repeat(32), "attestations": 6, "invalid": 0, "counting": 5,
+        "peer": PLANTED,
+        "keys": [
+            {"key": "a/b <c>", "weight_sat": 1_500_000, "outpoints": 1, "coverage_ppm": 2,
+             "withdrawn": {"weight_sat": 0, "outpoints": 0},
+             "values": [value("x&y", 1_500_000, 1, 1_000_000, 2, [0, 1_500_000, 0, 0])]},
+            {"key": "bip_xyz.support", "weight_sat": 12_550_000_000u64, "outpoints": 3,
+             "coverage_ppm": 16733, "withdrawn": {"weight_sat": 20_000, "outpoints": 1},
+             "values": [
+                 value("yes", 12_500_000_000, 2, 996_015, 16_666, [0, 0, 2_500_000_000, 10_000_000_000]),
+                 value("no", 50_000_000, 1, 3_984, 66, [0, 50_000_000, 0, 0])]}
+        ]
+    })
+}
+
 const PLANTED: &str = "198.51.100.23:8333";
+
+/// More keys and values than the overview draws.
+const MANY_KEYS: usize = 130;
+const MANY_VALUES: usize = 9;
 
 /// An address a visitor checks.
 const CHECKED: &str = "203.0.113.50:8333";
@@ -202,19 +307,21 @@ fn check_answer(params: &Value) -> Result<Value, Value> {
 /// A keyed export of three nodes, or with `planted` a fourth listed by its
 /// clearnet address.
 fn keyed_export(planted: bool) -> Value {
-    let node = |network: &str, transport: &str, family: &str| {
-        json!([70016, "/Satoshi:32.1.0/", null, 3081, 150, null, null, null, null, null, null,
+    let node_with = |network: &str, transport: &str, family: &str, services: u64| {
+        json!([70016, "/Satoshi:32.1.0/", null, services, 150, null, null, null, null, null, null,
             "other", null,
             {"network": network, "port": "default", "transport": transport,
              "v2_advertised": false, "family": family, "fingerprint": format!("{family}/high"),
              "confidence": "high", "claimed": family, "mismatch": false,
              "chain_check": null, "last_seen": 1}])
     };
+    let node =
+        |network: &str, transport: &str, family: &str| node_with(network, transport, family, 3081);
     let mut nodes = json!({
         "00112233445566778899aabbccddeeff": node("ipv4", "v2_and_v1", "core"),
         "ffeeddccbbaa99887766554433221100": node("ipv6", "v1_only", "core"),
         "pg6mmjiyjmcrsslvykfwnntlaru7p5svn6y2ymmju6nubxndf4pscryd.onion":
-            node("onion", "v1_v2_untried", "satd"),
+            node_with("onion", "v1_v2_untried", "satd", 3081 | (1 << 30)),
     });
     if planted {
         nodes[PLANTED] = node("ipv4", "v1_only", "btcd");
@@ -313,7 +420,8 @@ async fn status_is_served_from_the_snapshot_with_named_fields_only() {
                 "getblockchaininfo",
                 "getnetworkinfo",
                 "uptime",
-                "getcrawlinfo"
+                "getcrawlinfo",
+                "getnapreport"
             ]
             .contains(&call.as_str()),
             "unexpected node call {call}"
@@ -866,7 +974,7 @@ async fn a_page_is_sent_with_its_markers_filled_from_the_cache() {
     assert!(body.contains("by Example &lt;Ops&gt;"), "{body}");
     assert!(
         body.contains(
-            "methods getblockchaininfo, getnetworkinfo, uptime, getcrawlinfo, dumpcrawlsnapshot, checkcrawlnode"
+            "methods getblockchaininfo, getnetworkinfo, uptime, getcrawlinfo, dumpcrawlsnapshot, checkcrawlnode, getblockhash, getnapreport"
         ),
         "{body}"
     );
@@ -1048,6 +1156,9 @@ async fn the_built_frontend_is_filled_in_on_every_page() {
         "/regtest/network/archive",
         "/regtest/network/api",
         "/regtest/network/nodes",
+        "/regtest/nap",
+        "/regtest/nap/attest",
+        "/regtest/nap/bip_xyz.support",
         "/nope",
     ] {
         let (status, _, body) = get(gw.addr, path).await;
@@ -1342,6 +1453,8 @@ async fn no_survey_route_carries_a_planted_address() {
         "/api/v1/regtest/network/nodes",
         "/api/v1/regtest/network/nodes?network=ipv4",
         "/api/v1/regtest/network/nodes?ua=Satoshi&page=2",
+        "/api/v1/regtest/nap",
+        "/api/v1/regtest/nap/keys/bip_xyz.support",
     ]
     .iter()
     .map(|r| (*r).to_owned())
@@ -1392,6 +1505,10 @@ async fn no_survey_route_carries_a_planted_address() {
             "/network/api",
             "/network/nodes",
             "/network/nodes?network=ipv4",
+            "/nap",
+            "/nap/attest",
+            "/nap/bip_xyz.support",
+            "/nap/a%2Fb%20%3Cc%3E",
         ] {
             routes.push(format!("/regtest{page}"));
         }
@@ -1767,4 +1884,488 @@ async fn a_check_the_gateway_refuses_never_reaches_the_node() {
         .await
         .unwrap();
     assert_eq!(response.status().as_u16(), 405);
+}
+
+/// A built frontend with NAP's pages: the overview, the page every key is
+/// filled from, and the guide, with the markers `web/` builds them with.
+fn nap_frontend() -> tempfile::TempDir {
+    let dir = fixture_frontend();
+    let shell = |name: &str, body: &str| {
+        format!(
+            r#"<!doctype html><html data-served="__SATD_served__"><title>{name}</title>{body}
+<script type="application/json" id="satd-data">__SATD_data__</script></html>"#
+        )
+    };
+    let overview = shell(
+        "nap",
+        r#"<article data-nap="__SATD_nap_state__" data-nap-fresh="__SATD_nap_fresh__" data-peers="__SATD_nap_peers_state__">
+<p class="total">__SATD_nap_counting__ count at block __SATD_nap_height__; the node holds __SATD_nap_held__, invalid __SATD_nap_invalid__; UTXO set __SATD_nap_utxo__ BTC</p>
+<p>__SATD_nap_peers__ of __SATD_nap_peers_total__ serve</p>
+<div class="keys">__SATD_nap_key_rows__</div></article>"#,
+    );
+    let key = shell(
+        "__SATD_nk_key__",
+        r#"<article data-nk="__SATD_nk_state__"><h1>__SATD_nk_key__</h1>
+<p>__SATD_nk_weight__ BTC in __SATD_nk_outpoints__ coins, __SATD_nk_coverage__; withdrawn __SATD_nk_wd_weight__ in __SATD_nk_wd_outpoints__</p>
+<table><tbody>__SATD_nap_value_rows__</tbody></table>__SATD_nap_breakdowns__
+<a href="__SATD_nk_json__">json</a></article>"#,
+    );
+    for prefix in ["", "regtest/"] {
+        std::fs::create_dir_all(dir.path().join(format!("{prefix}nap"))).unwrap();
+        std::fs::write(dir.path().join(format!("{prefix}nap.html")), &overview).unwrap();
+        std::fs::write(dir.path().join(format!("{prefix}nap/key.html")), &key).unwrap();
+        std::fs::write(
+            dir.path().join(format!("{prefix}nap/attest.html")),
+            shell("attest guide", "<p>how to attest</p>"),
+        )
+        .unwrap();
+    }
+    dir
+}
+
+/// Satoshis as the pages write bitcoin, worked out apart from the gateway:
+/// grouped whole coins, then the fraction without trailing zeros.
+fn btc_words(sat: u64) -> String {
+    let whole = (sat / 100_000_000).to_string();
+    let mut grouped = String::new();
+    for (i, c) in whole.chars().enumerate() {
+        if i > 0 && (whole.len() - i).is_multiple_of(3) {
+            grouped.push(',');
+        }
+        grouped.push(c);
+    }
+    let frac = format!("{:08}", sat % 100_000_000);
+    let frac = frac.trim_end_matches('0');
+    if frac.is_empty() {
+        grouped
+    } else {
+        format!("{grouped}.{frac}")
+    }
+}
+
+/// Parts per million as an exact percentage.
+fn ppm_words(n: u64) -> String {
+    let frac = format!("{:04}", n % 10_000);
+    let frac = frac.trim_end_matches('0');
+    if frac.is_empty() {
+        format!("{}%", n / 10_000)
+    } else {
+        format!("{}.{frac}%", n / 10_000)
+    }
+}
+
+/// Parts per million to a tenth of a percent, rounded half up.
+fn share_words(n: u64) -> String {
+    let tenths = (n * 2000 + 1_000_000) / 2_000_000;
+    format!("{}.{}%", tenths / 10, tenths % 10)
+}
+
+fn html_escaped(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
+}
+
+fn nap_config(node: SocketAddr) -> (Config, Option<tempfile::TempDir>) {
+    let mut config = config(node);
+    let fixture = match std::env::var_os("SATD_SITE_WEB_BUILD") {
+        Some(build) => {
+            config.static_dir = Some(build.into());
+            None
+        }
+        None => {
+            let dir = nap_frontend();
+            config.static_dir = Some(dir.path().to_owned());
+            Some(dir)
+        }
+    };
+    (config, fixture)
+}
+
+/// The report page and each key's page show what `getnapreport` says on
+/// the same node: every key, every value's weight, coins and share, each
+/// key's coverage, the counts of attestations, and each value's buckets.
+#[tokio::test]
+async fn the_nap_pages_match_getnapreport_on_the_same_node() {
+    let (_node, node_addr) = fake_node().await;
+    let (config, _fixture) = nap_config(node_addr);
+    let gw = satd_site::start(&config).await.unwrap();
+    wait_for(gw.addr, "/api/v1/regtest/nap", |s, b| {
+        s == 200 && b.contains(r#""state":"ready""#)
+    })
+    .await;
+    let answer = nap_report();
+
+    let (status, _, page) = get(gw.addr, "/regtest/nap").await;
+    assert_eq!(status, 200);
+    assert!(!page.contains("__SATD_"), "{page}");
+    assert!(page.contains(r#"data-nap="ready""#), "{page}");
+    // No crawl history kept: the peers serving NAP are not counted.
+    assert!(page.contains(r#"data-peers="none""#), "{page}");
+    for (field, words) in [
+        ("counting", answer["counting"].to_string()),
+        ("attestations", answer["attestations"].to_string()),
+        ("height", answer["height"].to_string()),
+    ] {
+        assert!(page.contains(&words), "{field} {words}: {page}");
+    }
+    assert!(
+        page.contains(&btc_words(answer["utxo_total_sat"].as_u64().unwrap())),
+        "{page}"
+    );
+    // Heaviest key first, though the node lists keys by their bytes.
+    let heavy = page.find("bip_xyz.support").unwrap();
+    let light = page.find(&html_escaped("a/b <c>")).unwrap();
+    assert!(heavy < light, "{page}");
+    for key in answer["keys"].as_array().unwrap() {
+        let name = key["key"].as_str().unwrap();
+        assert!(page.contains(&html_escaped(name)), "{name}: {page}");
+        let coins = key["outpoints"].as_u64().unwrap();
+        let sum = format!(
+            r#"<span class="num">{}</span> BTC in {coins} coin{}, <span class="num">{}</span> of the UTXO set."#,
+            btc_words(key["weight_sat"].as_u64().unwrap()),
+            if coins == 1 { "" } else { "s" },
+            ppm_words(key["coverage_ppm"].as_u64().unwrap()),
+        );
+        assert!(page.contains(&sum), "{name}: {sum}: {page}");
+        for value in key["values"].as_array().unwrap() {
+            let row = format!(
+                r#"<tr><th scope="row"><code>{}</code></th><td class="num">{}</td><td class="num">{}</td><td class="share">{}</td>"#,
+                html_escaped(value["value"].as_str().unwrap()),
+                btc_words(value["weight_sat"].as_u64().unwrap()),
+                value["outpoints"],
+                share_words(value["share_ppm"].as_u64().unwrap()),
+            );
+            assert!(page.contains(&row), "{name}: {row}: {page}");
+        }
+    }
+    // Nothing of the node's answer that is not named: the peer it came from.
+    assert!(!page.contains(PLANTED.split(':').next().unwrap()));
+    let data = embedded(&page).await;
+    assert_eq!(data["nap"]["report"]["counting"], answer["counting"]);
+    assert!(data.get("nap_key").is_none());
+
+    // The JSON has the same numbers, without the breakdowns.
+    let (_, _, json) = get(gw.addr, "/api/v1/regtest/nap").await;
+    let json: Value = serde_json::from_str(&json).unwrap();
+    let report = &json["nap"]["report"];
+    for field in [
+        "height",
+        "utxo_total_sat",
+        "digest",
+        "attestations",
+        "invalid",
+        "counting",
+    ] {
+        assert_eq!(report[field], answer[field], "{field}");
+    }
+    assert_eq!(report["keys"][0]["key"], "bip_xyz.support");
+    assert!(report["keys"][0]["values"][0].get("breakdowns").is_none());
+    assert!(json["peers"].is_null());
+
+    // A key's page: each value's numbers, and each bucket of its breakdowns.
+    let (status, _, key_page) = get(gw.addr, "/regtest/nap/bip_xyz.support").await;
+    assert_eq!(status, 200);
+    assert!(!key_page.contains("__SATD_"), "{key_page}");
+    assert!(key_page.contains(r#"data-nk="ready""#), "{key_page}");
+    let key = &answer["keys"][1];
+    assert!(key_page.contains(&btc_words(key["weight_sat"].as_u64().unwrap())));
+    assert!(key_page.contains(&ppm_words(key["coverage_ppm"].as_u64().unwrap())));
+    assert!(key_page.contains(&btc_words(key["withdrawn"]["weight_sat"].as_u64().unwrap())));
+    for value in key["values"].as_array().unwrap() {
+        let w = value["weight_sat"].as_u64().unwrap();
+        let row = format!(
+            r#"<td class="num">{}</td><td class="num">{}</td><td class="share">{}</td><td class="share">{}</td>"#,
+            btc_words(w),
+            value["outpoints"],
+            share_words(value["share_ppm"].as_u64().unwrap()),
+            ppm_words(value["coverage_ppm"].as_u64().unwrap()),
+        );
+        assert!(key_page.contains(&row), "{row}: {key_page}");
+        for (field, words) in [
+            (
+                "value_tiers",
+                [
+                    "Under 0.01 BTC",
+                    "0.01 to 1 BTC",
+                    "1 to 100 BTC",
+                    "100 BTC or more",
+                ]
+                .as_slice(),
+            ),
+            (
+                "anchor_age",
+                &[
+                    "Under 2,016 blocks",
+                    "Under 13,104 blocks",
+                    "Under 26,208 blocks",
+                ],
+            ),
+            (
+                "script_types",
+                &["P2PKH", "P2SH", "P2WPKH", "P2WSH", "P2TR", "Other"],
+            ),
+        ] {
+            for (bucket, label) in value[field].as_array().unwrap().iter().zip(words) {
+                let bw = bucket["weight_sat"].as_u64().unwrap();
+                let share = if bw == 0 {
+                    "0%".to_owned()
+                } else {
+                    let tenths = (u128::from(bw) * 2000 + u128::from(w)) / (2 * u128::from(w));
+                    format!("{}.{}%", tenths / 10, tenths % 10)
+                };
+                let cells = format!(
+                    r#"<th scope="row">{label}</th><td class="num">{}</td><td class="num">{}</td><td class="share">{share}</td>"#,
+                    btc_words(bw),
+                    bucket["outpoints"],
+                );
+                assert!(key_page.contains(&cells), "{field} {cells}: {key_page}");
+            }
+        }
+    }
+    let data = embedded(&key_page).await;
+    assert_eq!(data["nap_key"]["name"], "bip_xyz.support");
+    assert!(data.get("nap").is_none());
+
+    // The key's JSON: the node's numbers, with the breakdowns.
+    let (status, _, json) = get(gw.addr, "/api/v1/regtest/nap/keys/bip_xyz.support").await;
+    assert_eq!(status, 200);
+    let json: Value = serde_json::from_str(&json).unwrap();
+    let got = &json["view"]["key"];
+    assert_eq!(got["weight_sat"], key["weight_sat"]);
+    assert_eq!(
+        got["values"][0]["breakdowns"]["coin_age"][1]["label"],
+        "<52416"
+    );
+    assert_eq!(
+        got["values"][0]["breakdowns"]["coin_age"][1]["weight_sat"],
+        key["values"][0]["coin_age"][1]["weight_sat"]
+    );
+}
+
+/// Each state of the node's report reads as words: an empty report is an
+/// explanation, a node without the report or the aggregator says so, and
+/// a node that stops answering keeps its last report, marked stale.
+#[tokio::test]
+async fn the_nap_page_says_what_the_node_has() {
+    let (node, node_addr) = fake_node().await;
+    node.nap.store(3, Ordering::SeqCst);
+    let (config, _fixture) = nap_config(node_addr);
+    let built = std::env::var_os("SATD_SITE_WEB_BUILD").is_some();
+    let gw = satd_site::start(&config).await.unwrap();
+    let page = wait_for(gw.addr, "/regtest/nap", |_, b| {
+        b.contains(r#"data-nap="empty""#)
+    })
+    .await;
+    if built {
+        assert!(page.contains("Nothing to count yet"), "{page}");
+        assert!(page.contains("Attesting is opt-in"), "{page}");
+    }
+    // Held, counted: the empty report still says what the node holds.
+    assert!(page.contains("holds 2,"), "{page}");
+
+    // A new tip is asked about at once.
+    for (mode, state) in [(2, "off"), (1, "unsupported"), (0, "ready")] {
+        node.nap.store(mode, Ordering::SeqCst);
+        node.height.fetch_add(1, Ordering::SeqCst);
+        let page = wait_for(gw.addr, "/regtest/nap", |_, b| {
+            b.contains(&format!(r#"data-nap="{state}""#))
+        })
+        .await;
+        assert!(page.contains(r#"data-nap-fresh="live""#), "{page}");
+        let (_, _, key) = get(gw.addr, "/regtest/nap/bip_xyz.support").await;
+        let want = if state == "ready" { "ready" } else { state };
+        assert!(key.contains(&format!(r#"data-nk="{want}""#)), "{key}");
+    }
+    // The tip kept changing: the last report stays, marked stale.
+    node.nap.store(4, Ordering::SeqCst);
+    node.height.fetch_add(1, Ordering::SeqCst);
+    let page = wait_for(gw.addr, "/regtest/nap", |_, b| {
+        b.contains(r#"data-nap-fresh="stale""#)
+    })
+    .await;
+    assert!(page.contains(r#"data-nap="ready""#), "{page}");
+    assert!(page.contains("bip_xyz.support"), "{page}");
+}
+
+/// The report is asked once per tip, not on every poll, and a page view
+/// never asks.
+#[tokio::test]
+async fn the_report_is_asked_on_a_new_tip_not_every_poll() {
+    let (node, node_addr) = fake_node().await;
+    let gw = satd_site::start(&config(node_addr)).await.unwrap();
+    wait_for(gw.addr, "/api/v1/regtest/nap", |_, b| {
+        b.contains(r#""state":"ready""#)
+    })
+    .await;
+    let asked = || {
+        node.calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|c| *c == "getnapreport")
+            .count()
+    };
+    // Three status polls on the same tip.
+    tokio::time::sleep(Duration::from_millis(3200)).await;
+    for _ in 0..20 {
+        get(gw.addr, "/api/v1/regtest/nap").await;
+        get(gw.addr, "/api/v1/regtest/nap/keys/bip_xyz.support").await;
+    }
+    assert_eq!(asked(), 1);
+    node.height.fetch_add(1, Ordering::SeqCst);
+    for _ in 0..100 {
+        if asked() == 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(asked(), 2);
+}
+
+/// A key's page is at `/nap/<key>`, the key one escaped path segment: a
+/// key with a slash, a key named like the guide, a key the report does not
+/// have (a 404 that says so), and a name that cannot be a key.
+#[tokio::test]
+async fn a_keys_page_is_found_by_its_escaped_name() {
+    let (_node, node_addr) = fake_node().await;
+    let (config, _fixture) = nap_config(node_addr);
+    let gw = satd_site::start(&config).await.unwrap();
+    wait_for(gw.addr, "/api/v1/regtest/nap", |_, b| {
+        b.contains(r#""state":"ready""#)
+    })
+    .await;
+    // The key with a slash, a space and markup, by its escaped segment.
+    let (status, _, page) = get(gw.addr, "/regtest/nap/a%2Fb%20%3Cc%3E").await;
+    assert_eq!(status, 200);
+    assert!(page.contains(r#"data-nk="ready""#), "{page}");
+    assert!(page.contains("a/b &lt;c&gt;"), "{page}");
+    assert!(!page.contains("a/b <c>"), "{page}");
+    assert!(
+        page.contains("/api/v1/regtest/nap/keys/a%2Fb%20%3Cc%3E"),
+        "{page}"
+    );
+    let (status, _, json) = get(gw.addr, "/api/v1/regtest/nap/keys/a%2Fb%20%3Cc%3E").await;
+    assert_eq!(status, 200, "{json}");
+
+    // A key the report does not have: its page, saying so, as a 404.
+    for path in [
+        "/regtest/nap/nope",
+        "/regtest/nap/key",
+        "/regtest/nap/%61ttest",
+    ] {
+        let (status, _, page) = get(gw.addr, path).await;
+        assert_eq!(status, 404, "{path}");
+        assert!(page.contains(r#"data-nk="unknown""#), "{path}: {page}");
+        assert!(!page.contains("__SATD_"), "{path}");
+    }
+    let (status, _, json) = get(gw.addr, "/api/v1/regtest/nap/keys/nope").await;
+    assert_eq!(status, 404);
+    let json: Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(json["view"]["nap"]["state"], "ready");
+    assert!(json["view"]["key"].is_null());
+
+    // The guide is at its own name.
+    let (status, _, page) = get(gw.addr, "/regtest/nap/attest").await;
+    assert_eq!(status, 200);
+    assert!(!page.contains("data-nk="), "{page}");
+
+    // Not a key: no key's page, and the name is not echoed.
+    for path in [
+        "/regtest/nap/%09tab",
+        &format!("/regtest/nap/{}", "k".repeat(129)),
+        "/regtest/nap/%zz",
+        "/regtest/nap/%C3%A9",
+    ] {
+        let (status, _, page) = get(gw.addr, path).await;
+        assert_eq!(status, 404, "{path}");
+        assert!(!page.contains("data-nk="), "{path}: {page}");
+    }
+    for path in [
+        "/api/v1/regtest/nap/keys/%09tab",
+        "/api/v1/regtest/nap/keys/%C3%A9",
+    ] {
+        let (status, _, body) = get(gw.addr, path).await;
+        assert_eq!(status, 404, "{path}");
+        assert!(!body.contains("tab") && !body.contains('é'), "{body}");
+    }
+}
+
+/// With the crawl's history kept, the overview counts the reachable nodes
+/// that advertise NAP in the latest snapshot, and the node list filters by
+/// the flag.
+#[tokio::test]
+async fn the_nodes_serving_nap_are_counted_from_the_latest_snapshot() {
+    let (_node, node_addr) = fake_node().await;
+    let dir = tempfile::tempdir().unwrap();
+    let mut config = with_history(node_addr, dir.path());
+    let fixture = nap_frontend();
+    config.static_dir = Some(
+        std::env::var_os("SATD_SITE_WEB_BUILD")
+            .map(Into::into)
+            .unwrap_or_else(|| fixture.path().to_owned()),
+    );
+    let gw = satd_site::start(&config).await.unwrap();
+    let json = wait_for(gw.addr, "/api/v1/regtest/nap", |_, b| {
+        b.contains(r#""serving""#)
+    })
+    .await;
+    let json: Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(json["peers"]["serving"], 1);
+    assert_eq!(json["peers"]["total"], 3);
+    let (_, _, page) = get(gw.addr, "/regtest/nap").await;
+    assert!(page.contains(r#"data-peers="ready""#), "{page}");
+    assert!(page.contains(">1<") || page.contains("1 of 3"), "{page}");
+    let (_, _, list) = get(gw.addr, "/api/v1/regtest/network/nodes?services=nap").await;
+    let list: Value = serde_json::from_str(&list).unwrap();
+    assert_eq!(list["list"]["matched"], 1, "{list}");
+}
+
+/// The overview's poll is answered with what the page draws (the heaviest
+/// 100 keys with 5 values each, the rest counted) and not the whole report;
+/// every key is listed apart, and each key's values on its own.
+#[tokio::test]
+async fn the_overviews_json_is_what_the_page_draws_and_every_key_is_listed_apart() {
+    let (node, node_addr) = fake_node().await;
+    node.nap.store(5, Ordering::SeqCst);
+    let gw = satd_site::start(&config(node_addr)).await.unwrap();
+    let body = wait_for(gw.addr, "/api/v1/regtest/nap", |_, b| {
+        b.contains(r#""state":"ready""#)
+    })
+    .await;
+    let (_, headers, _) = get(gw.addr, "/api/v1/regtest/nap").await;
+    assert_eq!(headers["content-type"], "application/json");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["network"], "regtest");
+    assert!(v["peers"].is_null());
+    let report = &v["nap"]["report"];
+    let keys = report["keys"].as_array().unwrap();
+    assert_eq!(keys.len(), 100);
+    assert_eq!(report["keys_left_out"], MANY_KEYS - 100);
+    for k in keys {
+        assert_eq!(k["values"].as_array().unwrap().len(), 5);
+        assert_eq!(k["values_left_out"], MANY_VALUES - 5);
+        assert!(k["values"][0].get("breakdowns").is_none());
+    }
+
+    let (status, headers, body) = get(gw.addr, "/api/v1/regtest/nap/keys").await;
+    assert_eq!(status, 200);
+    assert_eq!(headers["content-type"], "application/json");
+    let list: Value = serde_json::from_str(&body).unwrap();
+    let all = list["keys"]["keys"].as_array().unwrap();
+    assert_eq!(all.len(), MANY_KEYS);
+    assert_eq!(all[0]["key"], "k0000");
+    assert_eq!(all[0]["values"], MANY_VALUES);
+    assert_eq!(list["keys"]["state"], "ready");
+
+    // A key past the overview's hundred has its own page and JSON.
+    let (status, _, body) = get(gw.addr, "/api/v1/regtest/nap/keys/k0120").await;
+    assert_eq!(status, 200);
+    let one: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(
+        one["view"]["key"]["values"].as_array().unwrap().len(),
+        MANY_VALUES
+    );
 }

@@ -168,6 +168,9 @@ fn all_slots() -> &'static [&'static str] {
             .chain(crate::countries::SLOTS.iter().copied())
             .chain([crate::countries::COUNTRY_ROWS])
             .chain(crate::check::SLOTS.iter().copied())
+            .chain(crate::nap::SLOTS)
+            .chain(crate::nap::KEY_SLOTS)
+            .chain(crate::nap::MARKUP)
             .chain(
                 breakdown_slots()
                     .into_iter()
@@ -343,7 +346,9 @@ impl Template {
                     out.push_str(&values.country_rows);
                 }
                 // Markup the explorer writes, every value in it escaped.
-                Part::Slot(name) if explorer::MARKUP.contains(name) => {
+                Part::Slot(name)
+                    if explorer::MARKUP.contains(name) || crate::nap::MARKUP.contains(name) =>
+                {
                     out.push_str(values.markup.get(name).map_or("", String::as_str));
                 }
                 Part::Slot(name) => {
@@ -487,6 +492,16 @@ pub struct Embedded<'a> {
     pub node: Option<NodeView>,
     /// Whether this site offers the node check for the network.
     pub check_offered: bool,
+    /// NAP's report, summarized as the overview shows it: on that page only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub nap: Option<crate::nap::Nap>,
+    /// The reachable nodes serving NAP, from the crawl's latest kept export:
+    /// on the overview only, and null there without one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub nap_peers: Option<crate::nap::NapPeers>,
+    /// One key and the report's state: on a key's page only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub nap_key: Option<crate::nap::KeyView>,
     /// The check a visitor just asked for, on the page that answers their
     /// form only, and only to them.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -516,6 +531,9 @@ impl<'a> Embedded<'a> {
             node: None,
             check_offered: false,
             check: None,
+            nap: None,
+            nap_peers: None,
+            nap_key: None,
         }
     }
 }
@@ -647,6 +665,20 @@ impl Values {
         }
         if let Some(view) = &embedded.node {
             markup.insert(explorer::NODE_HISTORY, explorer::node_history(view));
+        }
+        markup.insert(
+            crate::nap::NAP_KEY_ROWS,
+            crate::nap::values(
+                embedded.network,
+                embedded.nap.as_ref(),
+                embedded.nap_peers.as_ref(),
+                &mut set,
+            ),
+        );
+        if let Some(view) = &embedded.nap_key {
+            let (rows, breakdowns) = crate::nap::key_values(embedded.network, view, &mut set);
+            markup.insert(crate::nap::NAP_VALUE_ROWS, rows);
+            markup.insert(crate::nap::NAP_BREAKDOWNS, breakdowns);
         }
         let data = serde_json::to_string(embedded).unwrap_or_else(|_| "null".into());
         Self {
@@ -1332,7 +1364,7 @@ mod tests {
         assert_eq!(
             v.text("methods"),
             Some(
-                "getblockchaininfo, getnetworkinfo, uptime, getcrawlinfo, dumpcrawlsnapshot, checkcrawlnode, getblockhash"
+                "getblockchaininfo, getnetworkinfo, uptime, getcrawlinfo, dumpcrawlsnapshot, checkcrawlnode, getblockhash, getnapreport"
             )
         );
     }
