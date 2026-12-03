@@ -80,6 +80,9 @@ struct McpNode {
     requests: AtomicU64,
     /// Ending a session takes the node two seconds.
     slow_delete: std::sync::atomic::AtomicBool,
+    /// The gateway's own initialize is answered with an error, in a
+    /// session the node made all the same.
+    own_init_error: std::sync::atomic::AtomicBool,
 }
 
 /// A body that sends one event and then stays open until dropped.
@@ -175,6 +178,12 @@ async fn mcp(
                     node.sessions.lock().unwrap().insert(s.clone());
                     if own {
                         node.own.lock().unwrap().insert(s.clone());
+                    }
+                    if own && node.own_init_error.load(Ordering::SeqCst) {
+                        let mut r = sse(json!({"jsonrpc": "2.0", "id": id,
+                            "error": {"code": -32603, "message": "not now"}}));
+                        r.headers_mut().insert("mcp-session-id", s.parse().unwrap());
+                        return r;
                     }
                     let mut r = sse(json!({"jsonrpc": "2.0", "id": id, "result": {
                         "protocolVersion": "2025-06-18", "capabilities": {"tools": {}},
@@ -1117,6 +1126,96 @@ async fn a_request_the_node_fails_is_not_charged() {
             a.body
         );
     }
+}
+
+/// A token dropped for its strikes loses its session at the node too.
+#[tokio::test]
+async fn a_dropped_tokens_session_is_ended_at_the_node() {
+    let s = stand_in().await;
+    let dir = tempfile::tempdir().unwrap();
+    let gw = start(&s, dir.path(), |c| {
+        c.limits.mcp_calls = Bucket {
+            per_minute: 1,
+            burst: 1,
+        };
+        c.mcp.as_mut().unwrap().drop_after = 2;
+    })
+    .await;
+    let t = token(gw.addr, "regtest").await;
+    let mut c = Client::new(gw.addr, "regtest", t["token"].as_str());
+    assert_eq!(c.initialize().await.status, 200);
+    let id = c.session.clone().unwrap();
+    assert_eq!(c.call("get_crawl_info").await.status, 200);
+    for _ in 0..2 {
+        assert_eq!(c.call("get_crawl_info").await.status, 429);
+    }
+    assert_eq!(c.call("get_crawl_info").await.reason(), "dropped");
+    for _ in 0..100 {
+        if !s.node.sessions.lock().unwrap().contains(&id) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("the dropped token's session was left open at the node");
+}
+
+/// The gateway's own session for the tool list is ended even when the
+/// node answers its initialize with an error.
+#[tokio::test]
+async fn the_tool_lists_session_is_ended_when_initialize_fails() {
+    let s = stand_in().await;
+    s.node.own_init_error.store(true, Ordering::SeqCst);
+    let dir = tempfile::tempdir().unwrap();
+    let _gw = start(&s, dir.path(), |_| {}).await;
+    // One initialize per endpoint (regtest and signet), each refused.
+    for _ in 0..200 {
+        let own = s.node.own.lock().unwrap().clone();
+        let open = own
+            .iter()
+            .filter(|o| s.node.sessions.lock().unwrap().contains(*o))
+            .count();
+        if own.len() >= 2 && open == 0 {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("the gateway's own session was left open at the node");
+}
+
+/// A browser following a link to a network's endpoint goes to its page,
+/// which says whether the network has one, even when it has none.
+#[tokio::test]
+async fn a_browser_goes_to_the_page_where_there_is_no_endpoint() {
+    let s = stand_in().await;
+    let dir = tempfile::tempdir().unwrap();
+    let gw = start(&s, dir.path(), |c| {
+        c.mcp
+            .as_mut()
+            .unwrap()
+            .endpoints
+            .retain(|e| e.network != "signet");
+    })
+    .await;
+    let http = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap();
+    let r = http
+        .get(format!("http://{}/signet/mcp/", gw.addr))
+        .header("accept", "text/html")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 302);
+    assert_eq!(r.headers()["location"], "/signet/mcp");
+    // A client is still told there is none.
+    let r = http
+        .post(format!("http://{}/signet/mcp/", gw.addr))
+        .body("{}")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 404);
 }
 
 #[tokio::test]

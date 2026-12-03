@@ -346,11 +346,13 @@ impl NodeMcp {
             "capabilities": {},
             "clientInfo": {"name": "satd-site", "version": env!("CARGO_PKG_VERSION")}}});
         let (session, answer) = self.send(None, &init, Some(1)).await?;
-        let answer = answer.ok_or("no answer to initialize")?;
-        if let Some(e) = answer.get("error") {
-            return Err(format!("initialize: {e}"));
-        }
+        // From here the session the node made, if any, is ended whatever
+        // happens.
         let result = async {
+            let answer = answer.ok_or("no answer to initialize")?;
+            if let Some(e) = answer.get("error") {
+                return Err(format!("initialize: {e}"));
+            }
             let s = session.as_deref();
             self.send(
                 s,
@@ -748,9 +750,13 @@ impl Endpoint {
             ));
         }
         if !table.tokens.contains_key(&info.id) && table.tokens.len() >= s.max_tokens {
-            table
-                .tokens
-                .retain(|_, e| e.in_flight > 0 || now.duration_since(e.last_seen) < ENTRY_IDLE);
+            // An entry with a session is kept: the sweep ends the session
+            // at the node, and forgets the entry after.
+            table.tokens.retain(|_, e| {
+                e.in_flight > 0
+                    || e.session.is_some()
+                    || now.duration_since(e.last_seen) < ENTRY_IDLE
+            });
             if table.tokens.len() >= s.max_tokens {
                 return Err(Refusal::new(
                     StatusCode::SERVICE_UNAVAILABLE,
@@ -790,6 +796,10 @@ impl Endpoint {
         };
         if let Some((wait, is_call)) = limited {
             if entry.strikes.take(s.strikes, 1.0, now).is_err() {
+                // Its session goes with it, at the node too.
+                if let Some(Slot::Open { id, .. }) = entry.session.take() {
+                    self.end_later(&info.network, id);
+                }
                 table.tokens.remove(&info.id);
                 table
                     .dropped
@@ -1172,23 +1182,11 @@ pub async fn serve(
     request: Request,
 ) -> Response {
     let page = format!("/{}", crate::page::page_path(&network, "mcp"));
-    let endpoint = state
-        .mcp
-        .as_ref()
-        .and_then(|m| m.endpoint.clone().map(|e| (m, e)));
-    let Some((mcp, endpoint)) = endpoint.filter(|(_, e)| e.node(&network).is_some()) else {
-        return Refusal::new(
-            StatusCode::NOT_FOUND,
-            "not_offered",
-            "This site serves no MCP endpoint for this network.",
-        )
-        .respond(None);
-    };
-    let node = endpoint.node(&network).cloned().expect("checked above");
     let method = request.method().clone();
     let headers = request.headers().clone();
 
-    // A browser that followed a link to the endpoint goes to the page.
+    // A browser that followed a link to the endpoint goes to the page, which says
+    // whether the network has an endpoint.
     if method == Method::GET
         && !headers.contains_key(AUTHORIZATION)
         && headers
@@ -1202,6 +1200,21 @@ pub async fn serve(
         }
         return response;
     }
+
+    let endpoint = state
+        .mcp
+        .as_ref()
+        .and_then(|m| m.endpoint.clone().map(|e| (m, e)));
+    let Some((mcp, endpoint)) = endpoint.filter(|(_, e)| e.node(&network).is_some()) else {
+        return Refusal::new(
+            StatusCode::NOT_FOUND,
+            "not_offered",
+            "This site serves no MCP endpoint for this network.",
+        )
+        .respond(None);
+    };
+    let node = endpoint.node(&network).cloned().expect("checked above");
+
     if !matches!(method, Method::POST | Method::GET | Method::DELETE) {
         let mut response = StatusCode::METHOD_NOT_ALLOWED.into_response();
         response
