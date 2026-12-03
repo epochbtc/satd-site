@@ -3,7 +3,7 @@
 
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::time::Duration;
 
 use axum::Json;
@@ -20,6 +20,8 @@ use serde_json::{Value, json};
 /// `fork_from` and 0 below, then the height: a reorg is a new `fork` from
 /// some height.
 struct FakeNode {
+    /// Answers 503 to everything while set.
+    down: AtomicBool,
     height: AtomicU64,
     fork_from: AtomicU64,
     fork: AtomicU8,
@@ -37,6 +39,9 @@ impl FakeNode {
 }
 
 async fn rpc(State(node): State<Arc<FakeNode>>, Json(body): Json<Value>) -> Response {
+    if node.down.load(Ordering::SeqCst) {
+        return (axum::http::StatusCode::SERVICE_UNAVAILABLE, "down").into_response();
+    }
     let height = node.height.load(Ordering::SeqCst);
     let result = match body["method"].as_str().unwrap_or("") {
         "getblockchaininfo" => json!({
@@ -66,6 +71,7 @@ async fn rpc(State(node): State<Arc<FakeNode>>, Json(body): Json<Value>) -> Resp
 
 async fn fake_node() -> (Arc<FakeNode>, SocketAddr) {
     let node = Arc::new(FakeNode {
+        down: AtomicBool::new(false),
         height: AtomicU64::new(150),
         fork_from: AtomicU64::new(u64::MAX),
         fork: AtomicU8::new(0),
@@ -599,4 +605,64 @@ async fn a_reorg_that_lowers_the_tip_reopens_nothing() {
     // caller passes.
     let info = mcp.verify_token("regtest", &token, 290).unwrap();
     assert_eq!(info.blocks_left, 150 + TOKEN_BLOCKS - 307);
+}
+
+/// A client retrying through a node outage spends none of its budget: the
+/// mint refuses before it charges.
+#[tokio::test]
+async fn retries_through_an_outage_spend_no_budget() {
+    let (node, node_addr) = fake_node().await;
+    let dir = tempfile::tempdir().unwrap();
+    let mut config = config(node_addr, dir.path());
+    let one = Bucket {
+        per_minute: 1,
+        burst: 1,
+    };
+    config.limits.mcp_challenge = one;
+    config.limits.mcp_token = one;
+    let gw = satd_site::start(&config).await.unwrap();
+    let mcp = gw.state.mcp.as_ref().unwrap();
+    while mcp.tip_height("regtest").is_none() {
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    // A challenge as the gateway would make it, made here so the client's
+    // one challenge is left for after the outage.
+    let tip = satd_site::mcp::chain::parse_hash(&node.hash(150)).unwrap();
+    let kept = Mint::new(Key::from_hex(KEY).unwrap(), WORK).challenge("regtest", 150, tip);
+
+    // Watched through the status endpoint, which spends nothing of the
+    // mint's budget.
+    let stale = async |want: bool| {
+        for _ in 0..400 {
+            let (_, v) = get(gw.addr, "/api/v1/regtest/status").await;
+            if v["stale"] == want {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        panic!("the snapshot never became stale = {want}");
+    };
+    node.down.store(true, Ordering::SeqCst);
+    stale(true).await;
+    for _ in 0..3 {
+        let (status, v) = get(gw.addr, "/api/v1/regtest/mcp/challenge").await;
+        assert_eq!(
+            (status, v["reason"].as_str()),
+            (503, Some("unavailable")),
+            "{v}"
+        );
+        let (status, v) = mint(gw.addr, "regtest", &kept, solve(&kept)).await;
+        assert_eq!(
+            (status, v["reason"].as_str()),
+            (503, Some("unavailable")),
+            "{v}"
+        );
+    }
+
+    node.down.store(false, Ordering::SeqCst);
+    stale(false).await;
+    let (status, c) = get(gw.addr, "/api/v1/regtest/mcp/challenge").await;
+    assert_eq!(status, 200, "the challenge budget is whole: {c}");
+    let (status, v) = mint(gw.addr, "regtest", &kept, solve(&kept)).await;
+    assert_eq!(status, 200, "the token budget is whole: {v}");
 }

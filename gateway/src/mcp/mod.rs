@@ -16,7 +16,9 @@
 //! checks one, statelessly.
 //!
 //! Both endpoints are charged to a bucket of their own per client and to
-//! one for everyone, on top of the API's own. Checking the work costs the
+//! one for everyone, on top of the API's own: a challenge once the mint can
+//! issue one, a token request once its free checks pass and its work is
+//! about to be checked, so retries through an outage cost nothing. Checking the work costs the
 //! gateway one Argon2id hash (its memory included), so at most
 //! `[mcp] verifiers` run at once. No challenge, solution or token is ever
 //! logged.
@@ -219,10 +221,8 @@ pub async fn challenge(
     let Some(window) = mcp.window(&network) else {
         return no_network();
     };
-    let key = ClientKey::from(client_addr(peer.ip(), &headers, &state.trusted_proxies));
-    if let Some(limited) = charge(&mcp.challenges, &mcp.challenges_global, key) {
-        return limited;
-    }
+    // The free checks first: a client retrying through an outage spends
+    // none of its challenges.
     if let Some(refused) = node_unready(&state, &network) {
         return refused;
     }
@@ -233,6 +233,10 @@ pub async fn challenge(
             "the mint does not know the chain yet: try again shortly",
         );
     };
+    let key = ClientKey::from(client_addr(peer.ip(), &headers, &state.trusted_proxies));
+    if let Some(limited) = charge(&mcp.challenges, &mcp.challenges_global, key) {
+        return limited;
+    }
     let work = mcp.mint.work();
     let text = mcp.mint.challenge(&network, height, hash);
     no_store(
@@ -294,9 +298,6 @@ pub async fn token(
         );
     }
     let key = ClientKey::from(client_addr(peer.ip(), &headers, &state.trusted_proxies));
-    if let Some(limited) = charge(&mcp.tokens, &mcp.tokens_global, key) {
-        return limited;
-    }
     let Ok(body) = axum::body::to_bytes(request.into_body(), BODY_MAX).await else {
         return refuse(
             StatusCode::PAYLOAD_TOO_LARGE,
@@ -386,6 +387,12 @@ pub async fn token(
     let Ok(permit) = mcp.verifiers.clone().try_acquire_owned() else {
         return busy();
     };
+    // Charged only now, as the work is about to be checked: a request the
+    // checks above refuse (the node down, a stale or spent challenge) costs
+    // the gateway nothing and the client none of its budget.
+    if let Some(limited) = charge(&mcp.tokens, &mcp.tokens_global, key) {
+        return limited;
+    }
     let spent = mcp.spent.clone();
     let (nonce, height, chain) = (c.nonce, c.height, network.clone());
     let difficulty = c.work.difficulty;

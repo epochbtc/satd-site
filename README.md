@@ -221,7 +221,9 @@ onion, where there is no address to count by.
   logged.
 - **Limits**: each endpoint has its own bucket per client and one for
   everyone (`[limits] mcp_challenge`, `mcp_token` and their `_global`),
-  charged as well as the API's own. Checking a solution costs the gateway
+  charged as well as the API's own: a challenge once the mint can issue
+  one, a token request once its free checks pass, so retrying through an
+  outage costs nothing. Checking a solution costs the gateway
   one Argon2id hash with its memory, so at most `[mcp] verifiers` run at
   once; past that the answer is 503 with `Retry-After`.
 - **Difficulty**: `[mcp] memory_kib`, `iterations` and `difficulty`.
