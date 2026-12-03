@@ -23,8 +23,9 @@ test('percent matches the shared vectors', () => {
 });
 
 test('rate matches the shared vectors', () => {
-	for (const [perMinute, burst, want] of vectors.rate) {
-		assert.equal(rate(perMinute, burst), want, `rate(${perMinute}, ${burst})`);
+	for (const [perMinute, perHour, burst, want] of vectors.rate) {
+		const b = { per_minute: perMinute, per_hour: perHour, burst };
+		assert.equal(rate(b), want, `rate(${JSON.stringify(b)})`);
 	}
 });
 

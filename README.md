@@ -236,7 +236,8 @@ onion, where there is no address to count by.
    A refusal is `{"error": "<message>", "reason": "<code>"}`, the code one
    of `malformed`, `unknown_challenge`, `other_network`, `stale`,
    `not_best_chain`, `spent`, `no_work`, `cross_site`, `unavailable`,
-   `busy` or `not_offered`.
+   `busy`, `minted` (429, with `Retry-After`: this client has had its
+   token for the hour) or `not_offered`.
 
 - **A token** is a random ID, its network and its expiry height, under the
   same key: stateless to check, naming no person and no address. It is
@@ -256,7 +257,10 @@ onion, where there is no address to count by.
   everyone (`[limits] mcp_challenge`, `mcp_token` and their `_global`),
   charged as well as the API's own: a challenge once the mint can issue
   one, a token request once its free checks pass, so retrying through an
-  outage costs nothing. Checking a solution costs the gateway
+  outage costs nothing. A client mints one token an hour
+  (`[limits] mcp_mint`, on every network together): charged only for a
+  token issued, and once it is spent the challenge is refused too, so no
+  one does the work only to be turned away. Checking a solution costs the gateway
   one Argon2id hash with its memory, so at most `[mcp] verifiers` run at
   once; past that the answer is 503 with `Retry-After`.
 - **Difficulty**: `[mcp] memory_kib`, `iterations` and `difficulty`.

@@ -43,8 +43,8 @@ import { keepKeyAnswer, keyJson } from './nap.js';
  * @property {import('./nap.js').NapPeers} [nap_peers]  the reachable nodes serving NAP, on the overview only
  * @property {import('./nap.js').KeyView} [nap_key]  one NAP key and the report's state, on its page only
  *
- * @typedef {{ per_minute: number, burst: number }} Bucket
- * @typedef {{ page: Bucket, download: Bucket, download_global: Bucket, check?: Bucket, mcp_calls?: Bucket }} Limits
+ * @typedef {{ per_minute?: number, per_hour?: number, burst: number }} Bucket
+ * @typedef {{ page: Bucket, download: Bucket, download_global: Bucket, check?: Bucket, mcp_calls?: Bucket, mcp_mint?: Bucket }} Limits
  */
 
 /**

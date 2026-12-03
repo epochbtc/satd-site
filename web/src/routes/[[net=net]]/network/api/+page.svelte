@@ -13,7 +13,7 @@
 	/** @param {'page' | 'download' | 'download_global' | 'check'} k */
 	const limit = (k) => {
 		const b = site.limits?.[k];
-		return slot(`lim_${k}`, b ? rate(b.per_minute, b.burst) : undefined);
+		return slot(`lim_${k}`, b ? rate(b) : undefined);
 	};
 
 	/**

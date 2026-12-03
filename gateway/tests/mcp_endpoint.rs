@@ -300,10 +300,7 @@ fn network(name: &str, rpc: SocketAddr) -> NetworkConfig {
 }
 
 fn wide() -> Bucket {
-    Bucket {
-        per_minute: 6000,
-        burst: 1000,
-    }
+    Bucket::per_minute(6000, 1000)
 }
 
 /// Endpoints on regtest and signet, both against the same stand-in.
@@ -332,6 +329,7 @@ fn config(s: &Stand, dir: &std::path::Path) -> Config {
             page: wide(),
             mcp_challenge: wide(),
             mcp_token: wide(),
+            mcp_mint: wide(),
             ..Limits::default()
         },
         networks: vec![network("regtest", s.rpc), network("signet", s.rpc)],
@@ -659,10 +657,7 @@ async fn tool_calls_are_limited_per_token() {
     let s = stand_in().await;
     let dir = tempfile::tempdir().unwrap();
     let gw = start(&s, dir.path(), |c| {
-        c.limits.mcp_calls = Bucket {
-            per_minute: 1,
-            burst: 3,
-        };
+        c.limits.mcp_calls = Bucket::per_minute(1, 3);
     })
     .await;
     let t = token(gw.addr, "regtest").await;
@@ -884,10 +879,7 @@ async fn an_idle_session_is_ended_even_when_its_replacement_is_refused() {
     let dir = tempfile::tempdir().unwrap();
     let gw = start(&s, dir.path(), |c| {
         c.mcp.as_mut().unwrap().session_idle_secs = 1;
-        c.limits.mcp_global = Bucket {
-            per_minute: 1,
-            burst: 2,
-        };
+        c.limits.mcp_global = Bucket::per_minute(1, 2);
     })
     .await;
     let t = token(gw.addr, "regtest").await;
@@ -939,10 +931,7 @@ async fn the_global_ceiling_refuses_every_token() {
     let s = stand_in().await;
     let dir = tempfile::tempdir().unwrap();
     let gw = start(&s, dir.path(), |c| {
-        c.limits.mcp_global = Bucket {
-            per_minute: 1,
-            burst: 3,
-        };
+        c.limits.mcp_global = Bucket::per_minute(1, 3);
     })
     .await;
     let t1 = token(gw.addr, "regtest").await;
@@ -964,10 +953,7 @@ async fn a_token_that_keeps_hitting_its_limit_is_dropped() {
     let s = stand_in().await;
     let dir = tempfile::tempdir().unwrap();
     let gw = start(&s, dir.path(), |c| {
-        c.limits.mcp_calls = Bucket {
-            per_minute: 1,
-            burst: 1,
-        };
+        c.limits.mcp_calls = Bucket::per_minute(1, 1);
         c.mcp.as_mut().unwrap().drop_after = 3;
     })
     .await;
@@ -1025,10 +1011,7 @@ async fn a_batch_is_refused_before_the_node_and_charged() {
     let s = stand_in().await;
     let dir = tempfile::tempdir().unwrap();
     let gw = start(&s, dir.path(), |c| {
-        c.limits.mcp_requests = Bucket {
-            per_minute: 1,
-            burst: 2,
-        };
+        c.limits.mcp_requests = Bucket::per_minute(1, 2);
     })
     .await;
     let t = token(gw.addr, "regtest").await;
@@ -1106,10 +1089,7 @@ async fn refusals_of_the_tokens_own_making_are_charged() {
     let s = stand_in().await;
     let dir = tempfile::tempdir().unwrap();
     let gw = start(&s, dir.path(), |c| {
-        c.limits.mcp_requests = Bucket {
-            per_minute: 1,
-            burst: 4,
-        };
+        c.limits.mcp_requests = Bucket::per_minute(1, 4);
     })
     .await;
     let t = token(gw.addr, "regtest").await;
@@ -1143,10 +1123,7 @@ async fn a_request_the_node_fails_is_not_charged() {
         .local_addr()
         .unwrap();
     let gw = start(&s, dir.path(), |c| {
-        c.limits.mcp_requests = Bucket {
-            per_minute: 1,
-            burst: 2,
-        };
+        c.limits.mcp_requests = Bucket::per_minute(1, 2);
         // The listener above is closed again by now: nothing answers there.
         for e in &mut c.mcp.as_mut().unwrap().endpoints {
             e.url = format!("http://{dead}/");
@@ -1172,10 +1149,7 @@ async fn a_dropped_tokens_session_is_ended_at_the_node() {
     let s = stand_in().await;
     let dir = tempfile::tempdir().unwrap();
     let gw = start(&s, dir.path(), |c| {
-        c.limits.mcp_calls = Bucket {
-            per_minute: 1,
-            burst: 1,
-        };
+        c.limits.mcp_calls = Bucket::per_minute(1, 1);
         c.mcp.as_mut().unwrap().drop_after = 2;
     })
     .await;
@@ -1279,14 +1253,8 @@ async fn a_dropped_tokens_refusals_are_charged_to_its_client() {
     let s = stand_in().await;
     let dir = tempfile::tempdir().unwrap();
     let gw = start(&s, dir.path(), |c| {
-        c.limits.mcp_calls = Bucket {
-            per_minute: 1,
-            burst: 1,
-        };
-        c.limits.page = Bucket {
-            per_minute: 1,
-            burst: 2,
-        };
+        c.limits.mcp_calls = Bucket::per_minute(1, 1);
+        c.limits.page = Bucket::per_minute(1, 2);
         c.mcp.as_mut().unwrap().drop_after = 1;
     })
     .await;
@@ -1314,10 +1282,7 @@ async fn a_full_tables_refusals_cost_the_client_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let gw = start(&s, dir.path(), |c| {
         c.limits.max_clients = 1;
-        c.limits.page = Bucket {
-            per_minute: 1,
-            burst: 1,
-        };
+        c.limits.page = Bucket::per_minute(1, 1);
     })
     .await;
     let mint = tempfile::tempdir().unwrap();

@@ -46,7 +46,13 @@
 	const offered = $derived(live?.offered !== false);
 
 	const calls = $derived(site.limits?.mcp_calls);
-	const callsText = $derived(calls ? rate(calls.per_minute, calls.burst) : '30 a minute');
+	const callsText = $derived(calls ? rate(calls) : '30 a minute');
+	const mintBucket = $derived(site.limits?.mcp_mint);
+	const mintText = $derived(
+		!mintBucket || (mintBucket.per_hour === 1 && mintBucket.burst === 1)
+			? 'One an hour'
+			: rate(mintBucket)
+	);
 
 	// The mint.
 	let workers = $state(defaultWorkers());
@@ -146,6 +152,7 @@
 				<tr><th scope="row">Transport</th><td>Streamable HTTP, with the token as <code>Authorization: Bearer</code></td></tr>
 				<tr><th scope="row">Tool calls</th><td>{callsText} per token</td></tr>
 				<tr><th scope="row">Sessions</th><td>One at a time per token</td></tr>
+				<tr><th scope="row">Tokens</th><td>{mintText} per address</td></tr>
 				<tr><th scope="row">A token lasts</th><td>4,320 blocks of the {name} chain, about 30 days</td></tr>
 			</tbody>
 		</table>

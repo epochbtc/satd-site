@@ -30,7 +30,8 @@ trusted_proxies = ["127.0.0.1", "::1"]
 
 [limits]
 # A client is an IPv4 address or an IPv6 /64. `burst` requests at once,
-# refilled at `per_minute`. Over it: 429 with Retry-After.
+# refilled at `per_minute` (or `per_hour`, one of the two). Over it: 429
+# with Retry-After.
 page = { per_minute = 60, burst = 30 }
 # Snapshot downloads from the survey's archive (a megabyte or more each on
 # mainnet): charged here as well as to `page`, per client and, with
@@ -47,6 +48,9 @@ mcp_challenge = { per_minute = 2, burst = 10 }
 mcp_challenge_global = { per_minute = 600, burst = 600 }
 mcp_token = { per_minute = 1, burst = 3 }
 mcp_token_global = { per_minute = 60, burst = 60 }
+# Tokens issued, per client, on every network together: a try that mints
+# nothing costs none of it. Once it is spent, challenges are refused too.
+mcp_mint = { per_hour = 1, burst = 1 }
 # The public MCP endpoint ([[mcp.endpoint]] below), per token: tool calls,
 # and every other request (the handshake, the tool list, pings, a stream).
 # Every request is charged to mcp_global too, one bucket for all tokens.

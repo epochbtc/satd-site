@@ -124,18 +124,10 @@ fn config(node: SocketAddr, dir: &std::path::Path) -> Config {
             ..McpConfig::new(Default::default())
         }),
         limits: Limits {
-            page: Bucket {
-                per_minute: 6000,
-                burst: 1000,
-            },
-            mcp_challenge: Bucket {
-                per_minute: 6000,
-                burst: 1000,
-            },
-            mcp_token: Bucket {
-                per_minute: 6000,
-                burst: 1000,
-            },
+            page: Bucket::per_minute(6000, 1000),
+            mcp_challenge: Bucket::per_minute(6000, 1000),
+            mcp_token: Bucket::per_minute(6000, 1000),
+            mcp_mint: Bucket::per_minute(6000, 1000),
             ..Limits::default()
         },
         networks: vec![network("regtest", node), network("signet", node)],
@@ -451,14 +443,8 @@ async fn both_endpoints_are_limited_per_client_and_for_everyone() {
     let (_node, node_addr) = fake_node().await;
     let dir = tempfile::tempdir().unwrap();
     let mut config = config(node_addr, dir.path());
-    config.limits.mcp_challenge = Bucket {
-        per_minute: 1,
-        burst: 2,
-    };
-    config.limits.mcp_token = Bucket {
-        per_minute: 1,
-        burst: 1,
-    };
+    config.limits.mcp_challenge = Bucket::per_minute(1, 2);
+    config.limits.mcp_token = Bucket::per_minute(1, 1);
     let gw = satd_site::start(&config).await.unwrap();
     let mcp = gw.state.mcp.as_ref().unwrap();
     while mcp.tip_height("regtest").is_none() {
@@ -482,15 +468,83 @@ async fn both_endpoints_are_limited_per_client_and_for_everyone() {
     // Everyone's bucket, with each client's far from empty.
     let dir = tempfile::tempdir().unwrap();
     let mut config = self::config(node_addr, dir.path());
-    config.limits.mcp_token_global = Bucket {
-        per_minute: 1,
-        burst: 1,
-    };
+    config.limits.mcp_token_global = Bucket::per_minute(1, 1);
     let gw = satd_site::start(&config).await.unwrap();
     let c = challenge_at(gw.addr, "regtest", 150).await;
     let text = c["challenge"].as_str().unwrap();
     assert_eq!(mint(gw.addr, "regtest", text, miss(text)).await.0, 422);
     assert_eq!(mint(gw.addr, "regtest", text, solve(text)).await.0, 429);
+}
+
+/// One token an hour per client (`[limits] mcp_mint`): a try that mints
+/// nothing costs none of it, a second solution in the hour is refused, and
+/// so is a new challenge, before its work rather than after.
+#[tokio::test]
+async fn a_client_mints_one_token_an_hour() {
+    let (_node, node_addr) = fake_node().await;
+    let dir = tempfile::tempdir().unwrap();
+    let mut config = config(node_addr, dir.path());
+    config.limits.mcp_mint = Bucket::per_hour(1, 1);
+    // So the last request can come from another client.
+    config.trusted_proxies = vec!["127.0.0.1".parse().unwrap()];
+    let gw = satd_site::start(&config).await.unwrap();
+    let first = challenge_at(gw.addr, "regtest", 150).await;
+    let second = challenge_at(gw.addr, "regtest", 150).await;
+    let (first, second) = (
+        first["challenge"].as_str().unwrap(),
+        second["challenge"].as_str().unwrap(),
+    );
+
+    // A wrong counter mints nothing, and the hour's token is still there.
+    assert_eq!(mint(gw.addr, "regtest", first, miss(first)).await.0, 422);
+    assert_eq!(mint(gw.addr, "regtest", first, solve(first)).await.0, 200);
+
+    // The second challenge was handed out before the first token: its
+    // solution is refused all the same, and stays unspent.
+    let response = reqwest::Client::new()
+        .post(format!("http://{}/api/v1/regtest/mcp/token", gw.addr))
+        .json(&json!({"challenge": second, "counter": solve(second)}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status().as_u16(), 429);
+    let wait: u64 = response.headers()["retry-after"]
+        .to_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!((3500..=3600).contains(&wait), "retry after {wait} s");
+    let v: Value = response.json().await.unwrap();
+    assert_eq!(v["reason"], "minted");
+    let error = v["error"].as_str().unwrap();
+    assert!(error.contains("mint again in 1 hour"), "{error}");
+
+    // A new challenge is refused too, so no work is done for nothing; on
+    // signet as well, since the hour is the client's, not the network's.
+    for network in ["regtest", "signet"] {
+        let (status, v) = get(gw.addr, &format!("/api/v1/{network}/mcp/challenge")).await;
+        assert_eq!(
+            (status, v["reason"].as_str()),
+            (429, Some("minted")),
+            "{network}"
+        );
+    }
+
+    // The table forgets a client once its hour has refilled.
+    let mcp = gw.state.mcp.as_ref().unwrap();
+    assert_eq!(mcp.mint_clients(), 1);
+    mcp.sweep_at(std::time::Instant::now() + Duration::from_secs(3601));
+    assert_eq!(mcp.mint_clients(), 0);
+
+    // Another client is not held up by this one.
+    let response = reqwest::Client::new()
+        .post(format!("http://{}/api/v1/regtest/mcp/token", gw.addr))
+        .header("x-forwarded-for", "192.0.2.7")
+        .json(&json!({"challenge": second, "counter": solve(second)}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status().as_u16(), 200);
 }
 
 #[tokio::test]
@@ -615,10 +669,7 @@ async fn retries_through_an_outage_spend_no_budget() {
     let (node, node_addr) = fake_node().await;
     let dir = tempfile::tempdir().unwrap();
     let mut config = config(node_addr, dir.path());
-    let one = Bucket {
-        per_minute: 1,
-        burst: 1,
-    };
+    let one = Bucket::per_minute(1, 1);
     config.limits.mcp_challenge = one;
     config.limits.mcp_token = one;
     let gw = satd_site::start(&config).await.unwrap();
@@ -675,10 +726,7 @@ async fn a_cross_site_challenge_request_is_refused_and_costs_nothing() {
     let (_node, node_addr) = fake_node().await;
     let dir = tempfile::tempdir().unwrap();
     let mut config = config(node_addr, dir.path());
-    config.limits.mcp_challenge = Bucket {
-        per_minute: 1,
-        burst: 1,
-    };
+    config.limits.mcp_challenge = Bucket::per_minute(1, 1);
     let gw = satd_site::start(&config).await.unwrap();
     let mcp = gw.state.mcp.as_ref().unwrap();
     while mcp.tip_height("regtest").is_none() {

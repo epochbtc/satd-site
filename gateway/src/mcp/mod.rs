@@ -44,7 +44,7 @@ use serde_json::json;
 
 use crate::config::Limits;
 use crate::http::{AppState, client_addr, limited, same_origin};
-use crate::limit::{ClientKey, RateLimiter};
+use crate::limit::{Charged, ClientKey, Decision, RateLimiter};
 
 pub use chain::{ChainWindow, OnChain};
 pub use mint::{
@@ -73,6 +73,9 @@ pub struct McpState {
     challenges_global: RateLimiter,
     tokens: RateLimiter,
     tokens_global: RateLimiter,
+    /// Tokens issued, per client: charged before the work is checked and
+    /// given back if no token comes of it.
+    mints: RateLimiter,
     verifiers: Arc<tokio::sync::Semaphore>,
     /// The public endpoint, when any network serves one.
     pub endpoint: Option<Arc<endpoint::Endpoint>>,
@@ -98,6 +101,7 @@ impl McpState {
             challenges_global: global(limits.mcp_challenge_global),
             tokens: per_client(limits.mcp_token),
             tokens_global: global(limits.mcp_token_global),
+            mints: per_client(limits.mcp_mint),
             verifiers: Arc::new(tokio::sync::Semaphore::new(verifiers.max(1))),
             endpoint,
         }
@@ -138,6 +142,12 @@ impl McpState {
     pub fn sweep_at(&self, now: Instant) {
         self.challenges.sweep_at(now);
         self.tokens.sweep_at(now);
+        self.mints.sweep_at(now);
+    }
+
+    /// Clients the mint's hourly bucket is tracking.
+    pub fn mint_clients(&self) -> usize {
+        self.mints.tracked()
     }
 }
 
@@ -153,6 +163,27 @@ fn charge(client: &RateLimiter, global: &RateLimiter, key: ClientKey) -> Option<
         client.refund(key);
     }
     refused.map(no_store)
+}
+
+/// The refusal of a client that has had its tokens for now (`[limits]
+/// mcp_mint`), with when it may mint again.
+fn minted(decision: Decision) -> Option<Response> {
+    let Decision::Limited { retry_after } = decision else {
+        return None;
+    };
+    let secs = retry_after.as_secs_f64().ceil().max(1.0) as u64;
+    let mut response = refuse(
+        StatusCode::TOO_MANY_REQUESTS,
+        "minted",
+        format!(
+            "this address has minted its token for now: mint again in {}",
+            crate::page::duration(secs.div_ceil(60) * 60)
+        ),
+    );
+    response
+        .headers_mut()
+        .insert(RETRY_AFTER, HeaderValue::from(secs));
+    Some(response)
 }
 
 fn no_store(mut response: Response) -> Response {
@@ -251,6 +282,11 @@ pub async fn challenge(
         );
     };
     let key = ClientKey::from(client_addr(peer.ip(), &headers, &state.trusted_proxies));
+    // A client whose token for the hour is spent is told now, before its
+    // work, not after.
+    if let Some(minted) = minted(mcp.mints.peek(key)) {
+        return minted;
+    }
     if let Some(limited) = charge(&mcp.challenges, &mcp.challenges_global, key) {
         return limited;
     }
@@ -406,7 +442,15 @@ pub async fn token(
     };
     // Charged only now, as the work is about to be checked: a request the
     // checks above refuse (the node down, a stale or spent challenge) costs
-    // the gateway nothing and the client none of its budget.
+    // the gateway nothing and the client none of its budget. The token
+    // itself is charged first, so a client with its hour's token spent is
+    // refused before any hash, and given back below if none is issued.
+    if let Some(minted) = minted(mcp.mints.check(key)) {
+        return minted;
+    }
+    // Given back on every way out but a token issued, a client that goes
+    // away while its work is checked included.
+    let mint_charge = Charged::new(&mcp.mints, key);
     if let Some(limited) = charge(&mcp.tokens, &mcp.tokens_global, key) {
         return limited;
     }
@@ -427,7 +471,7 @@ pub async fn token(
     })
     .await;
     match checked {
-        Ok(Checked::Minted) => {}
+        Ok(Checked::Minted) => mint_charge.keep(),
         Ok(Checked::NoWork) => {
             return refuse(
                 StatusCode::UNPROCESSABLE_ENTITY,

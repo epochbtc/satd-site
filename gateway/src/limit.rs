@@ -71,7 +71,7 @@ impl RateLimiter {
     }
 
     fn refill_per_sec(&self) -> f64 {
-        f64::from(self.bucket.per_minute) / 60.0
+        self.bucket.per_sec()
     }
 
     /// Charge one request to `key` at `now`.
@@ -109,6 +109,33 @@ impl RateLimiter {
         }
     }
 
+    /// What `check_at` would decide for `key` at `now`, without charging
+    /// anything or tracking a new client.
+    pub fn peek_at(&self, key: ClientKey, now: Instant) -> Decision {
+        let burst = f64::from(self.bucket.burst);
+        let rate = self.refill_per_sec();
+        let clients = self
+            .clients
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(state) = clients.get(&key) else {
+            return Decision::Allowed;
+        };
+        let elapsed = now.saturating_duration_since(state.updated).as_secs_f64();
+        let tokens = (state.tokens + elapsed * rate).min(burst);
+        if tokens >= 1.0 {
+            Decision::Allowed
+        } else {
+            Decision::Limited {
+                retry_after: Duration::from_secs_f64((1.0 - tokens) / rate),
+            }
+        }
+    }
+
+    pub fn peek(&self, key: ClientKey) -> Decision {
+        self.peek_at(key, Instant::now())
+    }
+
     /// Give back the token a request was charged at `check`, when another
     /// limit refused it after all. Never past the burst.
     pub fn refund(&self, key: ClientKey) {
@@ -144,13 +171,46 @@ impl RateLimiter {
     }
 }
 
+/// A request charged to a client's bucket, given back when dropped unless
+/// [`Charged::keep`] says the request came to something: so a handler that
+/// returns early, or whose client goes away mid-request, costs nothing.
+#[must_use = "dropping it at once gives the charge back"]
+pub struct Charged<'a> {
+    limiter: &'a RateLimiter,
+    key: ClientKey,
+    kept: bool,
+}
+
+impl<'a> Charged<'a> {
+    /// For a request `limiter` has already charged to `key`.
+    pub fn new(limiter: &'a RateLimiter, key: ClientKey) -> Self {
+        Self {
+            limiter,
+            key,
+            kept: false,
+        }
+    }
+
+    pub fn keep(mut self) {
+        self.kept = true;
+    }
+}
+
+impl Drop for Charged<'_> {
+    fn drop(&mut self) {
+        if !self.kept {
+            self.limiter.refund(self.key);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn limiter(per_minute: u32, burst: u32, max_clients: usize) -> RateLimiter {
         RateLimiter::new(
-            Bucket { per_minute, burst },
+            Bucket::per_minute(per_minute, burst),
             Duration::from_secs(600),
             max_clients,
         )
@@ -177,6 +237,38 @@ mod tests {
         );
         // Another client is not charged for the first one's requests.
         assert_eq!(l.check_at(key(2), t0), Decision::Allowed);
+    }
+
+    #[test]
+    fn an_hourly_bucket_peeked_is_not_charged() {
+        let l = RateLimiter::new(Bucket::per_hour(1, 1), Duration::from_secs(3600), 10);
+        let t0 = Instant::now();
+        // A client never seen is allowed, and a peek does not track it.
+        assert_eq!(l.peek_at(key(1), t0), Decision::Allowed);
+        assert_eq!(l.tracked(), 0);
+        assert_eq!(l.peek_at(key(1), t0), Decision::Allowed);
+        assert_eq!(l.check_at(key(1), t0), Decision::Allowed);
+        let later = t0 + Duration::from_secs(600);
+        let Decision::Limited { retry_after } = l.peek_at(key(1), later) else {
+            panic!("the hour's one token is spent");
+        };
+        assert_eq!(retry_after.as_secs_f64().round() as u64, 3000);
+        assert_eq!(l.check_at(key(1), later), Decision::Limited { retry_after });
+        // Refused requests take nothing, so the hour still ends on time.
+        let hour = t0 + Duration::from_secs(3600);
+        assert_eq!(l.peek_at(key(1), hour), Decision::Allowed);
+        assert_eq!(l.check_at(key(1), hour), Decision::Allowed);
+    }
+
+    #[test]
+    fn a_charge_dropped_is_given_back_and_one_kept_is_not() {
+        let l = limiter(1, 1, 10);
+        let t0 = Instant::now();
+        assert_eq!(l.check_at(key(1), t0), Decision::Allowed);
+        drop(Charged::new(&l, key(1)));
+        assert_eq!(l.check_at(key(1), t0), Decision::Allowed);
+        Charged::new(&l, key(1)).keep();
+        assert!(matches!(l.check_at(key(1), t0), Decision::Limited { .. }));
     }
 
     #[test]

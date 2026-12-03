@@ -1020,11 +1020,17 @@ pub fn size(bytes: u64) -> String {
     format!("{}.{} GB", t / 10, t % 10)
 }
 
-/// A token bucket in words: `60 a minute, 30 at once`.
+/// A token bucket in words: `60 a minute, 30 at once` or `1 an hour, 1 at
+/// once`.
 pub fn rate(b: Bucket) -> String {
+    let (n, per) = if b.per_hour > 0 {
+        (b.per_hour, "an hour")
+    } else {
+        (b.per_minute, "a minute")
+    };
     format!(
-        "{} a minute, {} at once",
-        count(u64::from(b.per_minute)),
+        "{} {per}, {} at once",
+        count(u64::from(n)),
         count(u64::from(b.burst))
     )
 }
@@ -1134,9 +1140,10 @@ mod tests {
         for case in vectors["rate"].as_array().unwrap() {
             let b = Bucket {
                 per_minute: case[0].as_u64().unwrap() as u32,
-                burst: case[1].as_u64().unwrap() as u32,
+                per_hour: case[1].as_u64().unwrap() as u32,
+                burst: case[2].as_u64().unwrap() as u32,
             };
-            assert_eq!(rate(b), case[2], "rate({b:?})");
+            assert_eq!(rate(b), case[3], "rate({b:?})");
         }
         for case in vectors["percent"].as_array().unwrap() {
             let (n, total) = (case[0].as_u64().unwrap(), case[1].as_u64().unwrap());
