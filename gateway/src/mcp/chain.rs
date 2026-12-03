@@ -105,13 +105,17 @@ impl ChainWindow {
     }
 
     /// Build the window for a new tip, asking `block_hash` for the heights
-    /// it does not already hold. Nothing changes unless every call answers.
+    /// it does not already hold. Nothing changes unless every call answers
+    /// and the tip is still the best chain's at the end: the calls are made
+    /// one after another, and a reorg among them would mix two chains.
+    /// `Ok(false)` when the chain moved: the last window stays, and the
+    /// next poll builds again.
     pub async fn update<F, Fut>(
         &self,
         tip_height: u64,
         tip_hash: [u8; 32],
         block_hash: F,
-    ) -> Result<(), NodeError>
+    ) -> Result<bool, NodeError>
     where
         F: Fn(u64) -> Fut,
         Fut: Future<Output = Result<[u8; 32], NodeError>>,
@@ -121,7 +125,7 @@ impl ChainWindow {
             .as_ref()
             .is_some_and(|w| w.tip_height == tip_height && w.tip_hash == tip_hash)
         {
-            return Ok(());
+            return Ok(true);
         }
         let low = tip_height.saturating_sub(WINDOW);
         let mut hashes = BTreeMap::new();
@@ -151,6 +155,13 @@ impl ChainWindow {
         for h in missing {
             hashes.insert(h, block_hash(h).await?);
         }
+        // Every hash was asked of the best chain at some moment. If the tip
+        // is still the best chain's block at its height now, that chain held
+        // it throughout and every hash is its ancestor's; if not, a reorg
+        // came between the calls.
+        if block_hash(tip_height).await? != tip_hash {
+            return Ok(false);
+        }
         *self
             .inner
             .write()
@@ -160,7 +171,7 @@ impl ChainWindow {
             hashes,
         }));
         self.highest.fetch_max(tip_height, Ordering::SeqCst);
-        Ok(())
+        Ok(true)
     }
 
     /// Follow `cache`'s tip for ever, and prune the spent nonces of this
@@ -196,7 +207,10 @@ impl ChainWindow {
                     .ok_or_else(|| NodeError::Malformed("getblockhash: not a hash".into()))
             };
             match self.update(height, hash, fetch).await {
-                Ok(()) => {
+                Ok(false) => {
+                    tracing::debug!(network = %self.network, "chain moved while the MCP mint's window was built; building again");
+                }
+                Ok(true) => {
                     if failing {
                         tracing::info!(network = %self.network, "MCP mint's chain window built again");
                     }
@@ -251,12 +265,14 @@ mod tests {
 
     async fn build(w: &ChainWindow, c: &Chain, tip: u64) {
         c.calls.lock().unwrap().clear();
-        w.update(tip, c.at(tip), |h| {
-            c.calls.lock().unwrap().push(h);
-            std::future::ready(Ok(c.at(h)))
-        })
-        .await
-        .unwrap();
+        let built = w
+            .update(tip, c.at(tip), |h| {
+                c.calls.lock().unwrap().push(h);
+                std::future::ready(Ok(c.at(h)))
+            })
+            .await
+            .unwrap();
+        assert!(built);
     }
 
     #[tokio::test]
@@ -269,7 +285,7 @@ mod tests {
         };
         assert_eq!(w.on_best_chain(1, &[0; 32]), OnChain::Unknown);
         build(&w, &c, 1000).await;
-        assert_eq!(c.calls.lock().unwrap().len(), WINDOW as usize);
+        assert_eq!(c.calls.lock().unwrap().len(), WINDOW as usize + 1);
         assert_eq!(w.on_best_chain(1000, &c.at(1000)), OnChain::Yes);
         assert_eq!(w.on_best_chain(856, &c.at(856)), OnChain::Yes);
         assert_eq!(w.on_best_chain(855, &c.at(855)), OnChain::Unknown);
@@ -277,7 +293,11 @@ mod tests {
 
         // One new block: one call below the tip.
         build(&w, &c, 1001).await;
-        assert_eq!(*c.calls.lock().unwrap(), [1000]);
+        assert_eq!(
+            *c.calls.lock().unwrap(),
+            [1000, 1001],
+            "one below, and the tip again"
+        );
         assert_eq!(w.on_best_chain(857, &c.at(857)), OnChain::Yes);
         assert_eq!(w.on_best_chain(856, &c.at(856)), OnChain::Unknown);
 
@@ -285,7 +305,7 @@ mod tests {
         c.fork_from = 999;
         c.fork = 1;
         build(&w, &c, 1002).await;
-        assert_eq!(*c.calls.lock().unwrap(), [1001, 1000, 999, 998]);
+        assert_eq!(*c.calls.lock().unwrap(), [1001, 1000, 999, 998, 1002]);
         assert_eq!(w.on_best_chain(999, &hash(0, 999)), OnChain::No);
         assert_eq!(w.on_best_chain(999, &hash(1, 999)), OnChain::Yes);
         assert_eq!(w.on_best_chain(998, &hash(0, 998)), OnChain::Yes);
@@ -298,6 +318,45 @@ mod tests {
         assert_eq!(w.on_best_chain(1000, &hash(2, 1000)), OnChain::Yes);
         // ... and fills the bottom it now reaches again.
         assert_eq!(w.on_best_chain(856, &c.at(856)), OnChain::Yes);
+    }
+
+    /// A reorg between the calls of one build: the hashes asked before it
+    /// are the old chain's and those after it the new one's. The window is
+    /// not installed, and the next build (from the new tip) is clean.
+    #[tokio::test]
+    async fn a_reorg_during_a_build_installs_nothing() {
+        let w = ChainWindow::new("regtest");
+        let c = Chain {
+            fork_from: u64::MAX,
+            fork: 0,
+            calls: Mutex::new(Vec::new()),
+        };
+        build(&w, &c, 900).await;
+        // The node's tip was 1000 when polled; after five calls it reorgs
+        // from 990.
+        let calls = std::sync::atomic::AtomicUsize::new(0);
+        let at = |h: u64| {
+            let reorged = calls.fetch_add(1, Ordering::SeqCst) >= 5;
+            hash(if reorged && h >= 990 { 7 } else { 0 }, h)
+        };
+        let built = w
+            .update(1000, hash(0, 1000), |h| std::future::ready(Ok(at(h))))
+            .await
+            .unwrap();
+        assert!(!built, "the tip moved during the build");
+        assert_eq!(w.tip(), Some((900, c.at(900))), "the last window stays");
+        assert_eq!(w.on_best_chain(992, &hash(7, 992)), OnChain::No);
+        assert_eq!(w.highest_tip(), Some(900));
+        // Built again from the new tip, the window is the new chain's.
+        let built = w
+            .update(1000, hash(7, 1000), |h| {
+                std::future::ready(Ok(hash(if h >= 990 { 7 } else { 0 }, h)))
+            })
+            .await
+            .unwrap();
+        assert!(built);
+        assert_eq!(w.on_best_chain(992, &hash(7, 992)), OnChain::Yes);
+        assert_eq!(w.on_best_chain(989, &hash(0, 989)), OnChain::Yes);
     }
 
     #[tokio::test]
