@@ -25,6 +25,9 @@
 					href={href(net, '/network')}
 					aria-current={within.startsWith('/network') ? 'page' : undefined}>Network</a
 				>
+				<a href={href(net, '/nap')} aria-current={within.startsWith('/nap') ? 'page' : undefined}
+					>Attestations</a
+				>
 				<a href={href(net, '/mcp')} aria-current={within.startsWith('/mcp') ? 'page' : undefined}
 					>MCP</a
 				>
@@ -64,7 +67,8 @@
 		display: flex;
 		align-items: baseline;
 		justify-content: space-between;
-		gap: 1rem;
+		flex-wrap: wrap;
+		gap: 0.5rem 1rem;
 		padding: 1.5rem 0 3rem;
 	}
 	.sections {

@@ -43,7 +43,7 @@
 		[
 			'nd_services',
 			'Services',
-			'The service flags it sets that this site names: network, bloom, witness, filters (compact block filters), limited (a pruned node), v2 (BIP 324).'
+			'The service flags it sets that this site names: network, bloom, witness, filters (compact block filters), limited (a pruned node), v2 (BIP 324), NAP (serves node attestations).'
 		],
 		['nd_transport', 'Transport'],
 		['nd_v2adv', 'Advertises v2'],

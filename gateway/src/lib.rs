@@ -15,6 +15,7 @@ pub mod history;
 pub mod http;
 pub mod limit;
 pub mod mcp;
+pub mod nap;
 pub mod node;
 pub mod nodes;
 pub mod page;
@@ -76,6 +77,7 @@ pub async fn start(config: &Config) -> Result<Running, StartError> {
             ));
         }
     };
+    let mut naps = Vec::new();
     for net in &config.networks {
         if let (Some(export), Some(data_dir)) =
             (node::ExportClient::new(net)?, config.data_dir.as_deref())
@@ -107,6 +109,14 @@ pub async fn start(config: &Config) -> Result<Running, StartError> {
             net.name.clone(),
             net.crawl_poll_secs,
         ));
+        // NAP's report: asked on each new tip the status poll sees.
+        let nap = Arc::new(nap::NapCache::new(net.name.clone()));
+        tokio::spawn(nap.clone().run(
+            client.clone().with_answer_cap(nap::MAX_REPORT_BYTES),
+            net.poll_interval(),
+            cache.clone(),
+        ));
+        naps.push(nap);
         tokio::spawn(cache.clone().run(client, net.poll_interval()));
         if let Some(spent) = &spent {
             let window = Arc::new(
@@ -159,6 +169,7 @@ pub async fn start(config: &Config) -> Result<Running, StartError> {
     let state = Arc::new(http::AppState {
         networks,
         histories,
+        naps,
         limiter: limit::RateLimiter::new(config.limits.page, idle, config.limits.max_clients),
         limits: config.limits,
         downloads: limit::RateLimiter::new(

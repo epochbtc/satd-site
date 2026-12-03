@@ -51,7 +51,10 @@ the built pages once, at startup: restart it after every frontend build.
 | `POST /api/v1/{network}/mcp/token` | an MCP token, for a challenge and a counter that solves it |
 | `GET /api/v1/{network}/mcp/tools` | whether the network's MCP endpoint is served, its path, and the tools the node offers it |
 | `/mcp/`, `/signet/mcp/`, ... (`POST`, `GET`, `DELETE`) | the public MCP endpoint, for a token ([below](#the-mcp-endpoint)) |
-| `GET /`, `/about`, `/mcp`, `/network`, `/network/software`, `/network/transport`, `/network/networks`, `/network/countries`, `/network/nodes`, `/network/nodes/{id}`, `/network/check`, `/network/method`, `/network/archive`, `/network/api` | mainnet's pages; `/signet`, `/signet/network` and so on for the others |
+| `GET /api/v1/{network}/nap` | NAP's report as `/nap` draws it: the heaviest 100 keys with their heaviest 5 values (weight, coins, share, coverage), the rest counted, the counts of attestations, and the reachable nodes serving NAP |
+| `GET /api/v1/{network}/nap/keys` | every key kept of the report, heaviest first, with its weights and how many values it has |
+| `GET /api/v1/{network}/nap/keys/{key}` | one key of the report, each value broken down by coin value, anchor age, coin age and script type, with its concentration; 404, with the report's state, for a key it does not have |
+| `GET /`, `/about`, `/network`, `/network/software`, `/network/transport`, `/network/networks`, `/network/countries`, `/network/nodes`, `/network/nodes/{id}`, `/network/check`, `/network/method`, `/network/archive`, `/network/api`, `/nap`, `/nap/{key}`, `/nap/attest`, `/mcp` | mainnet's pages; `/signet`, `/signet/network` and so on for the others |
 | `POST /network/check`, `/signet/network/check`, ... | the node check: the check page with the node's answer |
 
 The network pages need a satd node of 0.8 or later running its crawl
@@ -126,6 +129,32 @@ address or an IPv6 /64 (scripts, styles and images are not). Over the limit the 
 answered from a snapshot the gateway refreshes on a timer and never reach
 the node; when the node is down the last snapshot is served, marked
 `stale`.
+
+### Node attestations
+
+`/nap` shows the node's NAP report: what coin holders have signed with the
+keys of their coins, each statement weighted by its coin. It needs a satd
+node that aggregates (`-napaggregator=1`); the gateway asks it for
+`getnapreport` on each new tip, and once a minute in between while
+collection changes the set. A node without the report, or without the
+aggregator, is shown as such, and an empty report reads as an explanation.
+
+- **The report only.** `getnapreport` carries weights and counts per key
+  and value, never an outpoint or a peer address, and the gateway passes
+  on only the fields it names. `listnapaggregate`, which lists every
+  attestation with the peer it came from, is not called, and no method
+  that submits or removes an attestation is on the allowlist.
+- **Bounded.** The heaviest 1,000 keys of a report are kept, each with its
+  heaviest 200 values; the rest are counted. The overview shows the
+  heaviest 100 keys with 5 values each, and its JSON is the same summary,
+  serialized once per report; each key's page
+  (`/nap/{key}`, the key one escaped path segment) all of its values,
+  breaking down the heaviest 20.
+- **Nodes serving NAP** are counted from the crawl's latest kept export:
+  the reachable nodes that set the NAP service flag (bit 30). Without the
+  export there is no count. `/network/nodes?services=nap` lists them.
+- `/nap/attest` is a guide to attesting from a node of your own. The site
+  takes no attestation itself.
 
 ### The node check
 
