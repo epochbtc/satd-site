@@ -319,6 +319,10 @@ pub fn refusal(error: &NodeError) -> (Refusal, Option<u64>) {
             (kind, None)
         }
         NodeError::Http(401 | 403) => (Refusal::NotOffered, None),
+        // The node's limit for the check token, or its work queue full.
+        NodeError::Limited { retry_after } => {
+            (Refusal::Busy, retry_after.map(|d| d.as_secs().max(1)))
+        }
         _ => (Refusal::Unavailable, None),
     }
 }
@@ -548,6 +552,13 @@ mod tests {
             Some(json!({"retry_after_secs": 412})),
         );
         assert_eq!(refusal(&soon), (Refusal::TooSoon, Some(412)));
+        // A 429, its body aside: the node is busy, and says for how long.
+        let limited = NodeError::Limited {
+            retry_after: Some(std::time::Duration::from_secs(1)),
+        };
+        assert_eq!(refusal(&limited), (Refusal::Busy, Some(1)));
+        let limited = NodeError::Limited { retry_after: None };
+        assert_eq!(refusal(&limited), (Refusal::Busy, None));
     }
 
     #[test]

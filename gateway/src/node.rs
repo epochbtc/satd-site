@@ -77,6 +77,10 @@ pub enum NodeError {
     Credentials(String),
     #[error("node answered HTTP {0}")]
     Http(u16),
+    /// HTTP 429, whatever the body: the node's limit for this token, or its
+    /// work queue full. `retry_after` is the node's `Retry-After`, if sent.
+    #[error("node refused the call for its rate limit (HTTP 429)")]
+    Limited { retry_after: Option<Duration> },
     #[error("node error {code}: {message}")]
     Rpc {
         code: i64,
@@ -283,8 +287,13 @@ impl NodeClient {
             .await
             .map_err(|e| NodeError::Transport(e.without_url().to_string()))?;
         let status = response.status().as_u16();
+        let retry_after = retry_after(response.headers());
         let bytes = read_capped(response, self.max_bytes).await?;
-        Ok(RawAnswer { status, bytes })
+        Ok(RawAnswer {
+            status,
+            retry_after,
+            bytes,
+        })
     }
 }
 
@@ -293,12 +302,32 @@ impl NodeClient {
 #[derive(Debug)]
 pub struct RawAnswer {
     status: u16,
+    retry_after: Option<Duration>,
     bytes: Vec<u8>,
+}
+
+/// `Retry-After` in seconds, the form satd sends; a date is not read.
+fn retry_after(headers: &reqwest::header::HeaderMap) -> Option<Duration> {
+    headers
+        .get(reqwest::header::RETRY_AFTER)?
+        .to_str()
+        .ok()?
+        .trim()
+        .parse()
+        .ok()
+        .map(Duration::from_secs)
 }
 
 impl RawAnswer {
     /// The call's `result`, or its error.
     pub fn result(&self) -> Result<Value, NodeError> {
+        // A 429 is the node's limit, whatever its body says: satd's
+        // work-queue shed answers one with a JSON-RPC error body.
+        if self.status == 429 {
+            return Err(NodeError::Limited {
+                retry_after: self.retry_after,
+            });
+        }
         let ok = (200..300).contains(&self.status);
         // Core answers an RPC error with a non-2xx status and a JSON body,
         // so the body is read first and the status judged after.
@@ -346,6 +375,50 @@ async fn read_capped(mut response: reqwest::Response, max: usize) -> Result<Vec<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_429_is_the_nodes_limit_whatever_its_body() {
+        // satd's work-queue shed: 429 with a JSON-RPC error body.
+        let shed = RawAnswer {
+            status: 429,
+            retry_after: Some(Duration::from_secs(1)),
+            bytes: br#"{"result":null,"error":{"code":-32603,"message":"Server busy: RPC work queue full"},"id":null}"#.to_vec(),
+        };
+        assert!(matches!(
+            shed.result(),
+            Err(NodeError::Limited { retry_after: Some(d) }) if d == Duration::from_secs(1)
+        ));
+        // A token's limit: 429 with plain text.
+        let limited = RawAnswer {
+            status: 429,
+            retry_after: None,
+            bytes: b"rate limited".to_vec(),
+        };
+        assert!(matches!(
+            limited.result(),
+            Err(NodeError::Limited { retry_after: None })
+        ));
+        // Another error status with a JSON-RPC body is still the RPC error.
+        let rpc = RawAnswer {
+            status: 500,
+            retry_after: None,
+            bytes: br#"{"result":null,"error":{"code":-8,"message":"no"},"id":0}"#.to_vec(),
+        };
+        assert!(matches!(rpc.result(), Err(NodeError::Rpc { code: -8, .. })));
+    }
+
+    #[test]
+    fn retry_after_is_read_in_seconds() {
+        let mut h = reqwest::header::HeaderMap::new();
+        assert_eq!(retry_after(&h), None);
+        h.insert(reqwest::header::RETRY_AFTER, "7".parse().unwrap());
+        assert_eq!(retry_after(&h), Some(Duration::from_secs(7)));
+        h.insert(
+            reqwest::header::RETRY_AFTER,
+            "Wed, 21 Oct 2026 07:28:00 GMT".parse().unwrap(),
+        );
+        assert_eq!(retry_after(&h), None);
+    }
 
     /// The allowlist holds read-only methods, the crawl's keyed export,
     /// which only `ExportClient` sends and only in its keyed form, and the

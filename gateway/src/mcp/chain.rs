@@ -58,6 +58,44 @@ pub fn parse_hash(hex: &str) -> Option<[u8; 32]> {
     decode_hex(hex)?.try_into().ok()
 }
 
+/// Waits between tries of a call the node refused for its rate limit
+/// (HTTP 429) when it says nothing of when to come back: a build is one
+/// call per height, so a node limit below the window's size refuses some
+/// of them, and starting the build over would never finish it. Retried
+/// this way, the build goes at the node's pace.
+const PACED_WAITS: [Duration; 7] = [
+    Duration::from_millis(250),
+    Duration::from_millis(500),
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(4),
+    Duration::from_secs(8),
+    Duration::from_secs(16),
+];
+
+/// The longest a node's own `Retry-After` is waited for, per try.
+const PACED_WAIT_MAX: Duration = Duration::from_secs(30);
+
+/// `call`, tried again while the node refuses it for its limit: after the
+/// node's `Retry-After` when it sends one (at most [`PACED_WAIT_MAX`]),
+/// else after each of [`PACED_WAITS`] in turn. Any other error, or a
+/// refusal after the last try, is returned.
+async fn paced<T, F, Fut>(mut call: F) -> Result<T, NodeError>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Result<T, NodeError>>,
+{
+    for wait in PACED_WAITS {
+        match call().await {
+            Err(NodeError::Limited { retry_after }) => {
+                tokio::time::sleep(retry_after.map_or(wait, |r| r.min(PACED_WAIT_MAX))).await;
+            }
+            other => return other,
+        }
+    }
+    call().await
+}
+
 impl ChainWindow {
     pub fn new(network: impl Into<String>) -> Self {
         Self {
@@ -223,7 +261,7 @@ impl ChainWindow {
             }
             let client = &client;
             let fetch = |h: u64| async move {
-                let v = client.block_hash(h).await?;
+                let v = paced(|| client.block_hash(h)).await?;
                 v.as_str()
                     .and_then(parse_hash)
                     .ok_or_else(|| NodeError::Malformed("getblockhash: not a hash".into()))
@@ -266,6 +304,71 @@ impl ChainWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn a_call_the_node_limits_is_tried_again_at_its_pace() {
+        // Refused three times, then answered: the call succeeds.
+        let tries = Mutex::new(0);
+        let started = tokio::time::Instant::now();
+        let got = paced(|| {
+            let n = {
+                let mut t = tries.lock().unwrap();
+                *t += 1;
+                *t
+            };
+            std::future::ready(if n <= 3 {
+                Err(NodeError::Limited { retry_after: None })
+            } else {
+                Ok(n)
+            })
+        })
+        .await;
+        assert_eq!(got.unwrap(), 4);
+        assert_eq!(started.elapsed(), Duration::from_millis(1750));
+
+        // Always refused: given up after the last wait, with the 429.
+        let tries = Mutex::new(0u32);
+        let got: Result<(), _> = paced(|| {
+            *tries.lock().unwrap() += 1;
+            std::future::ready(Err(NodeError::Limited { retry_after: None }))
+        })
+        .await;
+        assert!(matches!(got, Err(NodeError::Limited { .. })));
+        assert_eq!(*tries.lock().unwrap(), PACED_WAITS.len() as u32 + 1);
+
+        // The node's Retry-After is what is waited, capped.
+        for (asked, waited) in [(3, 3), (90, 30)] {
+            let tries = Mutex::new(0u32);
+            let started = tokio::time::Instant::now();
+            let got = paced(|| {
+                let n = {
+                    let mut t = tries.lock().unwrap();
+                    *t += 1;
+                    *t
+                };
+                std::future::ready(if n == 1 {
+                    Err(NodeError::Limited {
+                        retry_after: Some(Duration::from_secs(asked)),
+                    })
+                } else {
+                    Ok(n)
+                })
+            })
+            .await;
+            assert_eq!(got.unwrap(), 2);
+            assert_eq!(started.elapsed(), Duration::from_secs(waited));
+        }
+
+        // Any other error is not retried.
+        let tries = Mutex::new(0u32);
+        let got: Result<(), _> = paced(|| {
+            *tries.lock().unwrap() += 1;
+            std::future::ready(Err(NodeError::Http(500)))
+        })
+        .await;
+        assert!(matches!(got, Err(NodeError::Http(500))));
+        assert_eq!(*tries.lock().unwrap(), 1);
+    }
     use std::collections::HashMap;
     use std::sync::Mutex;
 

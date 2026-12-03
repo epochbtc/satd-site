@@ -109,12 +109,15 @@ node) and the tokens in `/etc/satd-site/` (below):
 ```toml
 version = 1
 
-# Status and counts: the gateway's poll.
+# Status and counts: the gateway's poll, and the MCP mint's view of the
+# chain, which asks for the last 145 block hashes one after another when the
+# gateway starts. Below that the start is slower (a refused call waits and
+# is tried again) and the status poll is refused now and then.
 [[token]]
 id = "site-read"
 hash = "sha256:<hash>"
 capabilities = ["rpc:read"]
-rate_limit = "20/s"
+rate_limit = "200/s"
 
 # The crawl's keyed export, once an hour. Cannot ask for the raw form,
 # stop the node, change its peers or read the crawl's addresses.
@@ -161,7 +164,7 @@ Install them, with the user, the configuration and the tokens:
 sudo install -m 0755 target/release/satd-site /usr/local/bin/satd-site
 sudo mkdir -p /usr/local/share/satd-site && sudo rm -rf /usr/local/share/satd-site/web
 sudo cp -r web/build /usr/local/share/satd-site/web
-sudo install -m 0644 deploy/systemd/satd-site.sysusers /etc/sysusers.d/satd-site.conf
+sudo install -D -m 0644 deploy/systemd/satd-site.sysusers /etc/sysusers.d/satd-site.conf   # -D: some distributions ship no /etc/sysusers.d
 sudo systemd-sysusers
 sudo install -d -o root -g satd-site -m 0750 /etc/satd-site
 sudo install -o root -g satd-site -m 0640 satd-site.toml /etc/satd-site/satd-site.toml
