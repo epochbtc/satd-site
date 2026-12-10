@@ -151,6 +151,9 @@ const SLOTS: &[&str] = &[
     "lim_mcp_calls",
     "lim_mcp_requests",
     "lim_mcp_global",
+    "lim_nap_submit",
+    "lim_nap_submit_global",
+    "lim_nap_submit_hourly",
     // Whom the countries page credits for its country data, from `[site]`.
     "has_country_credit",
     "country_credit",
@@ -176,6 +179,7 @@ fn all_slots() -> &'static [&'static str] {
             .chain(crate::countries::SLOTS.iter().copied())
             .chain([crate::countries::COUNTRY_ROWS])
             .chain(crate::check::SLOTS.iter().copied())
+            .chain(crate::nap_submit::SLOTS.iter().copied())
             .chain(crate::nap::SLOTS)
             .chain(crate::nap::KEY_SLOTS)
             .chain(crate::nap::MARKUP)
@@ -514,6 +518,12 @@ pub struct Embedded<'a> {
     /// form only, and only to them.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub check: Option<crate::check::CheckView>,
+    /// Whether this site takes NAP attestations on the network.
+    pub nap_submit_offered: bool,
+    /// The submission a visitor just sent, on the page that answers their
+    /// form only, and only to them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub nap_submit: Option<crate::nap_submit::SubmitView>,
 }
 
 impl<'a> Embedded<'a> {
@@ -539,6 +549,8 @@ impl<'a> Embedded<'a> {
             node: None,
             check_offered: false,
             check: None,
+            nap_submit_offered: false,
+            nap_submit: None,
             nap: None,
             nap_peers: None,
             nap_key: None,
@@ -642,6 +654,9 @@ impl Values {
             set("lim_mcp_calls", rate(l.mcp_calls));
             set("lim_mcp_requests", rate(l.mcp_requests));
             set("lim_mcp_global", rate(l.mcp_global));
+            set("lim_nap_submit", rate(l.nap_submit));
+            set("lim_nap_submit_global", rate(l.nap_submit_global));
+            set("lim_nap_submit_hourly", rate(l.nap_submit_hourly));
         }
         let archive = embedded.archive.as_deref().unwrap_or_default();
         set(
@@ -661,6 +676,11 @@ impl Values {
         let archive_rows = archive_rows(embedded.network, archive);
         let country_rows = crate::countries::values(embedded.crawl.as_ref(), &mut set);
         crate::check::values(embedded.check_offered, embedded.check.as_ref(), &mut set);
+        crate::nap_submit::values(
+            embedded.nap_submit_offered,
+            embedded.nap_submit.as_ref(),
+            &mut set,
+        );
         explorer::list_slots(embedded.history, embedded.nodes.as_ref(), &mut set);
         explorer::node_slots(embedded.history, embedded.node.as_ref(), &mut set);
         let mut markup = HashMap::new();
@@ -1387,7 +1407,7 @@ mod tests {
         assert_eq!(
             v.text("methods"),
             Some(
-                "getblockchaininfo, getnetworkinfo, uptime, getcrawlinfo, dumpcrawlsnapshot, checkcrawlnode, getblockhash, getnapreport"
+                "getblockchaininfo, getnetworkinfo, uptime, getcrawlinfo, dumpcrawlsnapshot, checkcrawlnode, getblockhash, getnapreport, submitnapattestation"
             )
         );
     }

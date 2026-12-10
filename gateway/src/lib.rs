@@ -16,6 +16,7 @@ pub mod http;
 pub mod limit;
 pub mod mcp;
 pub mod nap;
+pub mod nap_submit;
 pub mod node;
 pub mod nodes;
 pub mod page;
@@ -61,6 +62,7 @@ pub async fn start(config: &Config) -> Result<Running, StartError> {
     let mut networks = Vec::new();
     let mut histories = Vec::new();
     let mut checks = Vec::new();
+    let mut submits = Vec::new();
     let mut windows = Vec::new();
     // The nonces already minted, kept across restarts in the data directory
     // (the configuration refuses [mcp] without one).
@@ -103,6 +105,13 @@ pub async fn start(config: &Config) -> Result<Running, StartError> {
         }
         if let Some(check) = node::CheckClient::new(net)? {
             checks.push((net.name.clone(), check));
+        }
+        if let Some(client) = node::NapSubmitClient::new(net)? {
+            submits.push(http::NapSubmit::new(
+                net.name.clone(),
+                client,
+                &config.limits,
+            ));
         }
         let client = node::NodeClient::new(net)?;
         let cache = Arc::new(status::StatusCache::with_crawl_every(
@@ -187,6 +196,12 @@ pub async fn start(config: &Config) -> Result<Running, StartError> {
             config.limits.check_idle(),
             config.limits.max_clients,
         ),
+        submits,
+        submit_limiter: limit::RateLimiter::new(
+            config.limits.nap_submit,
+            config.limits.nap_submit_idle(),
+            config.limits.max_clients,
+        ),
         site: config.site.clone(),
         frontend,
         mcp,
@@ -200,6 +215,7 @@ pub async fn start(config: &Config) -> Result<Running, StartError> {
             sweeper.limiter.sweep_at(now);
             sweeper.downloads.sweep_at(now);
             sweeper.check_limiter.sweep_at(now);
+            sweeper.submit_limiter.sweep_at(now);
             if let Some(mcp) = &sweeper.mcp {
                 mcp.sweep_at(now);
             }

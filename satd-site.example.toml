@@ -57,6 +57,17 @@ mcp_mint = { per_hour = 1, burst = 1 }
 mcp_calls = { per_minute = 30, burst = 30 }
 mcp_requests = { per_minute = 120, burst = 60 }
 mcp_global = { per_minute = 600, burst = 300 }
+# NAP submissions from the attest page and its API: per client, on every
+# network together, as well as `page`; a submission refused unread costs
+# none. Per network, for all clients together: what reaches the node
+# (nap_submit_global), and the new attestations the node takes from the site
+# (nap_submit_hourly), charged before the node is asked and given back when
+# it refuses one or only replaces one it held. The hourly ceiling bounds how
+# fast the site fills the node's store: set napmaxattestations on the node as
+# the backstop, with room for what the operator publishes.
+nap_submit = { per_hour = 2, burst = 2 }
+nap_submit_global = { per_minute = 10, burst = 20 }
+nap_submit_hourly = { per_hour = 100, burst = 100 }
 idle_secs = 600
 max_clients = 100000
 
@@ -127,6 +138,15 @@ crawl_poll_secs = 60
 # any address: keep it as private as the node's export key. Without it, the
 # check page says the site offers no check.
 # crawl_check_token_file = "/etc/satd-site/main-check.token"
+# NAP submission from the attest page (submitnapattestation; the node needs
+# nap=1). Give the gateway a token of its own for it, with only the nap:submit
+# permission and a rate_limit in the node's auth file (the node's JSON-RPC
+# needs rpcauthbearer=1); satd 0.8.0, which has no nap:submit, needs rpc:write.
+# The gateway uses it for that one call and nothing else; it never removes an
+# attestation. Attestations are public: whatever visitors send is published
+# by the node. Without it, the attest page says the site takes no
+# attestations on the network.
+# nap_submit_token_file = "/etc/satd-site/main-nap-submit.token"
 
 # [[network]]
 # name = "signet"
