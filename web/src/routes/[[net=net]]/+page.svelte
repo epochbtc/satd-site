@@ -133,6 +133,7 @@
 			<p class="tip-label if-syncing">
 				Block height, of <span class="num">{slot('headers', s.headers)}</span> headers
 			</p>
+			<p class="tip-label if-stale">Block height at {slot('fetched', s.fetched)}, the node’s last answer</p>
 			<p class="tip-label if-none">Its numbers appear once the node answers.</p>
 			<dl class="facts if-answered">
 				<div><dt>Connected to</dt><dd class="num">{slot('peers', s.peers)}</dd></div>
@@ -278,7 +279,7 @@
 	   in the page and these pick the one that is true. */
 	[data-fresh='none'] :is(.if-stale, .if-synced, .if-syncing, .if-answered),
 	[data-fresh='live'] :is(.if-none, .if-stale),
-	[data-fresh='stale'] :is(.if-none, .pill.if-synced, .pill.if-syncing),
+	[data-fresh='stale'] :is(.if-none, .pill.if-synced, .pill.if-syncing, .tip-label:not(.if-stale)),
 	[data-sync='synced'] .if-syncing,
 	[data-sync='syncing'] .if-synced,
 	[data-crawl]:not([data-crawl='counting']) .if-counting,
