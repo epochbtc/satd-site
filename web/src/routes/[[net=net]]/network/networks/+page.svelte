@@ -30,7 +30,7 @@
 		{
 			...row(tc, 'reach_onion'),
 			label: 'Tor onion',
-			note: 'Onion services are listed by their address in the export: their operators publish them to be dialled.'
+			note: 'Listed by onion address in the snapshot: an operator publishes it to be dialled.'
 		}
 	]);
 	const asns = $derived(
@@ -40,12 +40,12 @@
 		{
 			...row(tb, 'bd_as_other'),
 			label: 'Other',
-			note: `Systems with fewer than ${tb('bd_as_min')} nodes, which the export folds so that a lone node is not singled out, and those past the first ${TOP}.`
+			note: `Systems with fewer than ${tb('bd_as_min')} nodes, folded so that no node is singled out, and those past the first ${TOP}.`
 		},
 		{
 			...row(tb, 'bd_as_unknown'),
 			label: 'Unknown',
-			note: 'No autonomous system for the address: onion services, and every node when the crawling node has no ASN map.'
+			note: 'Onion services, and every node when the crawling node has no ASN map.'
 		}
 	]);
 </script>
@@ -58,73 +58,66 @@
 	/>
 </svelte:head>
 
-<article class="flow" data-crawl={tc('crawl')} data-bd={tb('bd_state')}>
-	<SurveyNav {net} current="networks" />
-	<h1>Networks on the {name} network</h1>
-
-	<section aria-labelledby="reach">
-		<h2 id="reach">By network</h2>
-		<p class="if-not-counting context">
-			This node’s crawler is not counting now (<a href={net === 'main' ? '/network' : `/${net}/network`}
-				>why</a
-			>).
-		</p>
-		<div class="if-counting">
-			<p class="context">
-				{tc('reach_total')} reachable nodes, as of <span class="nowrap">{tc('crawl_fetched')}</span>.
+<article data-crawl={tc('crawl')} data-bd={tb('bd_state')}>
+	<header class="pagehead">
+		<div>
+			<h1>Networks</h1>
+			<p class="snap if-counting">
+				<span class="net">{name}</span>, <span class="nowrap">{tc('crawl_fetched')}</span>:
+				{tc('reach_total')} reachable nodes.
 			</p>
+		</div>
+		<SurveyNav {net} current="networks" />
+	</header>
+
+	<p class="notice if-not-counting">
+		The crawler is not counting now (<a href={net === 'main' ? '/network' : `/${net}/network`}>why</a>).
+	</p>
+
+	<div class="stack">
+		<section class="card if-counting" aria-labelledby="reach">
+			<h2 id="reach">By network</h2>
 			<ShareTable id="reach" labelledby="reach" head="Network" rows={reach} />
-		</div>
-	</section>
+		</section>
 
-	<section aria-labelledby="asns">
-		<h2 id="asns">By autonomous system</h2>
-		<p class="if-none context">
-			This table comes from the crawl’s hourly export, which this site does not keep for {name}, or
-			has not taken yet.
-		</p>
-		<div class="if-ready">
-			<p class="context">
-				The networks the nodes’ addresses belong to, from the export of
-				<span class="nowrap">{tb('bd_fetched')}</span>. No address, city or coordinate is published
-				(<a href="{method}#published">what is</a>).
-			</p>
-			<ShareTable id="asns" labelledby="asns" head="System" rows={asns} foot={asnsRest} hideZero />
-		</div>
-	</section>
+		<section class="card" aria-labelledby="asns">
+			<h2 id="asns">
+				By autonomous system <a class="if-ready" href="{method}#published">What is published</a>
+			</h2>
+			<p class="context if-none">No hourly snapshot is kept for {name} yet.</p>
+			<div class="if-ready">
+				<ShareTable
+					id="asns"
+					labelledby="asns"
+					head="System"
+					rows={asns}
+					foot={asnsRest}
+					hideZero
+					ranked
+				/>
+				<p class="note">Snapshot of <span class="nowrap">{tb('bd_fetched')}</span>.</p>
+			</div>
+		</section>
 
-	<section class="if-ready" aria-labelledby="learned">
-		<h2 id="learned">Learned, not dialled</h2>
-		<p class="context">
-			The crawler learns I2P and CJDNS addresses from other nodes but does not dial them, so they are
-			counted, never reached.
-		</p>
-		<table class="learned" aria-labelledby="learned">
-			<thead>
-				<tr><th scope="col">Network</th><th scope="col" class="n">Addresses learned</th></tr>
-			</thead>
-			<tbody>
-				<tr><th scope="row">I2P</th><td class="n">{tb('bd_learned_i2p')}</td></tr>
-				<tr><th scope="row">CJDNS</th><td class="n">{tb('bd_learned_cjdns')}</td></tr>
-			</tbody>
-		</table>
-	</section>
+		<section class="card if-ready" aria-labelledby="learned">
+			<h2 id="learned">Learned, not dialled</h2>
+			<p class="context">I2P and CJDNS addresses are learned from other nodes and never dialled.</p>
+			<table class="learned" aria-labelledby="learned">
+				<thead>
+					<tr><th scope="col">Network</th><th scope="col" class="n">Addresses learned</th></tr>
+				</thead>
+				<tbody>
+					<tr><th scope="row">I2P</th><td class="n">{tb('bd_learned_i2p')}</td></tr>
+					<tr><th scope="row">CJDNS</th><td class="n">{tb('bd_learned_cjdns')}</td></tr>
+				</tbody>
+			</table>
+		</section>
+	</div>
 </article>
 
 <style>
-	.context {
-		font-size: var(--step--1);
-		color: var(--ink-soft);
-		margin: 0.5rem 0 1rem;
-	}
-	.nowrap {
-		white-space: nowrap;
-	}
-	section {
-		margin-top: 3rem;
-	}
-	h2 {
-		margin-bottom: 0.5rem;
+	.net {
+		text-transform: capitalize;
 	}
 	[data-crawl]:not([data-crawl='counting']) .if-counting,
 	[data-crawl='counting'] .if-not-counting,
@@ -133,25 +126,6 @@
 		display: none;
 	}
 	.learned {
-		border-collapse: collapse;
-		font-variant-numeric: lining-nums tabular-nums;
-	}
-	.learned th,
-	.learned td {
-		padding: 0.5rem 2rem 0.5rem 0;
-		text-align: left;
-		font-weight: 400;
-		border-bottom: 1px solid var(--line);
-	}
-	.learned thead th {
-		font-size: var(--step--1);
-		color: var(--ink-faint);
-	}
-	.learned .n {
-		text-align: right;
-		padding-right: 0;
-	}
-	.learned td.n {
-		color: var(--slate);
+		max-width: 24rem;
 	}
 </style>

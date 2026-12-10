@@ -84,118 +84,97 @@
 	/>
 </svelte:head>
 
-<article class="flow" data-bd={t('bd_state')}>
-	<SurveyNav {net} current="software" />
-	<h1>Software on the {name} network</h1>
+<article data-bd={t('bd_state')}>
+	<header class="pagehead">
+		<div>
+			<h1>Software</h1>
+			<p class="snap if-ready">
+				<span class="net">{name}</span>, <span class="nowrap">{t('bd_fetched')}</span>:
+				{t('bd_total')} reachable nodes.
+			</p>
+		</div>
+		<SurveyNav {net} current="software" />
+	</header>
 
-	<p class="if-none lede">
-		These tables come from the crawl’s hourly export, which this site does not keep for {name}, or
-		has not taken yet.
+	<p class="notice if-none">
+		No hourly snapshot is kept for {name} yet, so there is nothing to break down.
 	</p>
-	<p class="if-ready context">
-		From the export of <span class="nowrap">{t('bd_fetched')}</span>: {t('bd_total')} reachable
-		nodes. Each is judged by its handshake (<a href="{method}#families">how</a>) and is in one of
-		the first three tables.
-	</p>
 
-	<section class="if-ready" aria-labelledby="confidence">
-		<h2 id="confidence">By implementation</h2>
-		<ShareTable
-			id="confidence"
-			labelledby="confidence"
-			head="Implementation"
-			rows={confidence}
-			foot={unjudged}
-			{columns}
-			hideZero
-		/>
-	</section>
+	<div class="stack if-ready">
+		<section class="card" aria-labelledby="confidence">
+			<h2 id="confidence">By implementation <a href="{method}#families">How it is told apart</a></h2>
+			<ShareTable
+				id="confidence"
+				labelledby="confidence"
+				head="Implementation"
+				rows={confidence}
+				foot={unjudged}
+				{columns}
+				hideZero
+				notesLabel="What the columns and rows mean"
+			/>
+		</section>
 
-	<section class="if-ready" aria-labelledby="claimed">
-		<h2 id="claimed">Claimed, not matched</h2>
-		<p class="context">
-			The user agent names an implementation and no capture matched the handshake: counted apart from
-			every implementation.
-		</p>
-		<ShareTable id="claimed" labelledby="claimed" head="Claims to be" rows={claimed} quiet hideZero />
-	</section>
+		<div class="grid2 pair">
+			<section class="card" aria-labelledby="claimed">
+				<h2 id="claimed">Claimed, not matched</h2>
+				<p class="context">The user agent names one; the handshake matched none.</p>
+				<ShareTable id="claimed" labelledby="claimed" head="Claims to be" rows={claimed} quiet hideZero />
+			</section>
 
-	<section class="if-ready" aria-labelledby="fake">
-		<h2 id="fake">Not what they claim</h2>
-		<p class="context">
-			Say they are one implementation, then send nothing that implementation sends.
-		</p>
-		<ShareTable id="fake" labelledby="fake" head="Claims to be" rows={fake} quiet hideZero />
-	</section>
+			<section class="card" aria-labelledby="fake">
+				<h2 id="fake">Not what they claim</h2>
+				<p class="context">Name one implementation, send nothing it sends.</p>
+				<ShareTable id="fake" labelledby="fake" head="Claims to be" rows={fake} quiet hideZero />
+			</section>
+		</div>
 
-	<section class="if-ready" aria-labelledby="mismatches">
-		<h2 id="mismatches">Says one, behaves as another</h2>
-		<ShareTable
-			id="mismatches"
-			labelledby="mismatches"
-			head="Pair"
-			rows={mismatches}
-			foot={mismatchesOther}
-			hideZero
-		/>
-	</section>
+		<section class="card" aria-labelledby="mismatches">
+			<h2 id="mismatches">Says one, behaves as another</h2>
+			<ShareTable
+				id="mismatches"
+				labelledby="mismatches"
+				head="Pair"
+				rows={mismatches}
+				foot={mismatchesOther}
+				hideZero
+				ranked
+			/>
+		</section>
 
-	<section class="if-ready" aria-labelledby="agents">
-		<h2 id="agents">User agents</h2>
-		<p class="context">
-			Name and version only: comments in parentheses, where an operator’s own text goes, are left out.
-		</p>
-		<ShareTable id="agents" labelledby="agents" head="User agent" rows={agents} foot={agentsRest} hideZero />
-	</section>
+		<section class="card" aria-labelledby="agents">
+			<h2 id="agents">User agents <em>name and version only</em></h2>
+			<ShareTable
+				id="agents"
+				labelledby="agents"
+				head="User agent"
+				rows={agents}
+				foot={agentsRest}
+				hideZero
+				ranked
+			/>
+		</section>
+	</div>
 
 	<details class="asked">
 		<summary>What the node was asked</summary>
 		<pre><code>{cli} dumpcrawlsnapshot</code></pre>
 		<p>
-			Its keyed form, once an hour: every reachable node by a key only the node holds, never by its
-			address. The site keeps it and counts it; the counts are at
-			<a href="/api/v1/{net}/network/breakdown" rel="external">its JSON address</a>.
+			Once an hour, in its keyed form: no address in it. The counts as JSON:
+			<a href="/api/v1/{net}/network/breakdown" rel="external"><code>/api/v1/{net}/network/breakdown</code></a>.
 		</p>
 	</details>
 </article>
 
 <style>
-	.lede {
-		font-size: var(--step-1);
-		line-height: 1.35;
+	.net {
+		text-transform: capitalize;
 	}
-	.context {
-		font-size: var(--step--1);
-		color: var(--ink-soft);
-		margin-bottom: 1rem;
-	}
-	.nowrap {
-		white-space: nowrap;
-	}
-	section {
-		margin-top: 3rem;
-	}
-	h2 {
-		margin-bottom: 0.5rem;
+	.pair {
+		margin-top: 0;
 	}
 	[data-bd='none'] .if-ready,
 	[data-bd='ready'] .if-none {
 		display: none;
-	}
-	.asked {
-		margin-top: 3rem;
-		font-size: var(--step--1);
-		color: var(--ink-faint);
-	}
-	.asked summary {
-		cursor: pointer;
-		width: fit-content;
-	}
-	.asked pre {
-		margin: 0.75rem 0;
-		padding: 0.75rem 1rem;
-		background: var(--panel);
-		border-left: 2px solid var(--line);
-		color: var(--ink);
 	}
 </style>

@@ -83,37 +83,34 @@
 	/>
 </svelte:head>
 
-<article class="flow" data-nd={t('nd_state')}>
-	<SurveyNav {net} current="nodes" />
-	<p class="back"><a href={listPath(net)}>All nodes</a></p>
-	<h1>Node <span class="id">{t('nd_id')}</span></h1>
+<article data-nd={t('nd_state')}>
+	<header class="pagehead">
+		<div>
+			<p class="back"><a href={listPath(net)}>All nodes</a></p>
+			<h1>Node <span class="id">{t('nd_id')}</span></h1>
+		</div>
+		<SurveyNav {net} current="nodes" />
+	</header>
 
-	<p class="if-none context">
-		This site does not keep the crawl’s hourly snapshots for {name}, so it has no nodes to show.
-	</p>
-	<p class="if-loading context">Asking for this node.</p>
-	<p class="if-failed context">This node could not be had just now. Reload the page to ask again.</p>
-	<p class="if-unknown context">
-		No snapshot this site keeps lists this node. An ID is a node’s only in this site’s snapshots;
-		find one in <a href={listPath(net)}>the list</a>.
+	<p class="notice if-none">No hourly snapshot is kept for {name}, so there are no nodes to show.</p>
+	<p class="notice if-loading">Loading this node.</p>
+	<p class="notice if-failed">This node did not load. Reload the page to try again.</p>
+	<p class="notice if-unknown">
+		No kept snapshot lists this node. Find one in <a href={listPath(net)}>the list</a>.
 	</p>
 
-	<div class="if-known">
-		<p class="if-gone context">
-			Not in the latest snapshot ({t('nd_when')}). Last listed {t('nd_last_in')}; the fields below are
-			from then.
+	<div class="stack if-known">
+		<p class="notice if-gone">
+			Not in the latest snapshot ({t('nd_when')}). Last listed {t('nd_last_in')}; the fields are from
+			then.
 		</p>
-		<table class="fields" aria-label="This node">
+		<section class="card" aria-label="This node">
+			<table class="fields" aria-label="This node">
 			<tbody>
 				{#each FIELDS as [k, label, note] (k)}
 					<tr>
 						<th scope="row" aria-describedby={note ? noteId(k) : undefined}
-							>{#if note}<span title={note}>{label}</span><a
-									class="mark"
-									href="#{noteId(k)}"
-									aria-hidden="true"
-									tabindex="-1">{mark(k)}</a
-								>{:else}{label}{/if}</th
+							>{#if note}<span title={note}>{label}</span><span class="mark" aria-hidden="true">{mark(k)}</span>{:else}{label}{/if}</th
 						>
 						<td>{t(k)}</td>
 					</tr>
@@ -122,17 +119,18 @@
 				<tr><th scope="row">First listed</th><td>{t('nd_first')}</td></tr>
 			</tbody>
 		</table>
-		<ol class="notes">
-			{#each noted as [k, label, note] (k)}
-				<li id={noteId(k)} value={mark(k)}><span class="label">{label}:</span> {note}</li>
-			{/each}
-		</ol>
+			<details class="more">
+				<summary>What the fields mean</summary>
+				<ol class="notes">
+					{#each noted as [k, label, note] (k)}
+						<li id={noteId(k)} value={mark(k)}><span class="label">{label}:</span> {note}</li>
+					{/each}
+				</ol>
+			</details>
+		</section>
 
-		<section aria-labelledby="history">
-			<h2 id="history">History</h2>
-			<p class="context">
-				Newest first: each stretch of kept snapshots it was listed in unchanged, and those it was not.
-			</p>
+		<section class="card" aria-labelledby="history">
+			<h2 id="history">History <em>newest first</em></h2>
 			<div class="fit wide">
 				<table class="history" aria-labelledby="history">
 					<thead>
@@ -140,61 +138,44 @@
 							<th scope="col">When</th>
 							<th scope="col">In the snapshot</th>
 							<th scope="col" class="num" aria-describedby="history-note-snapshots"
-								><span title={HISTORY_NOTES[0].note}>Snapshots</span><a
-									class="mark"
-									href="#history-note-snapshots"
-									aria-hidden="true"
-									tabindex="-1">1</a
-								></th
+								><span title={HISTORY_NOTES[0].note}>Snapshots</span><span class="mark" aria-hidden="true">1</span></th
 							>
 							<th scope="col">User agent</th>
 							<th scope="col" class="num">Protocol</th>
 							<th scope="col">Services</th>
 							<th scope="col" class="num" aria-describedby="history-note-height"
-								><span title={HISTORY_NOTES[1].note}>Height</span><a
-									class="mark"
-									href="#history-note-height"
-									aria-hidden="true"
-									tabindex="-1">2</a
-								></th
+								><span title={HISTORY_NOTES[1].note}>Height</span><span class="mark" aria-hidden="true">2</span></th
 							>
 						</tr>
 					</thead>
 					<tbody>{@html slot('node_history', history)}</tbody>
 				</table>
 			</div>
-			<ol class="notes">
-				{#each HISTORY_NOTES as n, i (n.key)}
-					<li id="history-note-{n.key}" value={i + 1}><span class="label">{n.label}:</span> {n.note}</li>
-				{/each}
-			</ol>
+			<details class="more">
+				<summary>What the columns mean</summary>
+				<ol class="notes">
+					{#each HISTORY_NOTES as n, i (n.key)}
+						<li id="history-note-{n.key}" value={i + 1}><span class="label">{n.label}:</span> {n.note}</li>
+					{/each}
+				</ol>
+			</details>
 		</section>
-		<p class="context">
-			The same as JSON: <a href={json} rel="external"><code>{json}</code></a>.
+		<p class="note">
+			This node as JSON: <a href={json} rel="external"><code>{json}</code></a>.
+			<a href="{prefix}/network/method">How a node gets its ID</a>.
 		</p>
 	</div>
-	<p class="context">
-		How a node is reached and given an ID: <a href="{prefix}/network/method">how it is counted</a>.
-	</p>
 </article>
 
 <style>
-	.context {
-		font-size: var(--step--1);
-		color: var(--ink-soft);
-		margin: 0.5rem 0 1rem;
-	}
-	/* A long path breaks rather than pushing the page sideways on a phone. */
-	.context code {
+	.note code {
 		overflow-wrap: anywhere;
-	}
-	.back {
-		font-size: var(--step--1);
-		margin: 0 0 0.5rem;
 	}
 	h1 .id {
 		font-family: var(--mono);
-		font-size: 0.6em;
+		font-size: 0.55em;
+		font-weight: 500;
+		letter-spacing: 0;
 		overflow-wrap: anywhere;
 	}
 	[data-nd='none'] .if-known,
@@ -208,78 +189,19 @@
 	[data-nd]:not([data-nd='gone']) .if-gone {
 		display: none;
 	}
-	section {
-		margin-top: 3rem;
-	}
-	h2 {
-		margin-bottom: 0.5rem;
-	}
-	.fit {
-		overflow-x: auto;
-	}
-	table {
-		border-collapse: collapse;
-		font-variant-numeric: lining-nums tabular-nums;
-	}
-	table :global(th),
-	table :global(td) {
-		padding: 0.45rem 1.25rem 0.45rem 0;
-		text-align: left;
-		vertical-align: baseline;
-		font-weight: 400;
-		border-bottom: 1px solid var(--line);
-	}
-	.fields th {
-		color: var(--ink-faint);
-		white-space: nowrap;
-	}
-	.fields td {
-		overflow-wrap: anywhere;
+	.if-gone {
+		margin-top: 0;
 	}
 	thead th {
-		font-size: var(--step--1);
-		color: var(--ink-faint);
-		padding-top: 0;
 		white-space: nowrap;
-	}
-	table :global(.num) {
-		text-align: right;
-		color: var(--slate);
-		white-space: nowrap;
-	}
-	thead .num {
-		color: var(--ink-faint);
-	}
-	.history {
-		width: 100%;
-		font-size: var(--step--1);
 	}
 	.history :global(td),
 	.history :global(th[scope='row']) {
-		color: var(--ink-soft);
 		white-space: nowrap;
 	}
 	.history :global(tr.missing th),
 	.history :global(tr.missing td) {
-		color: var(--ink-faint);
-	}
-	.mark {
-		font-size: 0.7em;
-		vertical-align: super;
-		line-height: 0;
-		margin-left: 0.15em;
-		color: var(--ink-faint);
-		text-decoration: none;
-	}
-	.notes {
-		margin: 0.75rem 0 0;
-		padding-left: 1.25rem;
-		font-size: var(--step--1);
-		line-height: 1.5;
-		color: var(--ink-faint);
-	}
-	.notes .label {
-		color: var(--ink-soft);
+		color: var(--ink-3);
 	}
 	/* On a phone the protocol and services give up their columns. */
 	@media (max-width: 40rem) {

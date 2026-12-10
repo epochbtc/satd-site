@@ -4,7 +4,8 @@
 //    visitor follows (<a href>) may go anywhere; everything the browser
 //    fetches by itself (scripts, styles, images, fonts, frames, preloads)
 //    must come from this site. Tor Browser users and privacy both depend
-//    on it.
+//    on it. A file a stylesheet loads from this site by its path (the
+//    fonts) must be in the build.
 // 2. Each page carries the markers the gateway fills, so a page the
 //    gateway cannot fill is caught here rather than in production.
 
@@ -84,6 +85,12 @@ function checkCss(name, css) {
 	for (const m of css.matchAll(/(?:url\(\s*["']?|@import\s+["'])([^"')\s]+)/gi)) {
 		if (foreign.test(m[1]) && !inline.test(m[1])) {
 			problems.push(`${name}: stylesheet loads ${m[1]}`);
+		} else if (m[1].startsWith('/')) {
+			// A file of this site's by its path (a font): it must be in the build.
+			const want = m[1].slice(1).split(/[?#]/)[0];
+			if (!files.some((f) => relative(root, f) === want)) {
+				problems.push(`${name}: stylesheet loads ${m[1]}, which the build does not have`);
+			}
 		}
 	}
 }

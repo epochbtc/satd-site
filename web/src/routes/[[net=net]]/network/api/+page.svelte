@@ -95,20 +95,22 @@
 	/>
 </svelte:head>
 
-<article class="flow">
-	<SurveyNav {net} current="api" />
-	<h1>The survey’s API</h1>
-	<p class="context">
-		Every number on these pages comes from these endpoints, as JSON, for {name}. Each is
-		<code>GET</code>, needs no key, and is answered from what the site holds, never by asking the node.
-		The node check has no JSON form: it is <a href="{prefix}/network/check">a form</a>, for a visitor
-		checking their own node. The rest of the site’s endpoints: <a href="{prefix}/api">the API</a>.
-	</p>
+<article>
+	<header class="pagehead">
+		<div>
+			<h1>The census API</h1>
+			<p class="snap">
+				Every number on these pages, as JSON. <code>GET</code>, no key.
+				<a href="{prefix}/api">The rest of the site’s API</a>.
+			</p>
+		</div>
+		<SurveyNav {net} current="api" />
+	</header>
 
-	<section aria-labelledby="endpoints">
-		<h2 id="endpoints">Endpoints</h2>
-		<p class="context">Each path is under <code>{api}</code>.</p>
-		<div class="fit">
+	<div class="stack">
+		<section class="card" aria-labelledby="endpoints">
+			<h2 id="endpoints">Endpoints <em>each path is under <code>{api}</code></em></h2>
+			<div class="fit">
 			<table aria-labelledby="endpoints">
 				<thead>
 					<tr>
@@ -122,12 +124,7 @@
 						<tr>
 							<th scope="row" aria-describedby={e.note ? noteId(e.path) : undefined}
 								><code title={e.note ? plain(e.note) : undefined}>{e.path}</code
-								>{#if e.note}<a
-										class="mark"
-										href="#{noteId(e.path)}"
-										aria-hidden="true"
-										tabindex="-1">{mark(e.path)}</a
-									>{/if}</th
+								>{#if e.note}<span class="mark" aria-hidden="true">{mark(e.path)}</span>{/if}</th
 							>
 							<td>
 								{e.gives}
@@ -143,27 +140,27 @@
 				</tbody>
 			</table>
 		</div>
-		<ol class="notes">
-			{#each noted as e (e.path)}
-				<li id={noteId(e.path)} value={mark(e.path)}>
-					<span class="label"><code>{e.path}</code>:</span>
-					{#each parts(e.note ?? '') as p, i (i)}{#if i % 2}<code>{p}</code>{:else}{p}{/if}{/each}
-				</li>
-			{/each}
-		</ol>
-		<p class="context">
-			<code>/api/v1/networks</code> lists the networks this site serves. The
-			<a href="{prefix}/network/archive">archive</a> links each kept snapshot.
-		</p>
-	</section>
+			<details class="more">
+				<summary>Notes on the endpoints</summary>
+				<ol class="notes">
+					{#each noted as e (e.path)}
+						<li id={noteId(e.path)} value={mark(e.path)}>
+							<span class="label"><code>{e.path}</code>:</span>
+							{#each parts(e.note ?? '') as p, i (i)}{#if i % 2}<code>{p}</code>{:else}{p}{/if}{/each}
+						</li>
+					{/each}
+				</ol>
+			</details>
+			<p class="note">
+				<code>/api/v1/networks</code> lists the networks served. The
+				<a href="{prefix}/network/check">node check</a> is a form and has no JSON.
+			</p>
+		</section>
 
-	<section aria-labelledby="limits">
-		<h2 id="limits">Limits</h2>
-		<p class="context">
-			A client is an IPv4 address or an IPv6 /64. Over a limit the answer is <code>429</code> with
-			<code>Retry-After</code>.
-		</p>
-		<table aria-labelledby="limits">
+		<section class="card" aria-labelledby="limits">
+			<h2 id="limits">Limits <em>per IPv4 address or IPv6 /64</em></h2>
+			<div class="fit">
+				<table aria-labelledby="limits">
 			<thead>
 				<tr><th scope="col">Charged to</th><th scope="col">Allowance</th><th scope="col">Counts</th></tr>
 			</thead>
@@ -193,91 +190,35 @@
 				</tr>
 			</tbody>
 		</table>
-	</section>
+			</div>
+			<p class="note">Over a limit: <code>429</code> with <code>Retry-After</code>.</p>
+		</section>
 
-	<section aria-labelledby="own">
-		<h2 id="own">From your own node</h2>
-		<p class="context">
-			A satd node of 0.8.0 or later with its crawl on (<code>-crawl=1</code>) answers the same
-			questions. <code>dumpcrawlsnapshot</code> with no arguments gives the keyed form, IDs and no
-			addresses; a token with only the <code>crawl:export</code> permission can ask for it and nothing
-			else. How the counts are made: <a href="{prefix}/network/method">how it is counted</a>.
-		</p>
-	</section>
+		<section class="card" aria-labelledby="own">
+			<h2 id="own">From your own node</h2>
+			<p class="context">
+				satd 0.8.0 or later with <code>-crawl=1</code> answers the same. <code>dumpcrawlsnapshot</code>
+				with no arguments gives IDs and no addresses; a token with only <code>crawl:export</code> can
+				ask for it and nothing else. <a href="{prefix}/network/method">How it is counted</a>.
+			</p>
+		</section>
+	</div>
 </article>
 
 <style>
-	.context {
-		font-size: var(--step--1);
-		color: var(--ink-soft);
-		margin: 0.5rem 0 1rem;
-	}
-	section {
-		margin-top: 3rem;
-	}
-	h2 {
-		margin-bottom: 0.5rem;
-	}
-	.fit {
-		overflow-x: auto;
-	}
-	table {
-		border-collapse: collapse;
-		font-variant-numeric: lining-nums tabular-nums;
-		width: 100%;
-	}
-	th,
-	td {
-		padding: 0.5rem 1rem 0.5rem 0;
-		text-align: left;
-		vertical-align: baseline;
-		font-weight: 400;
-		border-bottom: 1px solid var(--line);
-	}
-	thead th {
-		font-size: var(--step--1);
-		color: var(--ink-faint);
-		padding-top: 0;
-	}
 	th[scope='row'] code {
 		white-space: nowrap;
 	}
 	.fields {
 		display: block;
 		margin-top: 0.25rem;
-		color: var(--ink-faint);
-	}
-	td {
-		font-size: var(--step--1);
-		color: var(--ink-soft);
-	}
-	.num {
-		white-space: nowrap;
-		color: var(--slate);
+		color: var(--ink-3);
 	}
 	.cli code {
 		display: block;
 	}
-	.mark {
-		font-size: 0.7em;
-		vertical-align: super;
-		line-height: 0;
-		margin-left: 0.15em;
-		color: var(--ink-faint);
-		text-decoration: none;
-	}
-	.notes {
-		margin: 0.75rem 0 0;
-		padding-left: 1.25rem;
-		font-size: var(--step--1);
-		line-height: 1.5;
-		color: var(--ink-faint);
-	}
-	.notes .label {
-		color: var(--ink-soft);
-	}
-	/* On a phone the table is read row by row, each cell on a line of its
-	   own: the endpoint first, then what it gives. The headings stay for
+	/* On a phone the endpoints are read row by row, each cell on a line of
+	   its own: the endpoint first, then what it gives. The headings stay for
 	   screen readers. */
 	@media (max-width: 40rem) {
 		.fit table,
@@ -296,13 +237,16 @@
 			clip-path: inset(50%);
 		}
 		.fit tr {
-			padding: 0.75rem 0;
+			padding: 0.6rem 0;
 			border-bottom: 1px solid var(--line);
 		}
 		.fit th,
 		.fit td {
 			border-bottom: 0;
 			padding: 0.15rem 0;
+		}
+		.fit td.num {
+			text-align: left;
 		}
 	}
 </style>

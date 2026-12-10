@@ -37,7 +37,7 @@
 		v2_and_v1: { label: 'v2 and v1', note: 'Both handshakes worked.' },
 		v2_only: {
 			label: 'v2 only',
-			note: 'A v1 handshake failed within the liveness window of a v2 success. A crawler that dials v1 cannot see these nodes.'
+			note: 'v2 worked and v1 failed. A crawler that dials v1 cannot see these nodes.'
 		},
 		v2_unconfirmed: { label: 'v2, v1 unchecked', note: 'v2 worked; v1 is checked once a week.' },
 		v1_v2_untried: {
@@ -73,150 +73,120 @@
 	/>
 </svelte:head>
 
-<article class="flow" data-crawl={tc('crawl')} data-bd={tb('bd_state')}>
-	<SurveyNav {net} current="transport" />
-	<h1>Transport on the {name} network</h1>
+<article data-crawl={tc('crawl')} data-bd={tb('bd_state')}>
+	<header class="pagehead">
+		<div>
+			<h1 class="visually-hidden">Transport on the {name} network</h1>
+			<div class="if-counting">
+				<p class="count">{tc('tr_v2_any_pct')}</p>
+				<p class="count-label">of reachable nodes speak encrypted v2</p>
+				<p class="snap">
+					<span class="net">{name}</span>, <span class="nowrap">{tc('crawl_fetched')}</span>:
+					{tc('tr_v2_any')} of {tc('reach_total')} nodes.
+				</p>
+			</div>
+			<p class="count word if-not-counting">Transport</p>
+		</div>
+		<SurveyNav {net} current="transport" />
+	</header>
 
-	<p class="if-not-counting lede">
-		These counts come from this node’s crawler, which is not counting now (<a
-			href={net === 'main' ? '/network' : `/${net}/network`}>why</a
-		>).
+	<p class="notice if-not-counting">
+		The crawler is not counting now (<a href={net === 'main' ? '/network' : `/${net}/network`}>why</a>).
 	</p>
-	<div class="if-counting headline">
-		<p class="total">
-			<span class="num">{tc('tr_v2_any_pct')}</span> speak v2
-		</p>
-		<p class="context">
-			{tc('tr_v2_any')} of {tc('reach_total')} reachable nodes, as of
-			<span class="nowrap">{tc('crawl_fetched')}</span>. BIP 324’s v2 transport encrypts the
-			connection (<a href="{method}#reached">how each node is tried</a>).
-		</p>
-	</div>
 
-	<section
-		class="if-counting history"
-		aria-labelledby="history"
-		data-history={slot('has_history', kept ? 'yes' : 'no')}
-	>
-		<h2 id="history">Over time</h2>
-		<HistorySection
-			{net}
-			label="Share speaking v2"
-			column="Speak v2"
-			pick={v2Share}
-			format={pct}
-			unit="of nodes"
-			bind:points
-		/>
-	</section>
+	<div class="stack">
+		<section
+			class="card if-counting history"
+			aria-labelledby="history"
+			data-history={slot('has_history', kept ? 'yes' : 'no')}
+		>
+			<h2 id="history">Share speaking v2 over time</h2>
+			<HistorySection
+				{net}
+				label="Share speaking v2"
+				column="Speak v2"
+				pick={v2Share}
+				format={pct}
+				unit="of nodes"
+				bind:points
+			/>
+		</section>
 
-	<section class="if-counting" aria-labelledby="classes">
-		<h2 id="classes">By class</h2>
-		<ShareTable
-			id="classes"
-			labelledby="classes"
-			head="Class"
-			rows={classes}
-			foot={advertised}
-			{trends}
-		/>
-	</section>
+		<section class="card if-counting" aria-labelledby="classes">
+			<h2 id="classes">By class <a href="{method}#reached">How each node is tried</a></h2>
+			<ShareTable
+				id="classes"
+				labelledby="classes"
+				head="Class"
+				rows={classes}
+				foot={advertised}
+				notesLabel="What the classes mean"
+				{trends}
+			/>
+		</section>
 
-	<section aria-labelledby="per-network">
-		<h2 id="per-network">By network</h2>
-		<p class="if-none context">
-			This table comes from the crawl’s hourly export, which this site does not keep for {name}, or
-			has not taken yet.
-		</p>
-		<div class="if-ready">
-			<p class="context">
-				Each column is one network’s nodes, from the export of
-				<span class="nowrap">{tb('bd_fetched')}</span>. Shares are of the column.
-			</p>
-			<div class="scroll">
-				<table class="cross" aria-labelledby="per-network">
-					<thead>
-						<tr>
-							<th scope="col">Class</th>
-							{#each NETWORKS as n (n)}
-								<th scope="col" class="n">{NET_LABEL[n]}</th>
-							{/each}
-						</tr>
-					</thead>
-					<tbody>
-						{#each TRANSPORT_CLASSES.slice(0, 5) as k (k)}
-							<tr>
-								<th scope="row" aria-describedby="classes-note-tr_{k}"
-									><span title={CLASS[k].note}>{CLASS[k].label}</span></th
-								>
-								{#each NETWORKS as n (n)}
-									<td class="n"
-										><span class="num">{tb(`bd_tx_${k}_${n}`)}</span>
-										<span class="pct">{tb(`bd_tx_${k}_${n}_pct`)}</span></td
-									>
-								{/each}
-							</tr>
+		<section class="card" aria-labelledby="per-network">
+			<h2 id="per-network">By network <em class="if-ready">share of each column</em></h2>
+			<p class="context if-none">No hourly snapshot is kept for {name} yet.</p>
+			<div class="if-ready">
+				<div class="scroll">
+			<table class="cross" aria-labelledby="per-network">
+				<thead>
+					<tr>
+						<th scope="col">Class</th>
+						{#each NETWORKS as n (n)}
+							<th scope="col" class="n">{NET_LABEL[n]}</th>
 						{/each}
-					</tbody>
-					<tfoot>
+					</tr>
+				</thead>
+				<tbody>
+					{#each TRANSPORT_CLASSES.slice(0, 5) as k (k)}
 						<tr>
-							<th scope="row">All</th>
-							{#each NETWORKS as n (n)}
-								<td class="n"><span class="num">{tb(`bd_tx_total_${n}`)}</span></td>
-							{/each}
-						</tr>
-						<tr class="soft">
-							<th scope="row" aria-describedby="classes-note-tr_v2_advertised"
-								><span title={CLASS.v2_advertised.note}>Advertise v2</span></th
+							<th scope="row" aria-describedby="classes-note-tr_{k}"
+								><span title={CLASS[k].note}>{CLASS[k].label}</span></th
 							>
 							{#each NETWORKS as n (n)}
 								<td class="n"
-									><span class="num">{tb(`bd_tx_v2_advertised_${n}`)}</span>
-									<span class="pct">{tb(`bd_tx_v2_advertised_${n}_pct`)}</span></td
+									><span class="v">{tb(`bd_tx_${k}_${n}`)}</span>
+									<span class="pct">{tb(`bd_tx_${k}_${n}_pct`)}</span></td
 								>
 							{/each}
 						</tr>
-					</tfoot>
-				</table>
-			</div>
-			<p class="context">
-				The classes are explained under the table above; “Advertise v2” overlaps them.
-			</p>
+					{/each}
+				</tbody>
+				<tfoot>
+					<tr>
+						<th scope="row">All</th>
+						{#each NETWORKS as n (n)}
+							<td class="n"><span class="v">{tb(`bd_tx_total_${n}`)}</span></td>
+						{/each}
+					</tr>
+					<tr class="soft">
+						<th scope="row" aria-describedby="classes-note-tr_v2_advertised"
+							><span title={CLASS.v2_advertised.note}>Advertise v2</span></th
+						>
+						{#each NETWORKS as n (n)}
+							<td class="n"
+								><span class="v">{tb(`bd_tx_v2_advertised_${n}`)}</span>
+								<span class="pct">{tb(`bd_tx_v2_advertised_${n}_pct`)}</span></td
+							>
+						{/each}
+					</tr>
+				</tfoot>
+			</table>
 		</div>
-	</section>
+				<p class="note">Snapshot of <span class="nowrap">{tb('bd_fetched')}</span>.</p>
+			</div>
+		</section>
+	</div>
 </article>
 
 <style>
-	.lede {
-		font-size: var(--step-1);
-		line-height: 1.35;
+	.net {
+		text-transform: capitalize;
 	}
-	.headline .total {
-		font-size: var(--step-3);
-		line-height: 1.1;
-		letter-spacing: -0.015em;
-		margin: 0;
-	}
-	.headline .total .num {
-		color: var(--copper);
-		font-weight: 700;
-	}
-	.context {
-		font-size: var(--step--1);
-		color: var(--ink-soft);
-		margin: 0.5rem 0 1rem;
-	}
-	.nowrap {
-		white-space: nowrap;
-	}
-	section {
-		margin-top: 3rem;
-	}
-	h2 {
-		margin-bottom: 0.5rem;
-	}
-	/* The crawl's state, from the gateway: the counting sections only while
-	   it counts; the export's table only once there is a breakdown. */
+	/* The crawl's state, from the gateway: the counting cards only while it
+	   counts; the snapshot's table only once there is a breakdown. */
 	[data-crawl]:not([data-crawl='counting']) .if-counting,
 	[data-crawl='counting'] .if-not-counting,
 	[data-bd='none'] .if-ready,
@@ -224,47 +194,20 @@
 		display: none;
 	}
 	[data-history='no'].history {
-		display: none !important;
+		display: none;
 	}
-
-	.scroll {
-		overflow-x: auto;
-	}
-	.cross {
-		width: 100%;
-		border-collapse: collapse;
-		font-variant-numeric: lining-nums tabular-nums;
-	}
-	.cross th,
-	.cross td {
-		padding: 0.5rem 0.75rem 0.5rem 0;
-		text-align: left;
-		vertical-align: baseline;
-		border-bottom: 1px solid var(--line);
-		font-weight: 400;
-	}
-	.cross thead th {
-		font-size: var(--step--1);
-		color: var(--ink-faint);
-	}
-	.cross .n {
-		text-align: right;
-		white-space: nowrap;
-	}
-	.cross .num {
-		color: var(--slate);
+	.cross .v {
+		color: var(--ink);
+		font-weight: 500;
 	}
 	.cross .pct {
 		display: block;
-		font-size: var(--step--1);
-		color: var(--ink-faint);
+		font-size: 0.75rem;
+		color: var(--ink-3);
+		font-weight: 400;
 	}
-	.cross tfoot th,
-	.cross tfoot td {
-		border-bottom: 0;
-		color: var(--ink-soft);
-	}
-	.cross .soft .num {
-		color: var(--ink-soft);
+	.cross .soft .v {
+		color: var(--ink-2);
+		font-weight: 400;
 	}
 </style>

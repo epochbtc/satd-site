@@ -74,7 +74,7 @@
 
 <style>
 	.map {
-		margin: 1rem 0 0;
+		margin: 0;
 	}
 	svg {
 		display: block;
@@ -84,29 +84,29 @@
 		overflow: hidden;
 	}
 	path {
-		stroke: var(--paper);
+		stroke: var(--surface);
 		stroke-width: 0.25;
 		stroke-linejoin: round;
 	}
 	.none {
-		fill: var(--panel);
+		fill: var(--bg);
 		stroke: var(--line);
 	}
-	/* One hue, the survey's slate, from faint to full. */
+	/* One hue, the data marks' blue, from faint to full. */
 	.s1 {
-		fill: color-mix(in srgb, var(--slate) 20%, var(--paper));
+		fill: color-mix(in srgb, var(--bar) 20%, var(--surface));
 	}
 	.s2 {
-		fill: color-mix(in srgb, var(--slate) 38%, var(--paper));
+		fill: color-mix(in srgb, var(--bar) 38%, var(--surface));
 	}
 	.s3 {
-		fill: color-mix(in srgb, var(--slate) 56%, var(--paper));
+		fill: color-mix(in srgb, var(--bar) 56%, var(--surface));
 	}
 	.s4 {
-		fill: color-mix(in srgb, var(--slate) 78%, var(--paper));
+		fill: color-mix(in srgb, var(--bar) 78%, var(--surface));
 	}
 	.s5 {
-		fill: var(--slate);
+		fill: var(--bar);
 	}
 	.legend {
 		display: flex;
@@ -115,8 +115,8 @@
 		list-style: none;
 		padding: 0;
 		margin: 0.5rem 0 0;
-		font-size: var(--step--1);
-		color: var(--ink-soft);
+		font-size: var(--small);
+		color: var(--ink-2);
 		font-variant-numeric: lining-nums tabular-nums;
 	}
 	.key {
@@ -131,22 +131,18 @@
 		border: 1px solid var(--line);
 	}
 	.key.s1 {
-		background: color-mix(in srgb, var(--slate) 20%, var(--paper));
+		background: color-mix(in srgb, var(--bar) 20%, var(--surface));
 	}
 	.key.s2 {
-		background: color-mix(in srgb, var(--slate) 38%, var(--paper));
+		background: color-mix(in srgb, var(--bar) 38%, var(--surface));
 	}
 	.key.s3 {
-		background: color-mix(in srgb, var(--slate) 56%, var(--paper));
+		background: color-mix(in srgb, var(--bar) 56%, var(--surface));
 	}
 	.key.s4 {
-		background: color-mix(in srgb, var(--slate) 78%, var(--paper));
+		background: color-mix(in srgb, var(--bar) 78%, var(--surface));
 	}
 	.key.s5 {
-		background: var(--slate);
-	}
-	.context {
-		font-size: var(--step--1);
-		color: var(--ink-soft);
+		background: var(--bar);
 	}
 </style>

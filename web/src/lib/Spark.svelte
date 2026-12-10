@@ -41,13 +41,13 @@
 	}
 	path {
 		fill: none;
-		stroke: var(--slate);
+		stroke: var(--bar);
 		stroke-width: 1.5;
 		vector-effect: non-scaling-stroke;
 		stroke-linejoin: round;
 	}
 	circle {
-		fill: var(--slate);
+		fill: var(--bar);
 		vector-effect: non-scaling-stroke;
 	}
 	@media (forced-colors: active) {
