@@ -318,7 +318,9 @@ impl Accepted {
             key: key.to_owned(),
             value: value.to_owned(),
             anchor_height,
-            replaced: answer.get("replaced").is_some_and(|r| !r.is_null()),
+            // The ID of the attestation it replaced, or null: nothing else
+            // says one was.
+            replaced: text("replaced").is_some_and(is_hex64),
         })
     }
 }
@@ -529,6 +531,12 @@ mod tests {
         let mut replaced = answer();
         replaced["replaced"] = json!("cd".repeat(32));
         assert!(Accepted::project(&replaced).unwrap().replaced);
+        // Only an attestation's ID says one was replaced.
+        for odd in [json!(false), json!(0), json!("yes"), json!({})] {
+            let mut not = answer();
+            not["replaced"] = odd.clone();
+            assert!(!Accepted::project(&not).unwrap().replaced, "{odd}");
+        }
         for (field, odd) in [
             ("id", json!("<script>")),
             ("outpoint", json!("x:1")),

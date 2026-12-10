@@ -91,5 +91,10 @@ export function viewOfAnswer(status, answer) {
 			};
 		}
 	}
+	// Refused before it was read as a submission: too large, or not JSON
+	// with both fields. Sending the same again cannot work.
+	if (status === 400 || status === 413 || status === 415) {
+		return { accepted: null, refusal: 'invalid', retry_after_secs: null };
+	}
 	return { accepted: null, refusal: 'unavailable', retry_after_secs: null };
 }
