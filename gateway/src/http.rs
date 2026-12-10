@@ -1191,7 +1191,7 @@ fn retry_secs(retry_after: std::time::Duration) -> u64 {
 /// gateway refuses unasked costs nothing; one a later limit refuses gives
 /// back what the earlier ones charged. The ceiling counts new attestations
 /// only: it is given back when the node refuses one or replaces one it
-/// held. Nothing here logs the submission, its visitor or the answer.
+/// held, but not when the answer is lost, since the node may have taken it. Nothing here logs the submission, its visitor or the answer.
 async fn submit_attestation(
     state: &AppState,
     network: &str,
@@ -1234,7 +1234,11 @@ async fn submit_attestation(
             Err(_) => SubmitView::refused(SubmitRefusal::Unavailable, None),
         },
         Err(e) => {
-            submit.hourly.refund(EVERYONE);
+            // A lost answer may follow a stored attestation: its place stays
+            // spent.
+            if crate::nap_submit::took_nothing(&e) {
+                submit.hourly.refund(EVERYONE);
+            }
             let (refusal, retry) = crate::nap_submit::refusal(&e);
             SubmitView::refused(refusal, retry)
         }

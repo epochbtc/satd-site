@@ -385,11 +385,26 @@ pub fn refusal(error: &NodeError) -> (Refusal, Option<u64>) {
             (kind, None)
         }
         NodeError::Http(401 | 403) => (Refusal::NotOffered, None),
-        NodeError::Limited { retry_after } => {
-            (Refusal::Busy, retry_after.map(|d| d.as_secs().max(1)))
-        }
+        // Every 429 says when to try again: the node's wait, or a short
+        // one when it sent none.
+        NodeError::Limited { retry_after } => (
+            Refusal::Busy,
+            Some(retry_after.map_or(NODE_LIMITED_RETRY_SECS, |d| d.as_secs().max(1))),
+        ),
         _ => (Refusal::Unavailable, None),
     }
+}
+
+/// The wait a node's 429 is answered with when it names none.
+pub const NODE_LIMITED_RETRY_SECS: u64 = 30;
+
+/// Whether the node certainly took nothing: it answered with a refusal. A
+/// lost connection or a timeout may come after it stored the attestation.
+pub fn took_nothing(error: &NodeError) -> bool {
+    matches!(
+        error,
+        NodeError::Rpc { .. } | NodeError::Limited { .. } | NodeError::Http(400..=499)
+    )
 }
 
 fn yes_no(b: bool) -> String {
@@ -626,6 +641,32 @@ mod tests {
             retry_after: Some(std::time::Duration::from_secs(3)),
         };
         assert_eq!(refusal(&limited), (Refusal::Busy, Some(3)));
+        // A 429 that names no wait still gets one.
+        let limited = NodeError::Limited { retry_after: None };
+        assert_eq!(
+            refusal(&limited),
+            (Refusal::Busy, Some(NODE_LIMITED_RETRY_SECS))
+        );
+    }
+
+    #[test]
+    fn only_a_refusal_says_the_node_took_nothing() {
+        let rpc = NodeError::Rpc {
+            code: -26,
+            message: "rejected (stale): x".into(),
+            data: None,
+        };
+        assert!(took_nothing(&rpc));
+        assert!(took_nothing(&NodeError::Limited { retry_after: None }));
+        assert!(took_nothing(&NodeError::Http(403)));
+        for maybe in [
+            NodeError::Transport("timed out".into()),
+            NodeError::Malformed("cut short".into()),
+            NodeError::Credentials("gone".into()),
+            NodeError::Http(502),
+        ] {
+            assert!(!took_nothing(&maybe), "{maybe}");
+        }
     }
 
     #[test]
