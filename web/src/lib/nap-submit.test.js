@@ -34,5 +34,6 @@ test('an API answer becomes the view the page shows', () => {
 	assert.equal(viewOfAnswer(413, { error: 'the request is too large' }).refusal, 'invalid');
 	assert.equal(viewOfAnswer(413, null).refusal, 'invalid');
 	assert.equal(viewOfAnswer(415, { error: 'x' }).refusal, 'invalid');
+	assert.equal(viewOfAnswer(404, { error: 'no such network' }).refusal, 'not_offered');
 	assert.equal(viewOfAnswer(200, { accepted: 'odd' }).refusal, 'unavailable');
 });

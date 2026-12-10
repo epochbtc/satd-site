@@ -96,5 +96,7 @@ export function viewOfAnswer(status, answer) {
 	if (status === 400 || status === 413 || status === 415) {
 		return { accepted: null, refusal: 'invalid', retry_after_secs: null };
 	}
+	// A network this site does not serve.
+	if (status === 404) return { accepted: null, refusal: 'not_offered', retry_after_secs: null };
 	return { accepted: null, refusal: 'unavailable', retry_after_secs: null };
 }
