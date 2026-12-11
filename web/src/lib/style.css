@@ -1,60 +1,145 @@
-/* Design tokens. The palette is the Operator Manual's code tour, so the
-   site and the manual read as one. Copper marks the one live thing on a
-   page (the tip); slate carries every other number. */
+/* The site's look: an instrument panel. One wide column; numbers and
+   connection strings lead, prose is captions. Orange marks the tip and the
+   one primary action on a page; blue carries the data marks. */
+
+/* IBM Plex, served by this site (static/fonts, SIL OFL 1.1: see
+   static/fonts/LICENSE.txt). The Latin subset of the weights used. */
+@font-face {
+	font-family: 'IBM Plex Sans';
+	font-style: normal;
+	font-weight: 400;
+	font-display: swap;
+	src: url('/fonts/ibm-plex-sans-latin-400-normal.woff2') format('woff2');
+}
+@font-face {
+	font-family: 'IBM Plex Sans';
+	font-style: normal;
+	font-weight: 500;
+	font-display: swap;
+	src: url('/fonts/ibm-plex-sans-latin-500-normal.woff2') format('woff2');
+}
+@font-face {
+	font-family: 'IBM Plex Sans';
+	font-style: normal;
+	font-weight: 600;
+	font-display: swap;
+	src: url('/fonts/ibm-plex-sans-latin-600-normal.woff2') format('woff2');
+}
+@font-face {
+	font-family: 'IBM Plex Sans Condensed';
+	font-style: normal;
+	font-weight: 500;
+	font-display: swap;
+	src: url('/fonts/ibm-plex-sans-condensed-latin-500-normal.woff2') format('woff2');
+}
+@font-face {
+	font-family: 'IBM Plex Sans Condensed';
+	font-style: normal;
+	font-weight: 600;
+	font-display: swap;
+	src: url('/fonts/ibm-plex-sans-condensed-latin-600-normal.woff2') format('woff2');
+}
+@font-face {
+	font-family: 'IBM Plex Mono';
+	font-style: normal;
+	font-weight: 400;
+	font-display: swap;
+	src: url('/fonts/ibm-plex-mono-latin-400-normal.woff2') format('woff2');
+}
+@font-face {
+	font-family: 'IBM Plex Mono';
+	font-style: normal;
+	font-weight: 500;
+	font-display: swap;
+	src: url('/fonts/ibm-plex-mono-latin-500-normal.woff2') format('woff2');
+}
+
 :root {
-	--paper: #faf8f4;
-	--panel: #f2eee6;
-	--ink: #26221d;
-	--ink-soft: #5c554b;
-	--ink-faint: #7d7566;
-	--line: #ddd5c8;
-	--copper: #b4551f;
-	--slate: #41628a;
-	--warn: #a06a12;
-	/* The logo's own colours (the lockup in the masthead, the favicon). */
+	--bg: #f5f6f8;
+	--surface: #ffffff;
+	--ink: #111a2e;
+	--ink-2: #4b566b;
+	--ink-3: #687286;
+	--line: #dfe3ea;
+	--accent: #e8590c;
+	/* Orange as text on the page or a card: darker, to be read. */
+	--accent-text: #b8440a;
+	--accent-ink: #ffffff;
+	--bar: #2c4a7c;
+	--bar-soft: #e4e9f2;
+	--ok: #1a7a43;
+	--warn: #8f5a00;
+	--code-bg: #111a2e;
+	--code-ink: #e6ebf5;
+	/* The logo's own colours (the lockup in the top bar, the favicon). */
 	--brand-orange: #f4701f;
 	--brand-ink: #0d0f12;
 
-	--serif: Charter, 'Bitstream Charter', 'Sitka Text', Cambria, Georgia, serif;
-	--mono: ui-monospace, 'JetBrains Mono', 'Cascadia Code', 'SF Mono', Menlo, Consolas, monospace;
+	--sans: 'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+	--cond:
+		'IBM Plex Sans Condensed', 'IBM Plex Sans', 'Arial Narrow', 'Roboto Condensed', system-ui,
+		sans-serif;
+	--mono: 'IBM Plex Mono', ui-monospace, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace;
 
-	/* A modular scale on a 3:4 ratio from a 1.0625rem body. */
-	--step--1: 0.875rem;
-	--step-0: 1.0625rem;
-	--step-1: 1.4167rem;
-	--step-2: 1.8889rem;
-	--step-3: 2.5185rem;
+	--small: 0.875rem;
+	--tiny: 0.8125rem;
+	--radius: 10px;
+	--gutter: 16px;
 
-	--measure: 36rem;
-	--gutter: 1rem;
+	/* Names the pages used before this design, kept for a page still
+	   written against them. */
+	--paper: var(--bg);
+	--panel: var(--bar-soft);
+	--ink-soft: var(--ink-2);
+	--ink-faint: var(--ink-3);
+	--copper: var(--accent-text);
+	--slate: var(--bar);
+	--serif: var(--sans);
+	--step--1: var(--small);
+	--step-0: 1rem;
+	--step-1: 1.25rem;
+	--step-2: 1.625rem;
+	--step-3: 2.25rem;
 	color-scheme: light;
 }
 
 @media (prefers-color-scheme: dark) {
 	:root:not([data-theme='light']) {
-		--paper: #181613;
-		--panel: #201d18;
-		--ink: #e4ddd0;
-		--ink-soft: #ada589;
-		--ink-faint: #8a8174;
-		--line: #35312a;
-		--copper: #e0813f;
-		--slate: #8fb0d4;
-		--warn: #d4a95e;
+		--bg: #0d1322;
+		--surface: #151d30;
+		--ink: #e8ecf4;
+		--ink-2: #a9b3c6;
+		--ink-3: #8691a6;
+		--line: #26314a;
+		--accent: #ff7a2f;
+		--accent-text: #ff8a47;
+		--accent-ink: #1a0d03;
+		--bar: #7fa3e0;
+		--bar-soft: #212c45;
+		--ok: #4cc47f;
+		--warn: #e0b35a;
+		--code-bg: #080c17;
+		--code-ink: #dbe2f0;
 		--brand-ink: #f5f1e8;
 		color-scheme: dark;
 	}
 }
 :root[data-theme='dark'] {
-	--paper: #181613;
-	--panel: #201d18;
-	--ink: #e4ddd0;
-	--ink-soft: #ada589;
-	--ink-faint: #8a8174;
-	--line: #35312a;
-	--copper: #e0813f;
-	--slate: #8fb0d4;
-	--warn: #d4a95e;
+	--bg: #0d1322;
+	--surface: #151d30;
+	--ink: #e8ecf4;
+	--ink-2: #a9b3c6;
+	--ink-3: #8691a6;
+	--line: #26314a;
+	--accent: #ff7a2f;
+	--accent-text: #ff8a47;
+	--accent-ink: #1a0d03;
+	--bar: #7fa3e0;
+	--bar-soft: #212c45;
+	--ok: #4cc47f;
+	--warn: #e0b35a;
+	--code-bg: #080c17;
+	--code-ink: #dbe2f0;
 	--brand-ink: #f5f1e8;
 	color-scheme: dark;
 }
@@ -72,17 +157,16 @@ html {
 
 body {
 	margin: 0;
-	background: var(--paper);
+	background: var(--bg);
 	color: var(--ink);
-	font-family: var(--serif);
-	font-size: var(--step-0);
-	line-height: 1.6;
-	font-variant-numeric: lining-nums;
+	font-family: var(--sans);
+	font-size: 1rem;
+	line-height: 1.5;
 }
 
 a {
 	color: inherit;
-	text-decoration-color: var(--line);
+	text-decoration-color: var(--ink-3);
 	text-decoration-thickness: 1px;
 	text-underline-offset: 0.18em;
 }
@@ -90,23 +174,31 @@ a:hover {
 	text-decoration-color: currentColor;
 }
 :focus-visible {
-	outline: 2px solid var(--slate);
+	outline: 2px solid var(--accent);
 	outline-offset: 2px;
 	border-radius: 2px;
 }
 
 h1,
-h2 {
+h2,
+h3 {
+	font-family: var(--cond);
 	font-weight: 600;
-	line-height: 1.2;
-	letter-spacing: -0.005em;
 	margin: 0;
+	text-wrap: balance;
 }
 h1 {
-	font-size: var(--step-2);
+	font-size: clamp(1.75rem, 4vw, 2.5rem);
+	line-height: 1.1;
+	letter-spacing: -0.01em;
 }
 h2 {
-	font-size: var(--step-1);
+	font-size: 1.5rem;
+	line-height: 1.15;
+}
+h3 {
+	font-size: 1.0625rem;
+	line-height: 1.25;
 }
 
 p {
@@ -114,13 +206,24 @@ p {
 }
 
 code,
-pre {
+pre,
+kbd {
 	font-family: var(--mono);
-	font-size: 0.85em;
+	font-size: 0.875em;
 }
 pre {
 	margin: 0;
 	overflow-x: auto;
+}
+/* A block of commands or output: the dark box of an address to copy. */
+pre:not(.bare) {
+	background: var(--code-bg);
+	color: var(--code-ink);
+	border-radius: 8px;
+	padding: 0.75rem 0.9rem;
+	font-size: var(--tiny);
+	line-height: 1.55;
+	margin: 0.75rem 0;
 }
 
 .app {
@@ -130,7 +233,8 @@ pre {
 /* SvelteKit's route announcer, read out to screen readers on navigation.
    Its own inline style may be refused by the page's CSP; this keeps it off
    screen either way. */
-#svelte-announcer {
+#svelte-announcer,
+.visually-hidden {
 	position: absolute;
 	left: 0;
 	top: 0;
@@ -141,45 +245,642 @@ pre {
 	white-space: nowrap;
 }
 
-/* The page: one left-aligned column on a measure. */
-.page {
-	max-width: calc(var(--measure) + 2 * var(--gutter));
+/* The page's one column. */
+.wrap {
+	max-width: 1080px;
 	margin: 0 auto;
-	padding: 0 var(--gutter);
-	min-height: 100vh;
-	display: flex;
-	flex-direction: column;
-}
-.page > main {
-	flex: 1;
+	padding-left: max(var(--gutter), env(safe-area-inset-left, 0px));
+	padding-right: max(var(--gutter), env(safe-area-inset-right, 0px));
 }
 
-/* A table too wide for the measure: as wide as the screen allows, up to
-   76rem, centred on the column. Narrower screens scroll it sideways. */
+/* Kept from the old layout: a table inside `.wide` is as wide as the column. */
 .wide {
-	--wide: min(calc(100vw - 2 * var(--gutter) - 1rem), 76rem);
-	width: max(100%, var(--wide));
-	margin-left: min(0px, calc((100% - var(--wide)) / 2));
+	width: 100%;
 }
 
 .flow > * + * {
-	margin-top: 1.25rem;
+	margin-top: 1rem;
+}
+article > section {
+	margin-top: 2rem;
+}
+article > section.card {
+	margin-top: 16px;
+}
+section > h2 {
+	margin-bottom: 0.25rem;
 }
 
+/* Words. A caption is one short line; prose is kept to a readable measure. */
+.sub,
+.lede {
+	color: var(--ink-2);
+	font-size: 1.125rem;
+	max-width: 36em;
+	margin-top: 0.75rem;
+}
 .prose {
-	color: var(--ink-soft);
+	color: var(--ink-2);
+	max-width: 44em;
+}
+.context,
+.note {
+	color: var(--ink-2);
+	font-size: var(--small);
+	max-width: 52em;
+	margin: 0.25rem 0 0.75rem;
+}
+.note {
+	color: var(--ink-3);
+	margin: 0.75rem 0 0;
+}
+.prose b,
+.context b {
+	font-weight: 600;
+	color: var(--ink);
+}
+.context code,
+.prose code,
+td code,
+th code {
+	overflow-wrap: anywhere;
+}
+.nowrap {
+	white-space: nowrap;
+}
+.back {
+	font-size: var(--small);
+	color: var(--ink-2);
+	margin: 0 0 0.5rem;
 }
 
 .num {
-	color: var(--slate);
 	font-variant-numeric: lining-nums tabular-nums;
 	white-space: nowrap;
 }
 
-@media (min-width: 40rem) {
-	:root {
-		--gutter: 2rem;
-		--step-0: 1.125rem;
+/* Actions. */
+.btn,
+button,
+.cta {
+	font-family: var(--sans);
+}
+.cta {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 10px;
+	margin-top: 1.5rem;
+}
+.btn,
+button:not(.copy, .tab, .range) {
+	display: inline-block;
+	font: 600 0.9375rem/1.3 var(--sans);
+	text-decoration: none;
+	padding: 0.65rem 1.1rem;
+	border-radius: 6px;
+	border: 1px solid var(--ink);
+	color: var(--ink);
+	background: transparent;
+	cursor: pointer;
+}
+.btn:hover,
+button:not(.copy, .tab, .range):hover {
+	background: var(--bar-soft);
+}
+.btn.primary,
+button.primary,
+button[type='submit'] {
+	background: var(--accent);
+	border-color: var(--accent);
+	color: var(--accent-ink);
+}
+.btn.primary:hover,
+button.primary:hover,
+button[type='submit']:hover {
+	background: var(--accent);
+	filter: brightness(1.08);
+}
+button:disabled {
+	opacity: 0.55;
+	cursor: default;
+}
+
+input:not([type='checkbox'], [type='radio'], [type='submit'], [type='button'], [type='hidden']),
+select,
+textarea {
+	font: inherit;
+	font-size: var(--small);
+	padding: 0.55rem 0.6rem;
+	color: var(--ink);
+	background: var(--surface);
+	border: 1px solid var(--ink-3);
+	border-radius: 6px;
+	min-width: 0;
+}
+label {
+	font-size: var(--tiny);
+	color: var(--ink-2);
+}
+
+/* A state, said in two words. */
+.pill {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	font: 600 var(--tiny) / 1.2 var(--sans);
+	color: var(--ok);
+	white-space: nowrap;
+}
+.pill::before {
+	content: '';
+	width: 8px;
+	height: 8px;
+	border-radius: 50%;
+	background: currentColor;
+}
+.pill.warn {
+	color: var(--warn);
+}
+.pill.off {
+	color: var(--ink-3);
+}
+
+/* A panel. */
+.card {
+	background: var(--surface);
+	border: 1px solid var(--line);
+	border-radius: var(--radius);
+	padding: 18px;
+	min-width: 0;
+}
+.card > h2,
+.card > h3,
+.card-head {
+	font: 600 1.0625rem/1.25 var(--cond);
+	margin: 0 0 12px;
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: space-between;
+	align-items: baseline;
+	gap: 4px 12px;
+}
+.card > h2 a,
+.card > h3 a,
+.card > h2 em,
+.card > h3 em,
+.card-head a {
+	font: 400 var(--tiny) var(--sans);
+	color: var(--ink-2);
+	font-style: normal;
+}
+.grid2 {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 16px;
+	margin-top: 16px;
+}
+.grid2 > .full {
+	grid-column: 1 / -1;
+}
+.stack {
+	display: grid;
+	gap: 16px;
+	margin-top: 16px;
+}
+.stack > * {
+	min-width: 0;
+}
+
+/* What a page cannot show, and why: one line. */
+.notice {
+	background: var(--surface);
+	border: 1px solid var(--line);
+	border-left: 3px solid var(--warn);
+	border-radius: 6px;
+	padding: 12px 14px;
+	color: var(--ink-2);
+	max-width: 52em;
+	margin-top: 16px;
+}
+p.stale-line {
+	color: var(--warn);
+	font-size: var(--small);
+	margin-top: 6px;
+}
+
+/* A page's head: one number, what it counts, when. */
+.pagehead {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: end;
+	justify-content: space-between;
+	gap: 16px;
+	padding-block: 32px 16px;
+}
+.pagehead > div:first-child {
+	min-width: 0;
+}
+.count {
+	font: 600 clamp(3.5rem, 9vw, 5.75rem) / 0.95 var(--cond);
+	font-variant-numeric: lining-nums tabular-nums;
+	letter-spacing: -0.01em;
+}
+.count.word {
+	font-size: clamp(2.25rem, 6vw, 3.25rem);
+	line-height: 1.05;
+}
+.count-label {
+	font: 500 1.25rem/1.3 var(--cond);
+	color: var(--ink-2);
+	margin-top: 4px;
+}
+.count-label .pill {
+	margin-left: 8px;
+	vertical-align: 2px;
+}
+.snap {
+	font-size: var(--tiny);
+	color: var(--ink-3);
+	margin-top: 6px;
+}
+.snap a {
+	color: var(--ink-2);
+}
+
+/* A section's pages, as pills. */
+.subnav {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+}
+.subnav a {
+	text-decoration: none;
+	font: 500 var(--small) / 1.3 var(--sans);
+	padding: 6px 12px;
+	border-radius: 999px;
+	border: 1px solid var(--line);
+	color: var(--ink-2);
+	background: var(--surface);
+}
+.subnav a:hover {
+	border-color: var(--ink-3);
+	color: var(--ink);
+}
+.subnav a[aria-current='page'] {
+	background: var(--ink);
+	color: var(--bg);
+	border-color: var(--ink);
+}
+.subnav a.act {
+	border-color: var(--accent-text);
+	color: var(--accent-text);
+}
+.subnav a.act[aria-current='page'] {
+	background: var(--accent);
+	border-color: var(--accent);
+	color: var(--accent-ink);
+}
+
+/* A strip of headline figures. */
+.kpis {
+	display: grid;
+	grid-template-columns: repeat(4, minmax(0, 1fr));
+	border: 1px solid var(--line);
+	border-radius: var(--radius);
+	background: var(--surface);
+	margin: 0;
+}
+.kpis > div {
+	padding: 14px 16px;
+	border-right: 1px solid var(--line);
+	min-width: 0;
+}
+.kpis > div:last-child {
+	border-right: 0;
+}
+.kpis dd,
+.kpis b {
+	display: block;
+	margin: 0;
+	font: 600 1.75rem/1.1 var(--cond);
+	font-variant-numeric: lining-nums tabular-nums;
+	overflow-wrap: anywhere;
+}
+.kpis dt,
+.kpis span {
+	font-size: var(--tiny);
+	color: var(--ink-2);
+}
+.kpis.three {
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+/* An address or a command to copy. */
+.ep {
+	background: var(--code-bg);
+	color: var(--code-ink);
+	border-radius: 8px;
+	padding: 10px 12px;
+	min-width: 0;
+}
+.ep-top {
+	display: flex;
+	justify-content: space-between;
+	align-items: center;
+	gap: 8px;
+	font: 500 0.75rem/1.4 var(--sans);
+	margin-bottom: 4px;
+	min-height: 1.5rem;
+}
+.ep-top > span {
+	opacity: 0.78;
+}
+.ep pre {
+	margin: 0;
+	padding: 0;
+	background: none;
+	border-radius: 0;
+	font: var(--tiny) / 1.55 var(--mono);
+	overflow-x: auto;
+	white-space: pre;
+}
+.ep pre.wrapped {
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+.copy {
+	font: 500 0.75rem/1.4 var(--sans);
+	background: transparent;
+	color: var(--code-ink);
+	border: 1px solid currentColor;
+	border-radius: 4px;
+	padding: 2px 8px;
+	cursor: pointer;
+}
+.copy:hover {
+	background: rgb(255 255 255 / 0.12);
+}
+.ep :focus-visible {
+	outline-color: var(--code-ink);
+}
+
+/* Tables: every count on the site is one. */
+.fit,
+.scroll {
+	overflow-x: auto;
+}
+table {
+	width: 100%;
+	border-collapse: collapse;
+	font-variant-numeric: lining-nums tabular-nums;
+	font-size: var(--small);
+}
+th,
+td {
+	padding: 0.45rem 0.9rem 0.45rem 0;
+	text-align: left;
+	vertical-align: baseline;
+	font-weight: 400;
+	border-bottom: 1px solid var(--line);
+}
+th:last-child,
+td:last-child {
+	padding-right: 0;
+}
+thead th,
+thead td {
+	font-size: 0.75rem;
+	color: var(--ink-3);
+	padding-top: 0;
+	vertical-align: bottom;
+}
+tbody th {
+	color: var(--ink);
+}
+td {
+	color: var(--ink-2);
+}
+tbody:last-child > tr:last-child > *,
+tfoot > tr:last-child > * {
+	border-bottom: 0;
+}
+caption {
+	text-align: left;
+	font: 600 1.0625rem/1.25 var(--cond);
+	padding: 0 0 8px;
+}
+th.num,
+td.num,
+th.n,
+td.n {
+	text-align: right;
+	white-space: nowrap;
+}
+td.num,
+td.n {
+	color: var(--ink);
+	font-weight: 500;
+}
+th.share,
+td.share {
+	text-align: right;
+	white-space: nowrap;
+	width: 4.25rem;
+	color: var(--ink-2);
+}
+thead th.share {
+	color: var(--ink-3);
+}
+/* A share drawn: the row's bar. The gateway writes these rows too. */
+.bar {
+	width: 30%;
+	vertical-align: middle;
+}
+.bar svg {
+	display: block;
+	overflow: visible;
+	height: 8px;
+}
+.bar .track {
+	fill: var(--bar-soft);
+	y: 0;
+	height: 8px;
+	rx: 4px;
+}
+.bar .fill {
+	fill: var(--bar);
+	height: 8px;
+	rx: 4px;
+}
+tfoot .bar .fill,
+.quiet .bar .fill {
+	fill: var(--ink-3);
+}
+tfoot th,
+tfoot td,
+tfoot td.num {
+	color: var(--ink-2);
+	font-weight: 400;
+}
+/* A sorted list counts its rows. */
+.ranked tbody {
+	counter-reset: rank;
+}
+.ranked tbody tr {
+	counter-increment: rank;
+}
+.ranked tbody th[scope='row']::before {
+	content: counter(rank);
+	display: inline-block;
+	width: 1.75rem;
+	color: var(--ink-3);
+	font-size: 0.75rem;
+}
+.cc {
+	font-size: 0.75rem;
+	color: var(--ink-3);
+	margin-left: 0.25rem;
+}
+/* A table of a thing's fields: name, value. */
+.fields th[scope='row'],
+.plain tbody th[scope='row'] {
+	color: var(--ink-2);
+	width: 38%;
+}
+.fields td,
+.plain td {
+	color: var(--ink);
+	overflow-wrap: anywhere;
+}
+.mono,
+.addr {
+	font-family: var(--mono);
+	font-size: var(--tiny);
+	overflow-wrap: anywhere;
+}
+.faint {
+	color: var(--ink-3);
+	font-size: var(--tiny);
+}
+
+/* A note's marker on a label, and the notes, folded away under the table. */
+.mark {
+	font-size: 0.7em;
+	vertical-align: super;
+	line-height: 0;
+	margin-left: 0.15em;
+	color: var(--ink-3);
+	text-decoration: none;
+}
+details {
+	font-size: var(--small);
+	color: var(--ink-2);
+}
+details > summary {
+	cursor: pointer;
+	width: fit-content;
+	color: var(--ink-2);
+	padding-block: 2px;
+}
+details > summary:hover {
+	color: var(--ink);
+}
+details.more {
+	margin-top: 12px;
+}
+details.more > :not(summary) {
+	margin-top: 8px;
+}
+.notes {
+	margin: 8px 0 0;
+	padding-left: 1.25rem;
+	font-size: var(--tiny);
+	line-height: 1.5;
+	color: var(--ink-2);
+	max-width: 56em;
+}
+.notes li + li {
+	margin-top: 0.25rem;
+}
+.notes li:target {
+	color: var(--ink);
+}
+.notes .label {
+	color: var(--ink);
+}
+/* What the node was asked, for a reader who wants the command. */
+.asked {
+	margin-top: 2rem;
+	color: var(--ink-3);
+}
+.asked p {
+	max-width: 52em;
+	margin-top: 0.5rem;
+}
+
+dl {
+	margin: 0;
+}
+
+/* A term and what it means, in a column of short entries. */
+.terms dt {
+	font-weight: 600;
+	color: var(--ink);
+	margin-top: 0.75rem;
+}
+.terms dd {
+	margin: 0.15rem 0 0;
+	font-size: var(--small);
+	color: var(--ink-2);
+	max-width: 44em;
+}
+
+progress {
+	width: 100%;
+	height: 0.5rem;
+	accent-color: var(--accent);
+}
+
+@media (max-width: 760px) {
+	.grid2 {
+		grid-template-columns: minmax(0, 1fr);
+	}
+	.kpis,
+	.kpis.three {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+	.kpis > div:nth-child(2n) {
+		border-right: 0;
+	}
+	.kpis > div:nth-child(-n + 2) {
+		border-bottom: 1px solid var(--line);
+	}
+	.kpis.three > div:last-child {
+		grid-column: 1 / -1;
+	}
+	.pagehead {
+		padding-block: 24px 12px;
+	}
+	.card {
+		padding: 14px;
+	}
+}
+@media (max-width: 30rem) {
+	.bar {
+		width: 22%;
+	}
+	/* A country's code gives its room to the name. */
+	.cc {
+		display: none;
+	}
+}
+
+@media (forced-colors: active) {
+	.bar .fill {
+		fill: CanvasText;
+	}
+	.pill::before {
+		background: CanvasText;
 	}
 }
 
@@ -190,4 +891,15 @@ pre {
 		animation-duration: 0.01ms !important;
 		transition-duration: 0.01ms !important;
 	}
+}
+
+/* Short points, where a page has to explain. */
+.points {
+	margin: 0;
+	padding-left: 1.1rem;
+	color: var(--ink-2);
+	max-width: 48em;
+}
+.points li + li {
+	margin-top: 0.4rem;
 }

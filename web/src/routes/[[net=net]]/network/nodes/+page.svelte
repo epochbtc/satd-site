@@ -106,43 +106,41 @@
 	/>
 </svelte:head>
 
-<article class="flow" data-nl={t('nl_state')}>
-	<SurveyNav {net} current="nodes" />
-	<h1>Nodes on the {name} network</h1>
-	<p class="context">
-		The latest hourly snapshot, one row per node. A clearnet node is listed by an ID, never its
-		address (<a href="{prefix}/network/method#published">why</a>).
-	</p>
+<article data-nl={t('nl_state')}>
+	<header class="pagehead">
+		<div>
+			<h1>Nodes</h1>
+			<p class="snap">
+				One row per node in the latest hourly snapshot, by ID, never by address
+				(<a href="{prefix}/network/method#published">why</a>).
+			</p>
+		</div>
+		<SurveyNav {net} current="nodes" />
+	</header>
 
-	<p class="if-none context">
-		This site does not keep the crawl’s hourly snapshots for {name}, so it has no nodes to list.
-	</p>
-	<p class="if-loading context">Asking for the list.</p>
-	<p class="if-failed context">The list could not be had just now. Reload the page to ask again.</p>
-	<p class="if-empty context">
-		No snapshot is kept yet. The first is taken within the hour the site starts keeping them.
-	</p>
+	<p class="notice if-none">No hourly snapshot is kept for {name}, so there are no nodes to list.</p>
+	<p class="notice if-loading">Loading the list.</p>
+	<p class="notice if-failed">The list did not load. Reload the page to try again.</p>
+	<p class="notice if-empty">No snapshot is kept yet. The first is taken within the hour.</p>
 
 	<div class="if-list">
-		<table class="summary">
-			<tbody>
-				<tr><th scope="row">Snapshot</th><td class="num">{t('nl_when')}</td></tr>
-				<tr><th scope="row">Nodes in it</th><td class="num">{t('nl_total')}</td></tr>
-				<tr><th scope="row">Matching</th><td class="num">{t('nl_matched')}</td></tr>
-			</tbody>
-		</table>
+		<dl class="kpis three">
+			<div><dd>{t('nl_matched')}</dd><dt>matching nodes</dt></div>
+			<div><dd>{t('nl_total')}</dd><dt>nodes in the snapshot</dt></div>
+			<div><dd class="when">{t('nl_when')}</dd><dt>snapshot taken</dt></div>
+		</dl>
 
-		<form method="get" action={listPath(net)} class="filters" aria-label="Filter the nodes">
+		<form method="get" action={listPath(net)} class="filters card" aria-label="Filter the nodes">
 			<div class="fields">{@html slot('node_filters', filters)}</div>
 			<div class="actions">
-				<button type="submit">Show</button>
-				<a href={listPath(net)}>Clear</a>
+				<button type="submit">Show nodes</button>
+				<a href={listPath(net)}>Clear filters</a>
 			</div>
 		</form>
 
-		<p class="if-nomatch context">No node in the snapshot matches these filters.</p>
+		<p class="notice if-nomatch">No node in the snapshot matches these filters.</p>
 
-		<div class="if-ready">
+		<div class="card if-ready list">
 			<div class="fit wide">
 				<table class="nodes" aria-label="Nodes">
 					<thead>
@@ -150,12 +148,7 @@
 							{#each COLUMNS as [k, label] (k)}
 								{@const note = noteOf(k)}
 								<th scope="col" class={NUMERIC.has(k) ? 'num' : undefined} aria-describedby={note ? noteId(k) : undefined}
-									>{#if note}<span title={note}>{label}</span><a
-											class="mark"
-											href="#{noteId(k)}"
-											aria-hidden="true"
-											tabindex="-1">{mark(k)}</a
-										>{:else}{label}{/if}</th
+									>{#if note}<span title={note}>{label}</span><span class="mark" aria-hidden="true">{mark(k)}</span>{:else}{label}{/if}</th
 								>
 							{/each}
 						</tr>
@@ -164,29 +157,26 @@
 				</table>
 			</div>
 			<nav class="pager" aria-label="Pages">{@html slot('node_pager', pager)}</nav>
-			<ol class="notes">
-				{#each NOTES as n (n.key)}
-					<li id={noteId(n.key)} value={mark(n.key)}>
-						<span class="label">{n.label}:</span>
-						{n.note}
-					</li>
-				{/each}
-			</ol>
+			<details class="more">
+				<summary>What the columns mean</summary>
+				<ol class="notes">
+					{#each NOTES as n (n.key)}
+						<li id={noteId(n.key)} value={mark(n.key)}>
+							<span class="label">{n.label}:</span>
+							{n.note}
+						</li>
+					{/each}
+				</ol>
+			</details>
 		</div>
-		<p class="context">
-			The same list as JSON, with the same filters: <a href={json} rel="external"><code>{json}</code></a>.
+		<p class="note">
+			This list as JSON: <a href={json} rel="external"><code>{json}</code></a>
 		</p>
 	</div>
 </article>
 
 <style>
-	.context {
-		font-size: var(--step--1);
-		color: var(--ink-soft);
-		margin: 0.5rem 0 1rem;
-	}
-	/* A long path breaks rather than pushing the page sideways on a phone. */
-	.context code {
+	.note code {
 		overflow-wrap: anywhere;
 	}
 	[data-nl='none'] .if-list,
@@ -201,44 +191,17 @@
 	[data-nl]:not([data-nl='ready']) .if-ready {
 		display: none;
 	}
-	.fit {
-		overflow-x: auto;
+	.kpis .when {
+		font-size: 1.25rem;
+		line-height: 1.4;
 	}
-	table {
-		border-collapse: collapse;
-		font-variant-numeric: lining-nums tabular-nums;
-	}
-	table :global(th),
-	table :global(td) {
-		padding: 0.45rem 1rem 0.45rem 0;
-		text-align: left;
-		vertical-align: baseline;
-		font-weight: 400;
-		border-bottom: 1px solid var(--line);
+	.list {
+		margin-top: 16px;
 	}
 	thead th {
-		font-size: var(--step--1);
-		color: var(--ink-faint);
-		padding-top: 0;
 		white-space: nowrap;
-	}
-	table :global(.num) {
-		text-align: right;
-		color: var(--slate);
-		white-space: nowrap;
-	}
-	thead .num {
-		color: var(--ink-faint);
-	}
-	.summary {
-		margin-bottom: 1.5rem;
-	}
-	.nodes {
-		width: 100%;
-		font-size: var(--step--1);
 	}
 	.nodes :global(td) {
-		color: var(--ink-soft);
 		white-space: nowrap;
 	}
 	/* An ID is long: shown cut, whole in the link and when copied. */
@@ -249,81 +212,37 @@
 		text-overflow: ellipsis;
 		white-space: nowrap;
 		vertical-align: bottom;
-		font-family: var(--mono, ui-monospace, monospace);
+		font-family: var(--mono);
 		font-size: 0.95em;
+		color: var(--ink);
 	}
 	.filters {
-		margin: 0 0 1.5rem;
-		padding: 1rem 0;
-		border-top: 1px solid var(--line);
-		border-bottom: 1px solid var(--line);
+		margin-top: 16px;
 	}
 	.fields {
 		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
-		gap: 0.75rem 1rem;
+		grid-template-columns: repeat(auto-fill, minmax(10.5rem, 1fr));
+		gap: 12px 16px;
 	}
 	.fields :global(.field) {
 		display: flex;
 		flex-direction: column;
-		gap: 0.25rem;
-	}
-	.fields :global(label) {
-		font-size: var(--step--1);
-		color: var(--ink-faint);
-	}
-	.fields :global(select),
-	.fields :global(input) {
-		font: inherit;
-		font-size: var(--step--1);
-		padding: 0.3rem 0.4rem;
-		color: var(--ink);
-		background: var(--paper, transparent);
-		border: 1px solid var(--line);
-		border-radius: 2px;
-		min-width: 0;
+		gap: 4px;
 	}
 	.actions {
 		display: flex;
 		align-items: center;
-		gap: 1rem;
-		margin-top: 1rem;
-		font-size: var(--step--1);
-	}
-	button {
-		font: inherit;
-		padding: 0.35rem 1rem;
-		color: var(--paper, #fff);
-		background: var(--slate);
-		border: 0;
-		border-radius: 2px;
-		cursor: pointer;
+		gap: 16px;
+		margin-top: 16px;
+		font-size: var(--small);
 	}
 	.pager {
 		display: flex;
 		gap: 1.5rem;
 		align-items: baseline;
-		margin-top: 1rem;
-		font-size: var(--step--1);
-		color: var(--ink-soft);
-	}
-	.mark {
-		font-size: 0.7em;
-		vertical-align: super;
-		line-height: 0;
-		margin-left: 0.15em;
-		color: var(--ink-faint);
-		text-decoration: none;
-	}
-	.notes {
-		margin: 0.75rem 0 0;
-		padding-left: 1.25rem;
-		font-size: var(--step--1);
-		line-height: 1.5;
-		color: var(--ink-faint);
-	}
-	.notes .label {
-		color: var(--ink-soft);
+		margin-top: 12px;
+		font-size: var(--small);
+		color: var(--ink-2);
 	}
 	/* On a phone the services, transport and AS give up their columns; each
 	   node's page has them all. */

@@ -31,318 +31,223 @@
 </svelte:head>
 
 <article
-	class="flow"
 	data-nap={t('nap_state')}
 	data-nap-fresh={t('nap_fresh')}
 	data-peers={t('nap_peers_state')}
 >
-	<NapNav {net} current="" />
-	<h1>Node attestations on {name}</h1>
-	<p class="context">
-		Statements that coin holders signed with the keys of their coins, each weighted by the coin
-		behind it. Nothing is locked or spent, and no node acts on them: they are a measurement, and
-		they count only while the coin stays unspent.
+	<header class="pagehead">
+		<div aria-live="polite">
+			<h1 class="visually-hidden">Node attestations on {name}</h1>
+			<div class="if-counted">
+				<p class="count">{t('nap_counting')}</p>
+				<p class="count-label">
+					attestations count at block <span class="num">{t('nap_height')}</span>
+					<span class="pill if-live">Live</span><span class="pill warn if-stale">Not updating</span>
+				</p>
+				<p class="snap">
+					<span class="net">{name}</span>, <span class="nowrap">{t('nap_fetched')}</span>. One per coin
+					and key. The node holds {t('nap_held')}, superseded ones included, and {t('nap_invalid')}
+					with a bad signature.
+				</p>
+			</div>
+			<div class="if-none">
+				<p class="count word">No answer yet</p>
+				<p class="count-label">The report appears once the node answers.</p>
+			</div>
+			<div class="if-unsupported">
+				<p class="count word">No report here</p>
+				<p class="count-label">This node makes no attestation report.</p>
+			</div>
+			<div class="if-off">
+				<p class="count word">Not collecting</p>
+				<p class="count-label">
+					This node does not collect attestations (<code>-napaggregator=1</code> turns it on).
+				</p>
+			</div>
+		</div>
+		<NapNav {net} current="" />
+	</header>
+
+	<p class="lead">
+		Coin holders sign statements with the keys of their coins. Each counts by the coin behind it, while
+		the coin stays unspent. Nothing is locked or spent.
 	</p>
 
-	<div class="state" aria-live="polite">
-		<p class="if-none">This node has not answered yet. Its report appears here once it does.</p>
-		<p class="if-unsupported">
-			This node has no attestation report: it is not a satd node, or one too old to make one.
-		</p>
-		<p class="if-off">
-			This node does not collect attestations, so it has no report to show. A satd node collects
-			them with <code>-napaggregator=1</code>.
-		</p>
-		<p class="if-stale">The node did not answer the last request for its report.</p>
-
-		<div class="if-counted headline">
-			<p class="total">
-				<span class="num">{t('nap_counting')}</span> attestations count at block
-				<span class="num">{t('nap_height')}</span>
-			</p>
-			<p class="when">
-				One per coin and key. The node holds {t('nap_held')}, superseded ones it keeps for a reorg
-				included, and {t('nap_invalid')} whose signature fails. As of
-				<span class="nowrap">{t('nap_fetched')}</span>.
-			</p>
-		</div>
-	</div>
-
-	<section class="if-empty" aria-labelledby="empty">
+	<section class="card if-empty" aria-labelledby="empty">
 		<h2 id="empty">Nothing to count yet</h2>
-		<div class="prose flow">
-			<p>
-				No coin holder’s statement counts on this node at block {t('nap_height')}. That is not an
-				error. Attesting is opt-in: a holder signs a statement with the key of a coin and hands it to
-				a node of their own, which publishes it to any peer that asks. This node asks the publishers
-				it can reach, keeps what verifies, and reports on it here.
-			</p>
-			<p>
-				So the report stays empty until someone publishes, and until this node has reached them. An
-				attestation also needs a coin that has been still long enough, and stops counting when the
-				coin is spent or its anchor is more than about six months old.
-			</p>
-			<p><a href="{prefix}/nap/attest">How to attest</a>.</p>
-		</div>
+		<p class="context">
+			No statement counts on this node at block {t('nap_height')}. Attesting is opt-in: a holder signs
+			with a coin’s key and publishes from a node of their own, and this node collects from the
+			publishers it can reach.
+		</p>
+		<a class="btn primary" href="{prefix}/nap/attest">Attest with your coin</a>
 	</section>
 
 	<section class="if-ready" aria-labelledby="keys">
 		<h2 id="keys">By key</h2>
 		<p class="context">
-			Heaviest first: {t('nap_shown')} of {t('nap_keys')} keys. A key’s weight is the value of the coins
-			stating a value for it; each value’s share is of that weight. The UTXO set holds
-			{t('nap_utxo')} BTC, lost coins included, and coverage is the key’s share of it. Each key’s page
-			breaks its values down.
+			Heaviest first: {t('nap_shown')} of {t('nap_keys')} keys. Coverage is the key’s share of the
+			{t('nap_utxo')} BTC in the UTXO set.
 		</p>
 		<div class="keys">{@html slot('nap_key_rows', rows)}</div>
 	</section>
 
-	<section class="if-answered" aria-labelledby="reading">
-		<h2 id="reading">Reading it</h2>
-		<dl class="prose">
-			<dt>Coins, not holders</dt>
-			<dd>
-				A coin is one outpoint. One holder can sign with many coins, and many holders can share a
-				custodian’s coin. Nothing here says who holds a coin, and nothing caps a large one: splitting
-				a coin would defeat a cap.
-			</dd>
-			<dt>Those who took part</dt>
-			<dd>
-				Coins that signed nothing are in no share. A value with most of a key’s weight may still
-				cover a small part of the UTXO set.
-			</dd>
-			<dt>As signed</dt>
-			<dd>
-				Keys and values are shown exactly as signed, with no grouping of spellings. There is no
-				namespace: anyone can sign any key.
-			</dd>
-		</dl>
-	</section>
+	<div class="grid2">
+		<section class="card" aria-labelledby="peers">
+			<h2 id="peers">
+				Nodes serving attestations
+				<a class="if-peers-ready" href="{prefix}/network/nodes?services=nap">List them</a>
+			</h2>
+			<p class="context if-peers-none">Needs the census’s hourly snapshots, which are not kept for {name}.</p>
+			<div class="if-peers-ready">
+				<p class="big">{t('nap_peers')}</p>
+				<p class="context">
+					of {t('nap_peers_total')} reachable nodes ({t('nap_peers_pct')}) advertise the NAP service
+					flag, as of <span class="nowrap">{t('nap_peers_when')}</span>.
+				</p>
+			</div>
+		</section>
 
-	<section aria-labelledby="peers">
-		<h2 id="peers">Nodes serving attestations</h2>
-		<p class="if-peers-none context">
-			Counting them needs the crawl’s hourly snapshots, which this site does not keep for {name}.
-		</p>
-		<p class="if-peers-ready">
-			<span class="num">{t('nap_peers')}</span> of the {t('nap_peers_total')} reachable nodes in
-			the latest snapshot ({t('nap_peers_pct')}) advertise the NAP service flag, as of
-			<span class="nowrap">{t('nap_peers_when')}</span>: <a href="{prefix}/network/nodes?services=nap"
-				>the list</a
-			>. These are the publishers an aggregator can collect from.
-		</p>
-	</section>
+		<section class="card" aria-labelledby="what">
+			<h2 id="what">What NAP is</h2>
+			<p class="context">
+				The Node Attestation Protocol: a holder publishes a signed key and value (a view on a soft
+				fork, on mempool policy, anything) and proves control of a coin by signing with its key. An
+				empty value withdraws. An attestation names its coin, so it is public by design.
+			</p>
+			<p class="context">
+				<a href="https://epochbtc.github.io/satd/nap.html">Operator Manual</a>,
+				<a href="https://github.com/epochbtc/satd/blob/master/docs/nap/protocol.md">protocol</a>,
+				<a href="{prefix}/nap/attest">how to attest</a>.
+			</p>
+		</section>
 
-	<section aria-labelledby="what">
-		<h2 id="what">What NAP is</h2>
-		<div class="prose flow">
-			<p>
-				The Node Attestation Protocol lets a holder publish a signed statement as a key and a value:
-				a view on a soft fork’s activation method, on mempool policy, or anything else. The holder
-				proves control of a coin by signing with the key or script that locks it, and the statement
-				weighs what the coin holds. An empty value withdraws an earlier one.
-			</p>
-			<p>
-				It measures statements authorised by the scripts controlling the coins that took part. It
-				does not establish who owns those coins, and says nothing about holders who did not take
-				part. An attestation names its coin, so it is public by design.
-			</p>
-			<p>
-				Read the <a href="https://epochbtc.github.io/satd/nap.html">Operator Manual’s chapter</a> or
-				the <a href="https://github.com/epochbtc/satd/blob/master/docs/nap/protocol.md">protocol</a>;
-				<a href="{prefix}/nap/attest">attest with a coin of your own</a>.
-			</p>
-		</div>
-	</section>
+		<section class="card full if-answered" aria-labelledby="reading">
+			<h2 id="reading">Reading it</h2>
+			<dl class="terms three">
+				<div>
+					<dt>Coins, not holders</dt>
+					<dd>
+						One holder can sign with many coins, and many can share a custodian’s coin. Nothing says
+						who holds a coin, and nothing caps a large one.
+					</dd>
+				</div>
+				<div>
+					<dt>Only those who took part</dt>
+					<dd>
+						Coins that signed nothing are in no share. Most of a key’s weight may still be a small
+						part of the UTXO set.
+					</dd>
+				</div>
+				<div>
+					<dt>As signed</dt>
+					<dd>Keys and values are shown exactly as signed. There is no namespace: anyone can sign any key.</dd>
+				</div>
+			</dl>
+		</section>
+	</div>
 
 	<details class="asked">
 		<summary>What the node was asked</summary>
 		<pre><code>{cli} getnapreport</code></pre>
 		<p>
-			Asked on each new block, and once a minute in between while collection changes the set; the
-			last answer is served to everyone. A satd node of your own with
-			<code>-napaggregator=1</code> answers the same about what it has collected. The count of nodes
-			serving attestations is from the service flags in the crawl’s hourly snapshot
-			(<code>{cli} dumpcrawlsnapshot</code>).
-		</p>
-		<p>
-			The same as JSON: <a href="/api/v1/{net}/nap" rel="external"><code>/api/v1/{net}/nap</code></a>.
+			Asked on each new block. A satd node of your own with <code>-napaggregator=1</code> answers the
+			same. As JSON: <a href="/api/v1/{net}/nap" rel="external"><code>/api/v1/{net}/nap</code></a>.
 		</p>
 	</details>
 </article>
 
 <style>
-	.state p {
-		margin: 0;
+	.net {
+		text-transform: capitalize;
 	}
-	.state > p {
-		font-size: var(--step-1);
-		line-height: 1.35;
+	.lead {
+		color: var(--ink-2);
+		max-width: 44em;
+		margin-bottom: 16px;
 	}
-	.headline .total {
-		font-size: var(--step-2);
-		line-height: 1.2;
-		letter-spacing: -0.01em;
-	}
-	.headline .total .num:first-child {
-		color: var(--copper);
-		font-weight: 700;
-	}
-	.headline .when {
-		margin-top: 0.5rem;
-		font-size: var(--step--1);
-		color: var(--ink-soft);
-	}
-	.nowrap {
-		white-space: nowrap;
-	}
-	.if-stale {
-		color: var(--warn);
-		margin-bottom: 0.75rem;
-	}
-
-	/* The gateway sets data-nap; every sentence is in the page and these
-	   show the one that is true. */
-	[data-nap] :is(.if-none, .if-unsupported, .if-off, .if-counted, .if-empty, .if-ready, .if-answered),
-	[data-nap] .if-stale {
+	/* The gateway sets data-nap; every variant is in the page and these show
+	   the one that is true. */
+	[data-nap] :is(.if-none, .if-unsupported, .if-off, .if-counted, .if-empty, .if-ready, .if-answered) {
 		display: none;
 	}
 	[data-nap='none'] .if-none,
 	[data-nap='unsupported'] .if-unsupported,
 	[data-nap='off'] .if-off,
 	[data-nap='empty'] :is(.if-counted, .if-empty, .if-answered),
-	[data-nap='ready'] :is(.if-counted, .if-ready, .if-answered),
-	[data-nap-fresh='stale']:not([data-nap='none']) .if-stale {
+	[data-nap='ready'] :is(.if-counted, .if-ready, .if-answered) {
 		display: block;
 	}
-	[data-nap-fresh='stale'] .headline .num {
-		color: var(--ink-faint);
+	[data-nap-fresh='stale'] .if-live,
+	[data-nap-fresh]:not([data-nap-fresh='stale']) .if-stale {
+		display: none;
+	}
+	[data-nap-fresh='stale'] .count {
+		color: var(--ink-3);
 	}
 	[data-peers]:not([data-peers='none']) .if-peers-none,
 	[data-peers]:not([data-peers='ready']) .if-peers-ready {
 		display: none;
 	}
-
-	section {
-		margin-top: 3rem;
+	.if-empty .btn {
+		margin-top: 4px;
 	}
-	h2 {
-		margin-bottom: 0.5rem;
+	.big {
+		font: 600 2.75rem/1 var(--cond);
+		font-variant-numeric: lining-nums tabular-nums;
 	}
-	.context {
-		font-size: var(--step--1);
-		color: var(--ink-soft);
-		margin-bottom: 1rem;
+	.terms.three {
+		display: grid;
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+		gap: 8px 24px;
 	}
-	dl {
-		margin: 0;
-	}
-	dt {
-		font-weight: 600;
-		color: var(--ink);
-		margin-top: 1rem;
-	}
-	dd {
-		margin: 0.25rem 0 0;
+	.terms.three dt {
+		margin-top: 0;
 	}
 
+	/* The keys, written by the gateway: each a card. */
+	.keys {
+		display: grid;
+		gap: 16px;
+	}
 	.keys :global(.key) {
-		margin-top: 2rem;
+		background: var(--surface);
+		border: 1px solid var(--line);
+		border-radius: var(--radius);
+		padding: 18px;
+		min-width: 0;
 	}
 	.keys :global(h3) {
-		font-size: var(--step-0);
-		font-weight: 600;
-		margin: 0;
 		overflow-wrap: anywhere;
 	}
 	.keys :global(.sum),
 	.keys :global(.more) {
-		font-size: var(--step--1);
-		color: var(--ink-soft);
-		margin: 0.25rem 0 0.5rem;
+		font-size: var(--small);
+		color: var(--ink-2);
+		margin: 4px 0 10px;
 	}
-	.keys > :global(.more) {
-		margin-top: 2rem;
+	.keys :global(.more:last-child) {
+		margin-bottom: 0;
 	}
 	.keys :global(table) {
-		width: 100%;
-		border-collapse: collapse;
-		font-variant-numeric: lining-nums tabular-nums;
 		table-layout: fixed;
 	}
-	.keys :global(th),
-	.keys :global(td) {
-		padding: 0.45rem 0;
-		text-align: left;
-		vertical-align: baseline;
-		border-bottom: 1px solid var(--line);
-		font-weight: 400;
-	}
-	.keys :global(thead th) {
-		font-size: var(--step--1);
-		color: var(--ink-faint);
-		padding-top: 0;
-	}
 	.keys :global(th[scope='row']) {
-		padding-right: 0.75rem;
 		overflow-wrap: anywhere;
 	}
 	.keys :global(th[scope='col']:first-child) {
 		width: 35%;
 	}
-	.keys :global(.num) {
-		text-align: right;
-		color: var(--slate);
-		white-space: nowrap;
-		padding-right: 0.75rem;
-	}
-	.keys :global(thead .num) {
-		color: var(--ink-faint);
-	}
-	.keys :global(.share) {
-		text-align: right;
-		font-size: var(--step--1);
-		color: var(--ink-soft);
-		white-space: nowrap;
-		width: 4.5rem;
-		padding-right: 1rem;
-	}
 	.keys :global(.bar) {
 		width: 22%;
-		vertical-align: middle;
 	}
-	.keys :global(.bar svg) {
-		display: block;
-		overflow: visible;
-	}
-	.keys :global(.track) {
-		fill: var(--line);
-	}
-	.keys :global(.fill) {
-		fill: var(--slate);
-	}
-
-	.asked {
-		margin-top: 3rem;
-		font-size: var(--step--1);
-		color: var(--ink-faint);
-	}
-	.asked summary {
-		cursor: pointer;
-		width: fit-content;
-	}
-	.asked p + p {
-		margin-top: 0.5rem;
-	}
-	.asked pre {
-		margin: 0.75rem 0;
-		padding: 0.75rem 1rem;
-		background: var(--panel);
-		border-left: 2px solid var(--line);
-		color: var(--ink);
-	}
-	.asked code {
-		overflow-wrap: anywhere;
+	@media (max-width: 760px) {
+		.terms.three {
+			grid-template-columns: minmax(0, 1fr);
+		}
+		.terms.three div + div {
+			margin-top: 8px;
+		}
 	}
 	/* On a phone the bar gives its room to the values. */
 	@media (max-width: 30rem) {

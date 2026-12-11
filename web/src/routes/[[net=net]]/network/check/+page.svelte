@@ -35,28 +35,26 @@
 </svelte:head>
 
 <article
-	class="flow"
 	data-offered={t('ck_offered')}
 	data-ck={t('ck_state')}
 	data-reason={t('ck_reason')}
 	data-record={t('ck_record')}
 	data-id={t('ck_has_id')}
 >
-	<SurveyNav {net} current="check" />
-	<h1>Is my node counted?</h1>
-	<p class="context">
-		Give your node’s address. The crawler dials it now and says what it saw. If you are browsing from
-		the address your node listens on, you also see its record in the crawl and its ID in the survey; for
-		any other address, an onion included, you see the dial only, so nobody can look up someone else’s
-		node.
-	</p>
+	<header class="pagehead">
+		<div>
+			<h1>Is my node counted?</h1>
+			<p class="snap">The crawler dials your node now and shows what it saw.</p>
+		</div>
+		<SurveyNav {net} current="check" />
+	</header>
 
-	<p class="if-not-offered context">This site does not offer the check for the {name} network.</p>
+	<p class="notice if-not-offered">This site does not offer the check for the {name} network.</p>
 
 	<!-- A plain form: nothing on the page changes as it is sent, since an
 	     update while the browser reads the form would rewrite the field. -->
-	<form class="if-offered" method="post" action="{prefix}/network/check">
-		<label for="address">Address</label>
+	<form class="if-offered card" method="post" action="{prefix}/network/check">
+		<label for="address">Your node’s address</label>
 		<div class="row">
 			<input
 				id="address"
@@ -71,15 +69,12 @@
 				placeholder="203.0.113.7:8333, or an .onion"
 				value={initialAddress}
 			/>
-			<button type="submit">Check</button>
+			<button type="submit">Check my node</button>
 		</div>
-		<p class="hint">
-			An IP address, with its port if it is not the network’s own, or an onion address. A check takes
-			up to a minute.
-		</p>
+		<p class="note">An IP address (with its port if not the default) or an onion. Takes up to a minute.</p>
 	</form>
 
-	<section class="if-refused" aria-labelledby="refused" aria-live="polite">
+	<section class="if-refused notice" aria-labelledby="refused" aria-live="polite">
 		<h2 id="refused">No check this time</h2>
 		<p class="r-invalid">
 			That is not an address the crawler can dial: give an IP address, <code>ip:port</code>, or an
@@ -110,9 +105,10 @@
 		<p class="r-unavailable">The node did not answer the check: try again later.</p>
 	</section>
 
-	<section class="if-answer" aria-labelledby="dial" aria-live="polite">
-		<h2 id="dial">What the dial saw</h2>
-		<table class="plain" aria-labelledby="dial">
+	<div class="stack if-answer" aria-live="polite">
+		<section class="card" aria-labelledby="dial">
+			<h2 id="dial">What the dial saw</h2>
+			<table class="plain" aria-labelledby="dial">
 			<tbody>
 				<tr><th scope="row">Address</th><td class="addr">{t('ck_address')}</td></tr>
 				<tr><th scope="row">Network</th><td>{t('ck_network')}</td></tr>
@@ -125,18 +121,16 @@
 				</tr>
 			</tbody>
 		</table>
-
-		<p class="if-no-record context">
-			This is not the address you are browsing from, or it is an onion, so only the dial is shown. The
-			crawl’s record of an address and its ID are shown only to a visitor on that address’s own IP.
-		</p>
-		<p class="if-missing context">
-			The crawl holds no record of your address yet: it learns addresses from other nodes, so a node it
-			has not been told of is not counted. A node that accepts inbound connections is usually learned
-			within hours.
-		</p>
-		<div class="if-record">
-			<h2 id="record">Your node in the survey</h2>
+			<p class="note if-no-record">
+				Not the address you are browsing from, or an onion: only the dial is shown.
+			</p>
+			<p class="note if-missing">
+				The crawl has no record of your address yet. It learns addresses from other nodes; a node
+				that accepts inbound connections is usually learned within hours.
+			</p>
+		</section>
+		<section class="card if-record" aria-labelledby="record">
+			<h2 id="record">Your node in the census</h2>
 			<table class="plain" aria-labelledby="record">
 				<tbody>
 					<tr>
@@ -159,56 +153,43 @@
 					<tr><th scope="row">Height</th><td>{t('ck_rec_height')}</td></tr>
 				</tbody>
 			</table>
-		</div>
-	</section>
+		</section>
+	</div>
 
-	<section aria-labelledby="rules">
+	<section class="card rules" aria-labelledby="rules">
 		<h2 id="rules">How the check works</h2>
-		<table class="plain" aria-labelledby="rules">
-			<thead>
-				<tr><th scope="col">You check</th><th scope="col">You see</th></tr>
-			</thead>
-			<tbody>
-				<tr>
-					<th scope="row">The address you are browsing from</th>
-					<td>The dial, the crawl’s record and the node’s ID</td>
-				</tr>
-				<tr><th scope="row">Any other address, or an onion</th><td>The dial only</td></tr>
-			</tbody>
-		</table>
-		<table class="plain" aria-label="Limits">
-			<thead>
-				<tr><th scope="col">Limit</th><th scope="col">How many</th></tr>
-			</thead>
-			<tbody>
-				<tr><th scope="row">One address (its IP, any port)</th><td>One check every ten minutes</td></tr>
-				<tr><th scope="row">The crawling node</th><td>Four checks at once</td></tr>
-				<tr><th scope="row">You, on this site</th><td>{slot('lim_check', limit)}</td></tr>
-			</tbody>
-		</table>
-		<p class="context">
-			A check writes nothing to the crawl, and nothing of it is logged or kept: the address is shown back
-			to you on this page only. How the crawler reaches and counts nodes:
-			<a href="{prefix}/network/method">how it is counted</a>.
+		<div class="grid2">
+			<table class="plain" aria-labelledby="rules">
+				<thead>
+					<tr><th scope="col">You check</th><th scope="col">You see</th></tr>
+				</thead>
+				<tbody>
+					<tr>
+						<th scope="row">The address you are browsing from</th>
+						<td>The dial, the crawl’s record and the node’s ID</td>
+					</tr>
+					<tr><th scope="row">Any other address, or an onion</th><td>The dial only</td></tr>
+				</tbody>
+			</table>
+			<table class="plain" aria-label="Limits">
+				<thead>
+					<tr><th scope="col">Limit</th><th scope="col">How many</th></tr>
+				</thead>
+				<tbody>
+					<tr><th scope="row">One address (its IP, any port)</th><td>One check every ten minutes</td></tr>
+					<tr><th scope="row">The crawling node</th><td>Four checks at once</td></tr>
+					<tr><th scope="row">You, on this site</th><td>{slot('lim_check', limit)}</td></tr>
+				</tbody>
+			</table>
+		</div>
+		<p class="note">
+			So nobody can look up someone else’s node. A check writes nothing to the crawl and is not
+			logged. <a href="{prefix}/network/method">How it is counted</a>.
 		</p>
 	</section>
 </article>
 
 <style>
-	.context {
-		font-size: var(--step--1);
-		color: var(--ink-soft);
-		margin: 0.5rem 0 1rem;
-	}
-	section {
-		margin-top: 3rem;
-	}
-	h2 {
-		margin-bottom: 0.5rem;
-	}
-	.if-record h2 {
-		margin-top: 2rem;
-	}
 	[data-offered='no'] .if-offered,
 	[data-offered]:not([data-offered='no']) .if-not-offered,
 	[data-ck]:not([data-ck='refused']) .if-refused,
@@ -230,80 +211,28 @@
 	[data-reason]:not([data-reason='unavailable']) .r-unavailable {
 		display: none;
 	}
-	form {
-		margin: 1.5rem 0 0;
-	}
-	label {
+	form label {
 		display: block;
-		font-size: var(--step--1);
-		color: var(--ink-soft);
-		margin-bottom: 0.25rem;
+		margin-bottom: 4px;
 	}
 	.row {
 		display: flex;
-		gap: 0.5rem;
+		gap: 8px;
 		flex-wrap: wrap;
 	}
-	input {
+	.row input {
 		flex: 1 1 16rem;
-		min-width: 0;
-		font: inherit;
 		font-family: var(--mono);
-		font-size: var(--step--1);
-		padding: 0.5rem 0.6rem;
-		color: var(--ink);
-		background: var(--paper);
-		border: 1px solid var(--ink-faint);
-		border-radius: 3px;
 	}
-	button {
-		font: inherit;
-		padding: 0.45rem 1.1rem;
-		color: var(--paper);
-		background: var(--slate);
-		border: 1px solid var(--slate);
-		border-radius: 3px;
-		cursor: pointer;
+	.if-refused h2 {
+		font-size: 1.0625rem;
+		margin-bottom: 4px;
 	}
-	input:focus-visible,
-	button:focus-visible {
-		outline: 2px solid var(--copper);
-		outline-offset: 2px;
+	.rules {
+		margin-top: 16px;
 	}
-	.hint {
-		font-size: var(--step--1);
-		color: var(--ink-faint);
-		margin: 0.4rem 0 0;
-	}
-	.plain {
-		border-collapse: collapse;
-		width: 100%;
-		margin-bottom: 1rem;
-	}
-	.plain th,
-	.plain td {
-		padding: 0.45rem 1.25rem 0.45rem 0;
-		text-align: left;
-		vertical-align: baseline;
-		font-weight: 400;
-		border-bottom: 1px solid var(--line);
-	}
-	.plain thead th {
-		font-size: var(--step--1);
-		color: var(--ink-faint);
-		padding-top: 0;
-	}
-	.plain tbody th {
-		color: var(--ink-soft);
-		width: 40%;
-	}
-	.addr {
-		font-family: var(--mono);
-		font-size: var(--step--1);
-		overflow-wrap: anywhere;
-	}
-	.faint {
-		color: var(--ink-faint);
-		font-size: var(--step--1);
+	.rules .grid2 {
+		margin-top: 0;
+		gap: 16px 32px;
 	}
 </style>

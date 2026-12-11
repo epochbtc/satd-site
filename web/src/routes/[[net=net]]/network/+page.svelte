@@ -4,7 +4,7 @@
 	import { site, followCrawl, followHistory } from '#lib/site.svelte.js';
 	import { crawlSlots } from '#lib/crawl.js';
 	import { networkName } from '#lib/format.js';
-	import { seriesOf } from '#lib/history.js';
+	import { countrySlots } from '#lib/countries.js';
 	import ShareTable from '#lib/ShareTable.svelte';
 	import HistorySection from '#lib/HistorySection.svelte';
 	import SurveyNav from '#lib/SurveyNav.svelte';
@@ -25,11 +25,17 @@
 	$effect(() => followHistory(net));
 	const kept = $derived(site.history.kept[net] === true);
 
-	/** The chosen range's points, from the history section. */
-	/** @type {import('#lib/history.js').Point[]} */
-	let points = $state([]);
-	/** Each row's values over the range, once there are two points to draw. */
-	const trends = $derived(points.length >= 2 ? (/** @type {string} */ key) => seriesOf(points, key) : null);
+	const crawl = $derived(site.crawl[net]);
+	const co = $derived(countrySlots(crawl));
+	const cs = $derived(/** @type {Record<string, string | undefined>} */ (co.slots));
+	// Undefined until the app has the crawl: the rows the gateway wrote stay.
+	const countryRows = $derived(crawl ? co.rows : undefined);
+	/** The rows under the countries: the nodes with no country of their own. */
+	const COUNTRY_FOOT = [
+		['co_onion', 'Tor onion (no country)'],
+		['co_other', 'Other countries'],
+		['co_unknown', 'Unknown']
+	];
 
 	/**
 	 * The node list's filter for the nodes a row counts, when there is one.
@@ -91,14 +97,6 @@
 		{ ...row('fam_libbitcoin'), label: 'libbitcoin' },
 		{ ...row('fam_other'), label: 'Other', note: 'Told apart by the node, not yet named here.' }
 	]);
-	const mismatches = $derived([
-		{
-			...row('mismatches'),
-			label: 'Claim another',
-			note: 'Their user agent names another implementation. They are counted above by behaviour.'
-		}
-	]);
-
 	const untold = $derived([
 		{
 			...row('fam_closed_early'),
@@ -120,144 +118,163 @@
 </script>
 
 <svelte:head>
-	<title>The {name} network, counted</title>
+	<title>The {name} network census</title>
 	<meta
 		name="description"
-		content="How many Bitcoin {name} nodes a satd crawler can reach now, how they connect and what they run. No address is published."
+		content="How many Bitcoin {name} nodes a satd crawler can reach now, where they are, how they connect and what they run. No address is published."
 	/>
 </svelte:head>
 
-<article
-	class="flow"
-	data-crawl={slot('crawl', c.crawl)}
-	data-crawl-fresh={slot('crawl_fresh', c.crawl_fresh)}
->
-	<SurveyNav {net} current="" />
-	<h1>The {name} network</h1>
-
-	<div class="state" aria-live="polite">
-		<p class="if-none">This node has not answered yet. Its counts appear here once it does.</p>
-		<p class="if-unsupported">
-			This node does not crawl the network: it is not a satd node, or one older than 0.8.
-		</p>
-		<p class="if-off">This node’s crawler is switched off, so there is nothing to count.</p>
-		<p class="if-held">The crawler is waiting to start: {slot('crawl_held', c.crawl_held)}.</p>
-		<p class="if-stopped">
-			The crawler stopped after an internal error. The node is running; the counts return when its
-			operator restarts it.
-		</p>
-		<p class="if-starting">
-			The crawler is running and has not completed a handshake yet. The first counts arrive within
-			minutes.
-		</p>
-		<p class="if-stale">The node did not answer the last request for these counts.</p>
-
-		<div class="if-counting headline">
-			<p class="total"><span class="num">{slot('reach_total', c.reach_total)}</span> reachable nodes</p>
-			<p class="when">
-				Handshake within the last {slot('crawl_window', c.crawl_window)}, as of
-				<span class="nowrap">{slot('crawl_fetched', c.crawl_fetched)}</span>. No address is
-				published; <a href={method}>how they are counted</a>.
-			</p>
+<article data-crawl={slot('crawl', c.crawl)} data-crawl-fresh={slot('crawl_fresh', c.crawl_fresh)}>
+	<header class="pagehead">
+		<div aria-live="polite">
+			<h1 class="visually-hidden">The {name} network census</h1>
+			<div class="if-counting">
+				<p class="count">{slot('reach_total', c.reach_total)}</p>
+				<p class="count-label">
+					reachable Bitcoin nodes
+					<span class="pill if-live">Live</span><span class="pill warn if-stale">Not updating</span>
+				</p>
+				<p class="snap">
+					<span class="net">{name}</span>, <span class="nowrap">{slot('crawl_fetched', c.crawl_fetched)}</span>.
+					Reached in the last {slot('crawl_window', c.crawl_window)}.
+				</p>
+			</div>
+			<div class="if-none">
+				<p class="count word">No answer yet</p>
+				<p class="count-label">The counts appear once the node answers.</p>
+			</div>
+			<div class="if-unsupported">
+				<p class="count word">No census here</p>
+				<p class="count-label">This node does not crawl: it is not satd 0.8 or later.</p>
+			</div>
+			<div class="if-off">
+				<p class="count word">Crawler off</p>
+				<p class="count-label">This node’s crawler is switched off.</p>
+			</div>
+			<div class="if-held">
+				<p class="count word">Waiting to start</p>
+				<p class="count-label">The crawler is held: {slot('crawl_held', c.crawl_held)}.</p>
+			</div>
+			<div class="if-stopped">
+				<p class="count word">Crawler stopped</p>
+				<p class="count-label">An internal error. The counts return when its operator restarts it.</p>
+			</div>
+			<div class="if-starting">
+				<p class="count word">Starting</p>
+				<p class="count-label">No handshake yet. The first counts arrive within minutes.</p>
+			</div>
 		</div>
+		<SurveyNav {net} current="" />
+	</header>
+
+	<dl class="kpis if-counting">
+		<div><dd>{slot('tr_v2_any_pct', c.tr_v2_any_pct)}</dd><dt>encrypted (v2)</dt></div>
+		<div><dd>{slot('reach_onion_pct', c.reach_onion_pct)}</dd><dt>on Tor</dt></div>
+		<div><dd>{slot('fam_core_pct', c.fam_core_pct)}</dd><dt>verified Bitcoin Core</dt></div>
+		<div><dd>{slot('fam_fake', c.fam_fake)}</dd><dt>not what they claim</dt></div>
+	</dl>
+
+	<div class="grid2 if-counting">
+		<section
+			class="card full history"
+			aria-labelledby="history"
+			data-history={slot('has_history', kept ? 'yes' : 'no')}
+		>
+			<h2 id="history">Reachable nodes over time</h2>
+			<HistorySection {net} label="Reachable nodes" column="Reachable" />
+		</section>
+
+		<section class="card" aria-labelledby="countries" data-co={slot('co_state', cs.co_state)}>
+			<h2 id="countries">By country <a href="{base}/countries">All countries and map</a></h2>
+			<p class="context if-nofile">This node counts no countries: it has no country file.</p>
+			<div class="fit if-ready">
+				<table class="ranked top" aria-labelledby="countries">
+					<thead>
+						<tr>
+							<th scope="col">Country</th>
+							<th scope="col" class="num">Nodes</th>
+							<th scope="col" class="share">Share</th>
+							<td class="bar" aria-hidden="true"></td>
+						</tr>
+					</thead>
+					<tbody>{@html slot('country_rows', countryRows)}</tbody>
+					<tfoot>
+						{#each COUNTRY_FOOT as [key, label] (key)}
+							<tr data-n={slot(key, cs[key])}>
+								<th scope="row">{label}</th>
+								<td class="num">{slot(key, cs[key])}</td>
+								<td class="share">{slot(`${key}_pct`, cs[`${key}_pct`])}</td>
+								<td class="bar" aria-hidden="true"
+									><svg width="100%" height="6" focusable="false"
+										><rect class="track" x="0" y="2.5" width="100%" height="1"></rect><rect
+											class="fill"
+											x="0"
+											y="0"
+											width={slot(`${key}_bar`, cs[`${key}_bar`]) || '0%'}
+											height="6"
+											rx="3"
+										></rect></svg
+									></td
+								>
+							</tr>
+						{/each}
+					</tfoot>
+				</table>
+			</div>
+			<p class="note if-ready">The eight countries with the most nodes. No node is given a country.</p>
+		</section>
+
+		<section class="card" aria-labelledby="software">
+			<h2 id="software">By software <a href="{base}/software">Claims and user agents</a></h2>
+			<ShareTable
+				id="software"
+				labelledby="software"
+				head="Implementation"
+				rows={families}
+				foot={untold}
+				hideZero
+			/>
+			<p class="note">
+				Judged by how each node behaves, not the name it gives (<a href="{method}#families">how</a>).
+			</p>
+		</section>
+
+		<section class="card" aria-labelledby="reach">
+			<h2 id="reach">By network <a href="{base}/networks">Autonomous systems</a></h2>
+			<ShareTable id="reach" labelledby="reach" head="Network" rows={reach} />
+		</section>
+
+		<section class="card" aria-labelledby="transport">
+			<h2 id="transport">By transport <a href="{base}/transport">Per network</a></h2>
+			<ShareTable
+				id="transport"
+				labelledby="transport"
+				head="Class"
+				rows={transport}
+				foot={advertised}
+			/>
+		</section>
 	</div>
-
-	<section
-		class="if-counting history"
-		aria-labelledby="history"
-		data-history={slot('has_history', kept ? 'yes' : 'no')}
-	>
-		<h2 id="history">Over time</h2>
-		<HistorySection {net} label="Reachable nodes" column="Reachable" bind:points />
-	</section>
-
-	<section class="if-counting" aria-labelledby="reach">
-		<h2 id="reach">By network</h2>
-		<p class="context"><a href="{base}/networks">Autonomous systems, and addresses learned</a>.</p>
-		<ShareTable id="reach" labelledby="reach" head="Network" rows={reach} {trends} />
-	</section>
-
-	<section class="if-counting" aria-labelledby="transport">
-		<h2 id="transport">By transport</h2>
-		<p class="context">
-			BIP 324’s v2 encrypts a connection; each node is in one class
-			(<a href="{method}#reached">how each is tried</a>; <a href="{base}/transport">per network</a>).
-		</p>
-		<ShareTable
-			id="transport"
-			labelledby="transport"
-			head="Class"
-			rows={transport}
-			foot={advertised}
-			{trends}
-		/>
-	</section>
-
-	<section class="if-counting" aria-labelledby="software">
-		<h2 id="software">By implementation</h2>
-		<p class="context">
-			Judged by each node’s handshake, not its user agent
-			(<a href="{method}#families">how they are told apart</a>; <a href="{base}/software"
-				>confidence, claims and user agents</a
-			>).
-		</p>
-		<ShareTable
-			id="software"
-			labelledby="software"
-			head="Implementation"
-			rows={families}
-			foot={mismatches}
-			hideZero
-			{trends}
-		/>
-	</section>
-
-	<section class="if-counting" aria-labelledby="untold">
-		<h2 id="untold">Not told apart</h2>
-		<ShareTable id="untold" labelledby="untold" head="Why" rows={untold} quiet hideZero {trends} />
-	</section>
 
 	<details class="asked">
 		<summary>What the node was asked</summary>
 		<pre><code>{cli} getcrawlinfo</code></pre>
 		<p>
-			Asked once a minute; the last answer is served to everyone. It carries counts only. A satd
-			node of your own with <code>-crawl=1</code> answers the same.
+			Asked once a minute; counts only. A satd node of your own with <code>-crawl=1</code> answers the
+			same. <a href={method}>How it is counted</a>.
 		</p>
 	</details>
 </article>
 
 <style>
-	.state p {
-		margin: 0;
+	.net {
+		text-transform: capitalize;
 	}
-	.state > p {
-		font-size: var(--step-1);
-		line-height: 1.35;
+	.kpis {
+		margin-top: 4px;
 	}
-	.headline .total {
-		font-size: var(--step-3);
-		line-height: 1.1;
-		letter-spacing: -0.015em;
-	}
-	.headline .total .num {
-		color: var(--copper);
-		font-weight: 700;
-	}
-	.headline .when {
-		margin-top: 0.5rem;
-		font-size: var(--step--1);
-		color: var(--ink-soft);
-	}
-	.nowrap {
-		white-space: nowrap;
-	}
-	.if-stale {
-		color: var(--warn);
-		margin-bottom: 0.75rem;
-	}
-
-	/* The gateway sets data-crawl and data-crawl-fresh; every sentence is in
+	/* The gateway sets data-crawl and data-crawl-fresh; every variant is in
 	   the page and these show the one that is true. */
 	[data-crawl] :is(
 			.if-none,
@@ -266,8 +283,7 @@
 			.if-held,
 			.if-stopped,
 			.if-starting,
-			.if-counting,
-			.if-stale
+			.if-counting
 		) {
 		display: none;
 	}
@@ -277,46 +293,29 @@
 	[data-crawl='held'] .if-held,
 	[data-crawl='stopped'] .if-stopped,
 	[data-crawl='starting'] .if-starting,
-	[data-crawl='counting'] .if-counting,
-	[data-crawl-fresh='stale']:not([data-crawl='none']) .if-stale {
+	[data-crawl='counting'] div.if-counting {
 		display: block;
 	}
-	[data-crawl-fresh='stale'] .headline .num {
-		color: var(--ink-faint);
+	[data-crawl='counting'] :is(.kpis, .grid2).if-counting {
+		display: grid;
+	}
+	[data-crawl-fresh='stale'] .if-live,
+	[data-crawl-fresh]:not([data-crawl-fresh='stale']) .if-stale {
+		display: none;
+	}
+	[data-crawl-fresh='stale'] .count {
+		color: var(--ink-3);
 	}
 
-	section {
-		margin-top: 3rem;
-	}
-
-	/* No history kept: no section for it, with script or without. */
+	/* No history kept: no card for it, with script or without. */
 	[data-history='no'].history {
-		display: none !important;
+		display: none;
 	}
-	
-	h2 {
-		margin-bottom: 0.5rem;
-	}
-	.context {
-		font-size: var(--step--1);
-		color: var(--ink-soft);
-		margin-bottom: 1rem;
-	}
-
-	.asked {
-		margin-top: 3rem;
-		font-size: var(--step--1);
-		color: var(--ink-faint);
-	}
-	.asked summary {
-		cursor: pointer;
-		width: fit-content;
-	}
-	.asked pre {
-		margin: 0.75rem 0;
-		padding: 0.75rem 1rem;
-		background: var(--panel);
-		border-left: 2px solid var(--line);
-		color: var(--ink);
+	/* The countries: the first eight here, all of them on their own page. */
+	[data-co]:not([data-co='ready']) .if-ready,
+	[data-co]:not([data-co='nofile']) .if-nofile,
+	.top :global(tbody tr:nth-child(n + 9)),
+	.top tfoot tr:is([data-n='0'], [data-n='']) {
+		display: none;
 	}
 </style>

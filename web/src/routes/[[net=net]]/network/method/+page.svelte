@@ -23,118 +23,131 @@
 	/>
 </svelte:head>
 
-<article class="flow">
-	<SurveyNav {net} current="method" />
-	<h1>How the network is counted</h1>
-	<p class="prose">
-		The counts on these pages come from one satd node’s crawler. It walks the reachable network the
-		way public node counters do, and keeps what it learns on the node. This page says what it does,
-		what it publishes, and how to ask it to leave your node alone.
-	</p>
+<article>
+	<header class="pagehead">
+		<div>
+			<h1>How it is counted</h1>
+			<p class="snap">One satd node’s crawler, and what it publishes.</p>
+		</div>
+		<SurveyNav {net} current="method" />
+	</header>
 
-	<section class="flow" aria-labelledby="reached">
-		<h2 id="reached">How a node is reached</h2>
-		<p class="prose">
-			The crawler starts from the DNS and fixed seeds and the node’s own address book. Once a day it
-			asks each node it reaches for the addresses that node knows, and dials those in turn. Between
-			those visits it checks each reachable node with a short handshake every few hours.
-		</p>
-		<p class="prose">
-			A node counts as reachable if its last completed handshake is within the last <span
-				class="num">{slot('crawl_window', c.crawl_window)}</span
-			>. Dials over Tor reach onion services; I2P and CJDNS addresses are learned but not dialled.
-		</p>
-		<p class="prose">
-			The encrypted v2 transport is offered only to a node that advertises it, as Bitcoin Core does
-			for its own connections. A node that did v2 is dialled once a week over plain v1 as well, which
-			is how v2-only nodes are found.
-		</p>
-	</section>
+	<div class="stack">
+		<section class="card" aria-labelledby="reached">
+			<h2 id="reached">How a node is reached</h2>
+			<ul class="points">
+				<li>The crawler starts from the DNS seeds, the fixed seeds and the node’s address book.</li>
+				<li>Once a day it asks each node it reaches for the addresses that node knows, and dials them.</li>
+				<li>Every few hours it checks each reachable node with a short handshake.</li>
+				<li>
+					A node is reachable if it completed a handshake in the last
+					<span class="num">{slot('crawl_window', c.crawl_window)}</span>.
+				</li>
+				<li>Onion services are dialled over Tor. I2P and CJDNS addresses are learned, not dialled.</li>
+				<li>
+					v2 is offered only to a node that advertises it. A node that did v2 is dialled over v1 once
+					a week, which is how v2-only nodes are found.
+				</li>
+			</ul>
+		</section>
 
-	<section class="flow" aria-labelledby="families">
-		<h2 id="families">How software is told apart</h2>
-		<p class="prose">
-			Each implementation sends its first messages in its own order: which features it negotiates
-			before <code>verack</code>, what it sends straight after, how it answers an unknown request.
-			The crawler compares each handshake with captures of known releases of Bitcoin Core, satd,
-			rbitcoin, btcd, bcoin and libbitcoin.
-		</p>
-		<p class="prose">
-			A user agent is text a node chooses, so it is never the answer by itself. When it names one
-			implementation and the handshake shows another, the node counts as what it did. When no capture
-			matches, the node counts as <em>claimed only</em>, apart from every implementation. A node that
-			says it is Core but sends nothing a Core node sends counts as not what it claims, and one that
-			hangs up before its handshake settles counts as closed early and is tried again later.
-		</p>
-	</section>
+		<section class="card" aria-labelledby="families">
+			<h2 id="families">How software is told apart</h2>
+			<ul class="points">
+				<li>
+					By behaviour: what a node negotiates before <code>verack</code>, what it sends after, how it
+					answers an unknown request. Each handshake is compared with captures of Bitcoin Core, satd,
+					rbitcoin, btcd, bcoin and libbitcoin.
+				</li>
+				<li>A user agent is text a node chooses, so it never decides by itself.</li>
+				<li>It names one implementation and the handshake shows another: counted as what it did.</li>
+				<li>No capture matches: counted as <em>claimed only</em>, apart from every implementation.</li>
+				<li>It says Core and sends nothing Core sends: counted as <em>not what it claims</em>.</li>
+				<li>It hangs up before the handshake settles: <em>closed early</em>, and tried again later.</li>
+			</ul>
+		</section>
 
-	<section class="flow" aria-labelledby="published">
-		<h2 id="published">What is published, and what is not</h2>
-		<p class="prose">
-			Counts, and an hourly snapshot that lists each reachable node by an ID, never by its address.
-			The crawler’s list of addresses stays on its node, behind the node’s authentication; this site
-			is never given it. No page or API here shows a node’s IP address, city or coordinates, and
-			there is no map of nodes.
-		</p>
-		<p class="prose">
-			The site asks its node for <code>getcrawlinfo</code>, which carries counts only, and passes on
-			only the counts it names. Each hour it also takes the node’s keyed export, in which a clearnet
-			node is the first 16 bytes of an HMAC of its address under a key only the node holds, so the ID
-			cannot be turned back into the address, and an onion service is listed by its onion address,
-			which its operator publishes to be dialled. An export that lists anything else is refused
-			whole. Each kept export is in the <a href="{prefix}/network/archive">archive</a>.
-		</p>
-		<p class="prose">
-			Countries are totals the node counts itself, from a country file, with every country under its
-			minimum folded into one row: no node is given a country, so a country cannot single one out
-			(<a href="{prefix}/network/countries">countries</a>). The
-			<a href="{prefix}/network/check">check form</a> shows the crawl’s record of an address, and its
-			ID, only to a visitor browsing from that address’s own IP; anyone else sees a live dial of it
-			and nothing from the crawl.
-		</p>
-	</section>
+		<section class="card" aria-labelledby="published">
+			<h2 id="published">What is published, and what is not</h2>
+			<ul class="points">
+				<li>
+					Published: counts, and an hourly snapshot that lists each reachable node by an ID
+					(<a href="{prefix}/network/archive">archive</a>).
+				</li>
+				<li>
+					Never published: a node’s IP address, city or coordinates. The crawler’s address list stays
+					on its node; this site is never given it.
+				</li>
+				<li>
+					An ID is the first 16 bytes of an HMAC of the address under a key only the node holds, so
+					it cannot be turned back into the address. An onion service is listed by its onion
+					address, which its operator publishes to be dialled.
+				</li>
+				<li>A snapshot that lists anything else is refused whole.</li>
+				<li>
+					<a href="{prefix}/network/countries">Countries</a> are totals, with small countries folded
+					into one row: no node is given a country.
+				</li>
+				<li>
+					The <a href="{prefix}/network/check">check</a> shows the crawl’s record of an address only
+					to a visitor browsing from that address. Anyone else sees a live dial and nothing more.
+				</li>
+			</ul>
+		</section>
 
-	<section
-		class="flow"
-		aria-labelledby="identity"
-		data-addresses={slot('has_crawler_addresses', addresses)}
-	>
-		<h2 id="identity">How the crawler identifies itself</h2>
-		<p class="prose">
-			Every connection says it is a crawler. Its user agent is
-			<code>{slot('crawler_ua', ua)}</code>, with a comment from the operator after
-			<code>crawler</code> if they set one. It offers no services, asks not to be sent transactions,
-			sends one <code>getaddr</code> on the daily visit, and never announces addresses of its own.
-		</p>
-		<p class="if-addresses prose">
-			It dials from <span class="num">{slot('crawler_addresses', site.crawlerAddresses.join(', '))}</span>,
-			and over Tor for onion services.
-		</p>
-		<p class="if-no-addresses prose">
-			The operator has not listed the addresses it dials from. It dials onion services over Tor.
-		</p>
-	</section>
+		<section
+			class="card"
+			aria-labelledby="identity"
+			data-addresses={slot('has_crawler_addresses', addresses)}
+		>
+			<h2 id="identity">How the crawler identifies itself</h2>
+			<table class="plain" aria-labelledby="identity">
+				<tbody>
+					<tr>
+						<th scope="row">User agent</th>
+						<td><code>{slot('crawler_ua', ua)}</code>, with the operator’s comment after <code>crawler</code> if set</td>
+					</tr>
+					<tr>
+						<th scope="row">Dials from</th>
+						<td>
+							<span class="if-addresses"
+								>{slot('crawler_addresses', site.crawlerAddresses.join(', '))}, and Tor for onion
+								services</span
+							>
+							<span class="if-no-addresses">Not listed by the operator; Tor for onion services</span>
+						</td>
+					</tr>
+					<tr>
+						<th scope="row">Behaviour</th>
+						<td>
+							Offers no services, asks for no transactions, sends one <code>getaddr</code> a day,
+							announces no addresses
+						</td>
+					</tr>
+				</tbody>
+			</table>
+		</section>
 
-	<section class="flow" aria-labelledby="leave" data-contact={slot('has_contact', contact)}>
-		<h2 id="leave">Keeping it from dialling your node</h2>
-		<p class="prose">
-			Your node can refuse it: drop connections from the user agent above, or from its addresses.
-			A node that refuses it is not counted, which changes the totals by one.
-		</p>
-		<p class="if-contact prose">
-			Or write to whoever runs this site: {slot('contact', site.contact ?? undefined)}.
-		</p>
-		<p class="prose">
-			A satd node of your own counts the same way with <code>-crawl=1</code>; the
-			<a href="https://epochbtc.github.io/satd/crawl.html">Operator Manual</a> has the details.
-		</p>
-	</section>
+		<section class="card" aria-labelledby="leave" data-contact={slot('has_contact', contact)}>
+			<h2 id="leave">Keeping it from dialling your node</h2>
+			<ul class="points">
+				<li>
+					Drop connections from the user agent above, or from its addresses. A node that refuses it
+					is not counted.
+				</li>
+				<li class="if-contact">
+					Or write to whoever runs this site: {slot('contact', site.contact ?? undefined)}.
+				</li>
+				<li>
+					Your own satd node counts the same way with <code>-crawl=1</code>:
+					<a href="https://epochbtc.github.io/satd/crawl.html">Operator Manual</a>.
+				</li>
+			</ul>
+		</section>
+	</div>
 </article>
 
 <style>
-	section {
-		margin-top: 3rem;
-	}
 	[data-addresses='yes'] .if-no-addresses,
 	[data-addresses='no'] .if-addresses,
 	[data-contact='no'] .if-contact {

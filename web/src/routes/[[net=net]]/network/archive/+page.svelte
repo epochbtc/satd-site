@@ -27,7 +27,7 @@
 		{
 			key: 'nodes',
 			label: 'Nodes',
-			note: 'The reachable nodes the snapshot lists, the same count as the overview’s total at that hour.'
+			note: 'The reachable nodes the snapshot lists.'
 		},
 		{
 			key: 'height',
@@ -37,7 +37,7 @@
 		{
 			key: 'size',
 			label: 'Size',
-			note: 'As kept, gzip-compressed. A client that takes gzip downloads about this much; the JSON itself is several times larger.'
+			note: 'As kept, gzip-compressed. The JSON itself is several times larger.'
 		}
 	];
 	/** @param {string} key */
@@ -69,33 +69,29 @@
 	/>
 </svelte:head>
 
-<article class="flow" data-ar={t('ar_state')}>
-	<SurveyNav {net} current="archive" />
-	<h1>Archive of the {name} network</h1>
-	<p class="context">
-		Each hourly snapshot this site keeps, in the shape Bitnodes publishes its own, with each clearnet
-		node as an ID, never an address (<a href="{prefix}/network/method#published">why</a>).
-	</p>
-
-	<section aria-labelledby="kept">
-		<h2 id="kept">Snapshots</h2>
-		<p class="if-none context">
-			This site does not keep the crawl’s hourly snapshots for {name}, so it has none to offer.
-		</p>
-		<p class="if-empty context">
-			No snapshot is kept yet. The first is taken within the hour the site starts keeping them.
-		</p>
-		<div class="if-ready">
-			<table class="summary" aria-labelledby="kept">
-				<tbody>
-					<tr><th scope="row">Kept</th><td class="num">{t('ar_count')}</td></tr>
-					<tr><th scope="row">Newest</th><td class="num">{t('ar_newest')}</td></tr>
-					<tr><th scope="row">Oldest</th><td class="num">{t('ar_oldest')}</td></tr>
-				</tbody>
-			</table>
-			<p class="context">
-				The same list as JSON: <a href={list} rel="external"><code>{list}</code></a>.
+<article data-ar={t('ar_state')}>
+	<header class="pagehead">
+		<div>
+			<h1>Archive</h1>
+			<p class="snap">
+				Every hourly snapshot this site keeps, in the shape Bitnodes publishes, each node by ID
+				(<a href="{prefix}/network/method#published">why</a>).
 			</p>
+		</div>
+		<SurveyNav {net} current="archive" />
+	</header>
+
+	<p class="notice if-none">No hourly snapshot is kept for {name}, so there is none to download.</p>
+	<p class="notice if-empty">No snapshot is kept yet. The first is taken within the hour.</p>
+
+	<div class="if-ready">
+		<dl class="kpis three">
+			<div><dd>{t('ar_count')}</dd><dt>snapshots kept</dt></div>
+			<div><dd class="when">{t('ar_newest')}</dd><dt>newest</dt></div>
+			<div><dd class="when">{t('ar_oldest')}</dd><dt>oldest</dt></div>
+		</dl>
+		<section class="card list" aria-labelledby="kept">
+			<h2 id="kept">Snapshots <a href={list} rel="external">This list as JSON</a></h2>
 			<div class="fit">
 				<table class="archive" aria-labelledby="kept">
 					<thead>
@@ -103,12 +99,7 @@
 							<th scope="col">When</th>
 							{#each NOTES as n (n.key)}
 								<th scope="col" class="num" aria-describedby={noteId(n.key)}
-									><span title={noteOf(n.key)}>{n.label}</span><a
-										class="mark"
-										href="#{noteId(n.key)}"
-										aria-hidden="true"
-										tabindex="-1">{mark(n.key)}</a
-									></th
+									><span title={noteOf(n.key)}>{n.label}</span><span class="mark" aria-hidden="true">{mark(n.key)}</span></th
 								>
 							{/each}
 							<th scope="col">Download</th>
@@ -117,40 +108,42 @@
 					<tbody>{@html slot('archive_rows', rows)}</tbody>
 				</table>
 			</div>
-			<ol class="notes">
-				{#each NOTES as n (n.key)}
-					<li id={noteId(n.key)} value={mark(n.key)}>
-						<span class="label">{n.label}:</span>
-						{n.note}
-					</li>
-				{/each}
-			</ol>
-		</div>
-	</section>
+			<details class="more">
+				<summary>What the columns mean</summary>
+				<ol class="notes">
+					{#each NOTES as n (n.key)}
+						<li id={noteId(n.key)} value={mark(n.key)}>
+							<span class="label">{n.label}:</span>
+							{n.note}
+						</li>
+					{/each}
+				</ol>
+			</details>
+		</section>
+	</div>
 
-	<section aria-labelledby="retention">
-		<h2 id="retention">What is kept</h2>
-		<p class="context">The node keeps its own snapshots the same way.</p>
-		<table class="plain" aria-labelledby="retention">
-			<thead>
-				<tr><th scope="col">Age</th><th scope="col">Kept</th></tr>
-			</thead>
-			<tbody>
-				<tr><th scope="row">Up to 7 days</th><td>Every snapshot</td></tr>
-				<tr><th scope="row">7 to 90 days</th><td>The first of each UTC day</td></tr>
-				<tr><th scope="row">Older</th><td>None</td></tr>
-			</tbody>
-		</table>
-	</section>
+	<div class="grid2">
+		<section class="card" aria-labelledby="retention">
+			<h2 id="retention">What is kept</h2>
+			<table class="plain" aria-labelledby="retention">
+				<thead>
+					<tr><th scope="col">Age</th><th scope="col">Kept</th></tr>
+				</thead>
+				<tbody>
+					<tr><th scope="row">Up to 7 days</th><td>Every snapshot</td></tr>
+					<tr><th scope="row">7 to 90 days</th><td>The first of each UTC day</td></tr>
+					<tr><th scope="row">Older</th><td>None</td></tr>
+				</tbody>
+			</table>
+		</section>
 
-	<section aria-labelledby="format">
-		<h2 id="format">The format</h2>
-		<p class="context">
-			A snapshot is a JSON object with <code>timestamp</code>, <code>total_nodes</code>,
-			<code>latest_height</code>, <code>nodes</code> and a <code>satd</code> summary. Each entry of
-			<code>nodes</code> is keyed by a node ID (or an onion address) and holds these fields:
-		</p>
-		<div class="fit">
+		<section class="card" aria-labelledby="format">
+			<h2 id="format">The format <a href="{prefix}/network/api">Endpoints and limits</a></h2>
+			<p class="context">
+				JSON with <code>timestamp</code>, <code>total_nodes</code>, <code>latest_height</code>,
+				<code>nodes</code> and a <code>satd</code> summary. Each node, keyed by its ID, holds:
+			</p>
+			<div class="fit">
 			<table class="plain" aria-labelledby="format">
 				<thead>
 					<tr><th scope="col">Index</th><th scope="col">Field</th><th scope="col">Here</th></tr>
@@ -162,86 +155,25 @@
 				</tbody>
 			</table>
 		</div>
-		<p class="context">
-			Every endpoint and its limits: <a href="{prefix}/network/api">the survey’s API</a>.
-		</p>
-	</section>
+		</section>
+	</div>
 </article>
 
 <style>
-	.context {
-		font-size: var(--step--1);
-		color: var(--ink-soft);
-		margin: 0.5rem 0 1rem;
-	}
-	section {
-		margin-top: 3rem;
-	}
-	h2 {
-		margin-bottom: 0.5rem;
-	}
 	[data-ar]:not([data-ar='none']) .if-none,
 	[data-ar]:not([data-ar='empty']) .if-empty,
 	[data-ar]:not([data-ar='ready']) .if-ready {
 		display: none;
 	}
-	.fit {
-		overflow-x: auto;
+	.kpis .when {
+		font-size: 1.25rem;
+		line-height: 1.4;
 	}
-	table {
-		border-collapse: collapse;
-		font-variant-numeric: lining-nums tabular-nums;
-	}
-	.archive {
-		width: 100%;
-	}
-	table :global(th),
-	table :global(td) {
-		padding: 0.45rem 1.25rem 0.45rem 0;
-		text-align: left;
-		vertical-align: baseline;
-		font-weight: 400;
-		border-bottom: 1px solid var(--line);
-	}
-	thead th {
-		font-size: var(--step--1);
-		color: var(--ink-faint);
-		padding-top: 0;
-	}
-	table :global(.num) {
-		text-align: right;
-		color: var(--slate);
-		white-space: nowrap;
-	}
-	thead .num {
-		color: var(--ink-faint);
+	.list {
+		margin-top: 16px;
 	}
 	.archive :global(th[scope='row']) {
 		white-space: nowrap;
-	}
-	.summary {
-		margin-bottom: 1rem;
-	}
-	.plain td {
-		color: var(--ink-soft);
-	}
-	.mark {
-		font-size: 0.7em;
-		vertical-align: super;
-		line-height: 0;
-		margin-left: 0.15em;
-		color: var(--ink-faint);
-		text-decoration: none;
-	}
-	.notes {
-		margin: 0.75rem 0 0;
-		padding-left: 1.25rem;
-		font-size: var(--step--1);
-		line-height: 1.5;
-		color: var(--ink-faint);
-	}
-	.notes .label {
-		color: var(--ink-soft);
 	}
 	/* On a phone the height and size give up their columns to keep the
 	   time, the count and the link in view. */

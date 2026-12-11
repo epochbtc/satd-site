@@ -9,10 +9,11 @@
 	 * hidden from assistive technology.
 	 *
 	 * A row that needs explaining carries a note: a numbered marker after its
-	 * label that links to the note, printed under the table. The label cell
-	 * is described by the note (`aria-describedby`) and shows it as a
-	 * tooltip (`title`) too. The note is visible text, so it reaches touch
-	 * screens, screen readers and readers with script off alike.
+	 * label, and the note in a list folded under the table ("What the rows
+	 * mean"). The label cell is described by the note (`aria-describedby`)
+	 * and shows it as a tooltip (`title`) too. The list is text in the page,
+	 * so it reaches touch screens, screen readers and readers with script
+	 * off alike. `ranked` numbers the rows of a list sorted by count.
 	 *
 	 * With `trends` (the history, once the app has it), a last column draws
 	 * each row's values over the chosen range. It needs script, so a page
@@ -52,6 +53,8 @@
 	 *   columns?: Column[],
 	 *   quiet?: boolean,
 	 *   hideZero?: boolean,
+	 *   ranked?: boolean,
+	 *   notesLabel?: string,
 	 *   trends?: ((key: string) => number[] | null) | null
 	 * }}
 	 */
@@ -64,6 +67,8 @@
 		columns = [],
 		quiet = false,
 		hideZero = false,
+		ranked = false,
+		notesLabel = 'What the rows mean',
 		trends = null
 	} = $props();
 
@@ -84,12 +89,7 @@
 		<th scope="row" aria-describedby={row.note ? noteId(row.key) : undefined}>
 			{#if row.href}<a class="to" href={row.href} title={row.note}>{row.label}</a>{:else}<span
 					title={row.note}>{row.label}</span
-				>{/if}{#if row.note}<a
-					class="mark"
-					href="#{noteId(row.key)}"
-					aria-hidden="true"
-					tabindex="-1">{mark(row.key)}</a
-				>{/if}
+				>{/if}{#if row.note}<span class="mark" aria-hidden="true">{mark(row.key)}</span>{/if}
 		</th>
 		{#each columns as column, i (column.key)}
 			<td class="num extra">{row.extra?.[i] ?? ''}</td>
@@ -99,7 +99,7 @@
 		<td class="bar" aria-hidden="true">
 			<svg width="100%" height="6" focusable="false">
 				<rect class="track" x="0" y="2.5" width="100%" height="1" />
-				<rect class="fill" x="0" y="0" width={row.width} height="6" rx="3" />
+				<rect class="fill" x="0" y="0" width={row.width || '0%'} height="6" rx="3" />
 			</svg>
 		</td>
 		{#if trends}
@@ -112,6 +112,7 @@
 <div class="fit">
 <table
 	class="shares"
+	class:ranked
 	class:quiet
 	class:hide-zero={hideZero}
 	class:with-trend={!!trends}
@@ -127,11 +128,7 @@
 					scope="col"
 					class="num extra"
 					aria-describedby={column.note ? noteId(key) : undefined}
-					><span title={column.note}>{column.label}</span>{#if column.note}<a
-							class="mark"
-							href="#{noteId(key)}"
-							aria-hidden="true"
-							tabindex="-1">{mark(key)}</a
+					><span title={column.note}>{column.label}</span>{#if column.note}<span class="mark" aria-hidden="true">{mark(key)}</span
 						>{/if}</th
 				>
 			{/each}
@@ -158,134 +155,44 @@
 </table>
 </div>
 {#if noted.length}
-	<!-- Each note keeps its marker's number, so a note whose row is hidden
-	     (no nodes) leaves a gap rather than renumbering the rest. -->
-	<ol class="notes" class:hide-zero={hideZero}>
-		{#each noted as row (row.key)}
-			<li id={noteId(row.key)} value={mark(row.key)} data-n={row.count}>
-				<span class="label">{row.label}:</span>
-				{row.note}
-			</li>
-		{/each}
-	</ol>
+	<!-- The notes, folded away: each is its row's description to assistive
+	     technology and its tooltip, open or not. Each keeps its marker's
+	     number, so a note whose row is hidden (no nodes) leaves a gap
+	     rather than renumbering the rest. -->
+	<details class="more">
+		<summary>{notesLabel}</summary>
+		<ol class="notes" class:hide-zero={hideZero}>
+			{#each noted as row (row.key)}
+				<li id={noteId(row.key)} value={mark(row.key)} data-n={row.count}>
+					<span class="label">{row.label}:</span>
+					{row.note}
+				</li>
+			{/each}
+		</ol>
+	</details>
 {/if}
 
 <style>
-	.shares {
-		width: 100%;
-		border-collapse: collapse;
-		font-variant-numeric: lining-nums tabular-nums;
-	}
-	th,
-	td {
-		padding: 0.5rem 0;
-		text-align: left;
-		vertical-align: baseline;
-		border-bottom: 1px solid var(--line);
-		font-weight: 400;
-	}
-	thead th {
-		font-size: var(--step--1);
-		color: var(--ink-faint);
-		padding-top: 0;
-	}
 	th[scope='row'] {
-		padding-right: 0.75rem;
 		/* User agents run long, with no space to break at. */
 		overflow-wrap: anywhere;
-	}
-	/* Should a table still not fit, it scrolls within itself, not the page. */
-	.fit {
-		overflow-x: auto;
-	}
-	.num {
-		text-align: right;
-		color: var(--slate);
-		white-space: nowrap;
-		padding-right: 0.75rem;
-	}
-	thead .num {
-		color: var(--ink-faint);
-	}
-	.share {
-		text-align: right;
-		font-size: var(--step--1);
-		color: var(--ink-soft);
-		white-space: nowrap;
-		width: 4.5rem;
-		padding-right: 1rem;
-	}
-	.bar {
-		width: 30%;
-		vertical-align: middle;
-	}
-	.bar svg {
-		display: block;
-		overflow: visible;
-	}
-	.track {
-		fill: var(--line);
-	}
-	.fill {
-		fill: var(--slate);
-	}
-	.quiet .fill {
-		fill: var(--ink-faint);
-	}
-	.quiet tbody .num {
-		color: var(--ink-soft);
-	}
-	tfoot th,
-	tfoot td {
-		border-bottom: 0;
-		color: var(--ink-soft);
-	}
-	tfoot .fill {
-		fill: var(--ink-faint);
 	}
 	.hide-zero :is(tr, li)[data-n='0'],
 	:is(tr, li)[data-n=''] {
 		display: none;
 	}
-	.extra {
-		color: var(--ink-soft);
-		padding-left: 0.75rem;
+	td.extra {
+		color: var(--ink-2);
+		font-weight: 400;
 	}
 	/* More numbers per row: the bar gives up room to them. */
 	.with-extra .bar {
 		width: 14%;
 	}
 	thead .extra {
-		color: var(--ink-faint);
 		/* A heading may wrap; the numbers under it do not. */
 		white-space: normal;
-		vertical-align: bottom;
 	}
-	.mark {
-		font-size: 0.7em;
-		vertical-align: super;
-		line-height: 0;
-		margin-left: 0.15em;
-		color: var(--ink-faint);
-		text-decoration: none;
-	}
-	.notes {
-		margin: 0.75rem 0 0;
-		padding-left: 1.25rem;
-		font-size: var(--step--1);
-		line-height: 1.5;
-		color: var(--ink-faint);
-	}
-	.notes li + li {
-		margin-top: 0.25rem;
-	}
-	.notes li:target {
-		color: var(--ink);
-	}
-	.notes .label {
-		color: var(--ink-soft);
-	}
-
 	.trend {
 		width: 18%;
 		padding-left: 1rem;
@@ -295,15 +202,10 @@
 		width: 18%;
 	}
 	thead .trend {
-		font-size: var(--step--1);
-		color: var(--ink-faint);
-		vertical-align: baseline;
+		vertical-align: bottom;
 	}
 
 	@media (max-width: 30rem) {
-		.bar {
-			width: 22%;
-		}
 		/* No room for both: the trend takes the bar's place, and more
 		   numbers per row take it too. */
 		.with-trend .bar,
@@ -325,11 +227,6 @@
 			padding-left: 0.5rem;
 		}
 	}
-	@media (forced-colors: active) {
-		.fill {
-			fill: CanvasText;
-		}
-	}
 	/* A label that opens the nodes its row counts. */
 	.to {
 		color: inherit;
@@ -337,6 +234,6 @@
 		text-underline-offset: 0.2em;
 	}
 	.to:hover {
-		text-decoration-color: var(--slate);
+		text-decoration-color: var(--bar);
 	}
 </style>

@@ -366,13 +366,6 @@ anchor: &lt;height&gt; &lt;block hash&gt;</code
 		margin: 1.25rem 0 0;
 		padding-left: 1.25rem;
 	}
-	pre {
-		margin: 1rem 0;
-		padding: 0.75rem 1rem;
-		background: var(--panel);
-		border-left: 2px solid var(--line);
-		font-size: var(--step--1);
-	}
 	dl {
 		margin: 0;
 	}

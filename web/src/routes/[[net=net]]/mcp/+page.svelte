@@ -6,6 +6,7 @@
 	import { defaultWorkers, estimate, mint, WORKERS_MAX } from '#lib/mcp.js';
 	import {
 		EXAMPLE_SESSION,
+		READ_NAMES,
 		READ_TOOLS,
 		SOLVER_INSTALL,
 		WITHHELD,
@@ -16,6 +17,7 @@
 		mcpJson,
 		solverPipe
 	} from '#lib/mcp-page.js';
+	import Endpoint from '#lib/Endpoint.svelte';
 
 	const net = $derived(page.params.net ?? 'main');
 	const name = $derived(networkName(net));
@@ -112,373 +114,323 @@
 	const minutes = (secs) =>
 		secs === null ? '…' : secs < 90 ? `${Math.round(secs)} s` : `${Math.round(secs / 60)} min`;
 	const token = $derived(minted?.token ?? '');
-
-	/** @param {string} text */
-	async function copy(text) {
-		try {
-			await navigator.clipboard.writeText(text);
-		} catch {
-			// The text stays on the page to select by hand.
-		}
-	}
 </script>
 
 <svelte:head>
-	<title>MCP: ask the {name} node from an AI agent</title>
+	<title>MCP: give your agent a Bitcoin {name} node</title>
 	<meta
 		name="description"
 		content="This site's satd node as a public, read-only MCP server: get a token for a few minutes of proof of work and connect Claude Code, Codex or any MCP client."
 	/>
 </svelte:head>
 
-<article class="flow">
-	<h1>Ask the node from an agent</h1>
-	<p class="prose">
-		satd has an MCP server: the node's questions (the chain, the mempool, fees, the network survey,
-		what coin holders attest) as tools an AI agent can call. This site serves its read-only profile
-		for the {name} node, to anyone with a token. A token costs a few minutes of your computer's work,
-		names nobody, and lasts about 30 days.
-	</p>
+<article>
+	<section class="hero">
+		<div>
+			<h1>Give your agent a Bitcoin node</h1>
+			<p class="sub">
+				The <span class="net">{name}</span> chain, the mempool, fees, the network census and
+				attestations as read-only MCP tools. A token is free and names nobody.
+			</p>
+			<dl class="facts">
+				<div><dd>{live?.tools ? live.tools.length : READ_NAMES.length}</dd><dt>read-only tools</dt></div>
+				<div><dd>~10 min</dd><dt>of one core to earn a token</dt></div>
+				<div><dd>~30 days</dd><dt>a token lasts</dt></div>
+			</dl>
+		</div>
+
+		<aside class="card get" id="get" aria-labelledby="get-h" hidden={!offered}>
+			<h2 id="get-h">Get a token</h2>
+			{#if mounted}
+				<div class="mint">
+					<label for="workers">Cores to use</label>
+					<div class="row">
+						<select id="workers" bind:value={workers} disabled={phase === 'solving'}>
+							{#each Array.from({ length: WORKERS_MAX }, (_, i) => i + 1) as n (n)}
+								<option value={n}>{n}</option>
+							{/each}
+						</select>
+						{#if phase === 'solving'}
+							<button type="button" onclick={stop}>Stop</button>
+						{:else}
+							<button type="button" class="primary" onclick={getToken}
+								>{minted ? 'Get another token' : 'Get a token'}</button
+							>
+						{/if}
+					</div>
+
+					{#if phase === 'solving'}
+						<p class="status" aria-live="polite">
+							{#if difficulty === 0}
+								Asking for a challenge…
+							{:else}
+								{count(hashes)} hashes of about {count(difficulty)} expected, {minutes(elapsed)} so far{#if progress.rate > 0},
+									{progress.rate.toFixed(1)} a second: about {minutes(progress.expectedSecs)} in all, on average{/if}.
+							{/if}
+						</p>
+						<progress max={difficulty || 1} value={Math.min(hashes, difficulty)}></progress>
+					{:else if phase === 'failed'}
+						<p class="status" role="alert">{failure}</p>
+					{/if}
+				</div>
+			{/if}
+			<noscript>
+				<p class="context">
+					The button needs script. Without it, <a href="#cli">mint on the command line</a>: the same
+					work, in about half the time.
+				</p>
+			</noscript>
+			<p class="note">
+				Your browser solves a proof of work bound to the latest block. Only the solution is sent.
+				Keep the page open until it is done.
+			</p>
+		</aside>
+	</section>
 
 	<p class="notice" hidden={offered}>
 		This site does not serve the MCP endpoint for the {name} network at the moment.
 	</p>
 
-	<section aria-labelledby="connect">
-		<h2 id="connect">The endpoint</h2>
-		<table class="plain" aria-labelledby="connect">
-			<tbody>
-				<tr><th scope="row">Address</th><td class="mono">{mounted ? url : path}</td></tr>
-				<tr><th scope="row">Transport</th><td>Streamable HTTP, with the token as <code>Authorization: Bearer</code></td></tr>
-				<tr><th scope="row">Tool calls</th><td>{callsText} per token</td></tr>
-				<tr><th scope="row">Sessions</th><td>One at a time per token</td></tr>
-				<tr><th scope="row">Tokens</th><td>{mintText} per address</td></tr>
-				<tr><th scope="row">A token lasts</th><td>4,320 blocks of the {name} chain, about 30 days</td></tr>
-			</tbody>
-		</table>
-		<p class="context">
-			A refusal says why, and when the token expires. A token that keeps going over its limits is
-			dropped and has to be minted again; and when everyone together asks too much, everyone waits a
-			little. There is no way to buy more: for more, <a href="https://epochbtc.github.io/satd/mcp.html"
-				>run your own node</a
-			>, whose MCP server has no limit but yours.
-		</p>
-	</section>
-
-	<section aria-labelledby="get" hidden={!offered}>
-		<h2 id="get">Get a token</h2>
-		<p class="context">
-			Your browser solves a proof of work bound to the {name} chain's latest block: memory-hard
-			Argon2id, about ten minutes of one core, fewer with more. It stays on this page; nothing but the
-			solution is sent. Keep the page open until it is done.
-		</p>
-
-		{#if mounted}
-			<div class="mint">
-				<label for="workers">Cores to use</label>
-				<div class="row">
-					<select id="workers" bind:value={workers} disabled={phase === 'solving'}>
-						{#each Array.from({ length: WORKERS_MAX }, (_, i) => i + 1) as n (n)}
-							<option value={n}>{n}</option>
-						{/each}
-					</select>
-					{#if phase === 'solving'}
-						<button type="button" class="secondary" onclick={stop}>Stop</button>
-					{:else}
-						<button type="button" onclick={getToken}>Get a token</button>
-					{/if}
-				</div>
-
-				{#if phase === 'solving'}
-					<p class="status" aria-live="polite">
-						{#if difficulty === 0}
-							Asking for a challenge…
-						{:else}
-							{count(hashes)} hashes of about {count(difficulty)} expected, {minutes(elapsed)} so far{#if progress.rate > 0},
-								{progress.rate.toFixed(1)} a second: about {minutes(progress.expectedSecs)} in all, on average{/if}.
-						{/if}
-					</p>
-					<progress max={difficulty || 1} value={Math.min(hashes, difficulty)}></progress>
-				{:else if phase === 'failed'}
-					<p class="status" role="alert">{failure}</p>
-				{/if}
-			</div>
-		{/if}
-		<noscript>
-			<p class="context">
-				The button needs script. With it off, mint on the command line instead (below): the same
-				work, done natively, in about half the time.
-			</p>
-		</noscript>
-
+	<div class="stack">
 		{#if minted}
-			<div class="minted" aria-live="polite">
-				<p>
-					Your token, for {name}, valid through block <span class="num">{count(minted.expiry_height)}</span>
-					({count(minted.blocks_left)} blocks from now). Save it: the site keeps no copy, and cannot show
-					it again. Anyone who has it can spend its limits.
+			<section class="card token" aria-labelledby="token-h" aria-live="polite">
+				<h2 id="token-h">
+					Your token <em>valid through block {count(minted.expiry_height)}, {count(minted.blocks_left)} blocks from now</em>
+				</h2>
+				<Endpoint label="Token for {name}" text={token} wrap />
+				<p class="note">
+					Save it now: the site keeps no copy and cannot show it again. Anyone who has it can spend
+					its limits.
 				</p>
-				<div class="snippet">
-					<pre><code>{token}</code></pre>
-					<button type="button" class="copy" onclick={() => copy(token)}>Copy</button>
-				</div>
+			</section>
+		{/if}
 
-				<h3>Claude Code</h3>
-				<div class="snippet">
-					<pre><code>{claudeCommand(url, net, token)}</code></pre>
-					<button type="button" class="copy" onclick={() => copy(claudeCommand(url, net, token))}>Copy</button>
-				</div>
-
-				<h3>Codex</h3>
-				<p class="context">In <code>~/.codex/config.toml</code>, and the token in Codex's environment:</p>
-				<div class="snippet">
-					<pre><code>{codexToml(url, net)}</code></pre>
-					<button type="button" class="copy" onclick={() => copy(codexToml(url, net))}>Copy</button>
-				</div>
-				<div class="snippet">
-					<pre><code>{codexEnv(net, token)}</code></pre>
-					<button type="button" class="copy" onclick={() => copy(codexEnv(net, token))}>Copy</button>
-				</div>
-
-				<h3>Other clients</h3>
-				<p class="context">The shape most clients read (<code>.mcp.json</code>):</p>
-				<div class="snippet">
-					<pre><code>{mcpJson(url, net, token)}</code></pre>
-					<button type="button" class="copy" onclick={() => copy(mcpJson(url, net, token))}>Copy</button>
-				</div>
+		<section class="card" aria-labelledby="connect">
+			<h2 id="connect">
+				Connect your client
+				<em>{token ? 'your token is filled in' : 'put your token where <token> is'}</em>
+			</h2>
+			<div class="clients">
+				<Endpoint label="Claude Code" text={claudeCommand(url, net, token || undefined)} wrap={!!token} />
+				<Endpoint
+					label="Other clients (.mcp.json)"
+					text={mcpJson(url, net, token || undefined)}
+					wrap={!!token}
+				/>
+				<Endpoint label="Codex: ~/.codex/config.toml" text={codexToml(url, net)} />
+				<Endpoint
+					label="Codex: the token, in its environment"
+					text={codexEnv(net, token || undefined)}
+					wrap={!!token}
+				/>
 			</div>
-		{/if}
-	</section>
-
-	<section aria-labelledby="cli" hidden={!offered}>
-		<h2 id="cli">On the command line</h2>
-		<p class="context">
-			For an agent or a script with no browser, or to mint faster: the same solver, built natively.
-			It makes no request of its own; <code>curl</code> fetches the challenge and sends the solution.
-			<code>-j</code> is the cores to use.
-		</p>
-		{#if !mounted}
-			<p class="context">SITE stands for this site's address.</p>
-		{/if}
-		<pre class="block"><code>{SOLVER_INSTALL}
-{solverPipe(origin, net)}</code></pre>
-		<p class="context">
-			The answer is JSON; its <code>token</code> goes where <code>&lt;token&gt;</code> is below.
-		</p>
-		<pre class="block"><code># Claude Code
-{claudeCommand(origin + path, net)}
-
-# Codex: ~/.codex/config.toml, and the token in the environment
-{codexToml(origin + path, net)}
-{codexEnv(net)}</code></pre>
-	</section>
-
-	<section aria-labelledby="tools">
-		<h2 id="tools">What a token can ask</h2>
-		<p class="context">
-			The read-only profile: tools that answer questions and change nothing.
-			{#if live?.tools}
-				The node offers {live.tools.length} of them to this site now.
+			{#if !mounted}
+				<p class="note">SITE stands for this site’s address.</p>
 			{/if}
-		</p>
-		{#each READ_TOOLS as group (group.group)}
-			<table class="plain tools">
-				<caption>{group.group}</caption>
-				<tbody>
-					{#each group.tools as [tool, what] (tool)}
-						<tr><th scope="row"><code>{tool}</code></th><td>{what}</td></tr>
-					{/each}
-				</tbody>
-			</table>
-		{/each}
+		</section>
 
-		<h3>What it cannot</h3>
-		<p class="context">
-			These are left out. To a token they do not exist: the tool list omits them, and calling one
-			gets the same "tool not found" as a name no tool has.
-		</p>
-		<table class="plain tools" aria-label="Tools withheld">
-			<tbody>
-				{#each WITHHELD as [tool, why] (tool)}
-					<tr><th scope="row"><code>{tool}</code></th><td>{why}</td></tr>
+		<section class="card" aria-labelledby="tools">
+			<h2 id="tools">
+				What your agent can ask
+				<em
+					>read-only: nothing changes the node{#if live?.tools}; {live.tools.length} tools offered now{/if}</em
+				>
+			</h2>
+			<div class="groups">
+				{#each READ_TOOLS as group (group.group)}
+					<table class="tools">
+						<caption>{group.group}</caption>
+						<tbody>
+							{#each group.tools as [tool, what] (tool)}
+								<tr><th scope="row"><code>{tool}</code></th><td>{what}</td></tr>
+							{/each}
+						</tbody>
+					</table>
 				{/each}
-			</tbody>
-		</table>
-	</section>
+			</div>
+			<details class="more">
+				<summary>What it cannot ask</summary>
+				<p>To a token these tools do not exist: calling one gets “tool not found”.</p>
+				<table class="tools" aria-label="Tools withheld">
+					<tbody>
+						{#each WITHHELD as [tool, why] (tool)}
+							<tr><th scope="row"><code>{tool}</code></th><td>{why}</td></tr>
+						{/each}
+					</tbody>
+				</table>
+			</details>
+			<details class="more">
+				<summary>An example session</summary>
+				<p>In Claude Code against the signet node. The numbers are illustrative, not this node’s.</p>
+				<pre class="transcript"><code>{EXAMPLE_SESSION}</code></pre>
+			</details>
+		</section>
 
-	<section aria-labelledby="example">
-		<h2 id="example">An example session</h2>
-		<p class="context">
-			An example of the kind of exchange to expect, in Claude Code against the signet node: the
-			numbers are illustrative, not this node's.
-		</p>
-		<pre class="block transcript"><code>{EXAMPLE_SESSION}</code></pre>
-	</section>
+		<div class="grid2 pair">
+			<section class="card" aria-labelledby="limits">
+				<h2 id="limits">The endpoint and its limits</h2>
+				<table class="plain" aria-labelledby="limits">
+					<tbody>
+						<tr><th scope="row">Address</th><td class="mono">{mounted ? url : path}</td></tr>
+						<tr>
+							<th scope="row">Transport</th>
+							<td>Streamable HTTP, token as <code>Authorization: Bearer</code></td>
+						</tr>
+						<tr><th scope="row">Tool calls</th><td>{callsText} per token</td></tr>
+						<tr><th scope="row">Sessions</th><td>One at a time per token</td></tr>
+						<tr><th scope="row">Tokens</th><td>{mintText} per address</td></tr>
+						<tr><th scope="row">A token lasts</th><td>4,320 blocks, about 30 days</td></tr>
+					</tbody>
+				</table>
+				<p class="note">
+					A refusal says why. A token that keeps going over its limits is dropped. No limit can be
+					bought: for more, <a href="https://epochbtc.github.io/satd/mcp.html">run your own node</a>.
+				</p>
+			</section>
 
-	<section aria-labelledby="kept">
-		<h2 id="kept">What the site keeps</h2>
-		<p class="prose">
-			A token is a random number, its network and its expiry height, signed by the site: it names no
-			person and no address, and the site keeps no list of the tokens it has made. While a token is in
-			use the site counts its calls in memory, under that random number, and forgets it an hour after it
-			goes quiet. No token, tool call or answer is logged. The node behind the site never sees your
-			token: every call reaches it under the site's own read-only credential.
-		</p>
-	</section>
+			<section class="card" aria-labelledby="kept">
+				<h2 id="kept">What the site keeps</h2>
+				<ul class="points">
+					<li>
+						A token is a random number, its network and its expiry height, signed by the site. It
+						names no person and no address.
+					</li>
+					<li>The site keeps no list of tokens.</li>
+					<li>
+						While a token is in use its calls are counted in memory, and forgotten an hour after it
+						goes quiet.
+					</li>
+					<li>No token, tool call or answer is logged.</li>
+					<li>The node never sees your token: calls reach it under the site’s read-only credential.</li>
+				</ul>
+			</section>
+		</div>
+
+		<section class="card" id="cli" aria-labelledby="cli-h" hidden={!offered}>
+			<h2 id="cli-h">Mint on the command line <em>no browser, about twice as fast</em></h2>
+			<Endpoint label="Install the solver, then mint" text={`${SOLVER_INSTALL}\n${solverPipe(origin, net)}`} />
+			<p class="note">
+				The solver makes no request of its own: <code>curl</code> fetches the challenge and sends the
+				solution. <code>-j</code> is the cores to use. The answer is JSON; its <code>token</code> goes
+				into the client configuration above.
+			</p>
+		</section>
+	</div>
 </article>
 
 <style>
-	.context {
-		font-size: var(--step--1);
-		color: var(--ink-soft);
-		margin: 0.5rem 0 1rem;
+	.net {
+		text-transform: capitalize;
 	}
-	.notice {
-		color: var(--ink-soft);
-		border-left: 3px solid var(--copper);
-		padding-left: 0.75rem;
+	.hero {
+		display: grid;
+		grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+		gap: 32px;
+		padding-block: 40px 28px;
+		margin-top: 0;
+		align-items: center;
 	}
-	section {
-		margin-top: 3rem;
+	.hero h1 {
+		font-size: clamp(2rem, 4.6vw, 3rem);
+		line-height: 1.05;
 	}
+	.facts {
+		display: grid;
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+		gap: 12px;
+		margin-top: 24px;
+		padding-top: 16px;
+		border-top: 1px solid var(--line);
+	}
+	.facts dd {
+		margin: 0;
+		font: 600 1.625rem/1.1 var(--cond);
+	}
+	.facts dt {
+		font-size: var(--tiny);
+		color: var(--ink-2);
+	}
+	.get h2 {
+		font-size: 1.375rem;
+	}
+	.get[hidden],
 	section[hidden],
 	.notice[hidden] {
 		display: none;
 	}
-	h2 {
-		margin-bottom: 0.5rem;
-	}
-	h3 {
-		font-size: var(--step-0);
-		font-weight: 600;
-		margin: 1.75rem 0 0.25rem;
-	}
-	label {
+	.mint label {
 		display: block;
-		font-size: var(--step--1);
-		color: var(--ink-soft);
-		margin-bottom: 0.25rem;
+		margin-bottom: 4px;
 	}
 	.row {
 		display: flex;
-		gap: 0.5rem;
+		gap: 8px;
 		flex-wrap: wrap;
-		align-items: center;
+		align-items: stretch;
 	}
-	select {
-		font: inherit;
-		font-size: var(--step--1);
-		padding: 0.45rem 0.5rem;
-		color: var(--ink);
-		background: var(--paper);
-		border: 1px solid var(--ink-faint);
-		border-radius: 3px;
-	}
-	button {
-		font: inherit;
-		padding: 0.45rem 1.1rem;
-		color: var(--paper);
-		background: var(--slate);
-		border: 1px solid var(--slate);
-		border-radius: 3px;
-		cursor: pointer;
-	}
-	button.secondary,
-	button.copy {
-		color: var(--ink);
-		background: transparent;
-		border-color: var(--ink-faint);
-	}
-	button.copy {
-		font-size: var(--step--1);
-		padding: 0.2rem 0.6rem;
-		align-self: flex-start;
-	}
-	button:focus-visible,
-	select:focus-visible {
-		outline: 2px solid var(--copper);
-		outline-offset: 2px;
+	.row button {
+		flex: 1 1 auto;
 	}
 	.status {
-		font-size: var(--step--1);
-		color: var(--ink-soft);
-		margin: 0.75rem 0 0.4rem;
+		font-size: var(--small);
+		color: var(--ink-2);
+		margin: 12px 0 6px;
 	}
-	progress {
-		width: 100%;
-		height: 0.4rem;
-		accent-color: var(--copper);
+	.pair {
+		margin-top: 0;
 	}
-	.minted {
-		margin-top: 1.5rem;
+	.clients {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 10px;
+		align-items: start;
 	}
-	.snippet {
-		display: flex;
-		gap: 0.5rem;
-		margin-top: 0.5rem;
+	.token h2 em {
+		font-variant-numeric: tabular-nums;
 	}
-	.snippet pre,
-	pre.block {
-		flex: 1;
-		min-width: 0;
-		padding: 0.75rem 0.9rem;
-		border: 1px solid var(--line);
-		border-radius: 3px;
-		white-space: pre;
-		overflow-x: auto;
+	.groups {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 20px 32px;
+		align-items: start;
 	}
-	.snippet pre {
-		white-space: pre-wrap;
-		overflow-wrap: anywhere;
-	}
-	.transcript {
-		font-size: 0.8rem;
-		line-height: 1.5;
-	}
-	.mono {
-		font-family: var(--mono);
-		font-size: var(--step--1);
-		overflow-wrap: anywhere;
-	}
-	.num {
-		color: var(--slate);
-	}
-	.plain {
-		border-collapse: collapse;
-		width: 100%;
-		margin-bottom: 1rem;
-	}
-	.plain caption {
-		text-align: left;
-		font-size: var(--step--1);
-		color: var(--ink-faint);
-		padding: 1rem 0 0.25rem;
-	}
-	.plain th,
-	.plain td {
-		padding: 0.45rem 1.25rem 0.45rem 0;
-		text-align: left;
-		vertical-align: baseline;
-		font-weight: 400;
-		border-bottom: 1px solid var(--line);
-	}
-	.plain tbody th {
-		color: var(--ink-soft);
-		width: 40%;
+	.tools caption {
+		font-size: 0.9375rem;
+		padding-bottom: 4px;
 	}
 	.tools tbody th {
-		width: 16rem;
+		width: 13.5rem;
 		white-space: nowrap;
 	}
-	.tools td {
-		font-size: var(--step--1);
-		color: var(--ink-soft);
+	.transcript {
+		white-space: pre;
 	}
-	@media (max-width: 40rem) {
+	@media (max-width: 760px) {
+		.hero {
+			grid-template-columns: minmax(0, 1fr);
+			padding-block: 28px 20px;
+			gap: 24px;
+		}
+		.clients,
+		.groups {
+			grid-template-columns: minmax(0, 1fr);
+		}
 		.tools tbody th {
 			width: auto;
 			white-space: normal;
 			overflow-wrap: anywhere;
+		}
+		.tools tbody th,
+		.tools tbody td {
+			display: block;
+			padding-right: 0;
+		}
+		.tools tbody th {
+			border-bottom: 0;
+			padding-bottom: 0;
+		}
+		.tools tbody td {
+			padding-top: 0.1rem;
 		}
 	}
 </style>

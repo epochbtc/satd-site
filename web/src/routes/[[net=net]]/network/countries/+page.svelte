@@ -29,7 +29,7 @@
 		{
 			key: 'co_other',
 			label: 'Other',
-			note: 'Every country with fewer nodes than the crawling node’s minimum (10 unless its operator set another), added together, so that no row stands for a handful of nodes.'
+			note: 'Every country under the crawling node’s minimum (10 unless its operator set another), together, so no row stands for a handful of nodes.'
 		},
 		{
 			key: 'co_unknown',
@@ -39,7 +39,7 @@
 		{
 			key: 'co_onion',
 			label: 'Tor onion',
-			note: 'An onion address says nothing about where its node is, so onion nodes have no country.'
+			note: 'An onion address does not say where its node is.'
 		}
 	];
 	/** @param {string} key */
@@ -56,31 +56,41 @@
 	/>
 </svelte:head>
 
-<article class="flow" data-co={t('co_state')} data-credit={ts('has_country_credit')}>
-	<SurveyNav {net} current="countries" />
-	<h1>Countries on the {name} network</h1>
-	<p class="context">
-		Totals only: no node is given a country anywhere on this site, and a country with only a few nodes is
-		counted with the others (<a href="{prefix}/network/method#published">why</a>).
+<article data-co={t('co_state')} data-credit={ts('has_country_credit')}>
+	<header class="pagehead">
+		<div>
+			<h1>Countries</h1>
+			<p class="snap if-ready">
+				<span class="net">{name}</span>, <span class="nowrap">{t('co_fetched')}</span>:
+				{t('co_total')} reachable nodes, {t('co_listed')} countries listed.
+			</p>
+		</div>
+		<SurveyNav {net} current="countries" />
+	</header>
+
+	<p class="notice if-none">The node has not answered yet.</p>
+	<p class="notice if-off">
+		The crawler is not counting now (<a href="{prefix}/network">why</a>).
+	</p>
+	<p class="notice if-nofile">
+		This node counts no countries: it has no country file (<code>-countryfile</code>).
 	</p>
 
-	<section aria-labelledby="by-country">
-		<h2 id="by-country">By country</h2>
-		<p class="if-none context">The node has not answered yet.</p>
-		<p class="if-off context">
-			This node’s crawler is not counting now (<a href="{prefix}/network">why</a>).
-		</p>
-		<p class="if-nofile context">
-			This node has no country file, so it counts no countries. Its operator can give it one
-			(<code>-countryfile</code>); the node reads only the country from it.
-		</p>
-		<div class="if-ready">
-			<p class="context">
-				{t('co_total')} reachable nodes, as of <span class="nowrap">{t('co_fetched')}</span>;
-				{t('co_listed')} countries have a row of their own.
-			</p>
+	<div class="stack if-ready">
+		<section class="card" aria-labelledby="map">
+			<h2 id="map">On a map <em>shaded by count</em></h2>
+			<noscript><p class="context">The map needs script; the table has every number.</p></noscript>
+			{#if countries.length}
+				<WorldMap {countries} />
+			{/if}
+		</section>
+
+		<section class="card" aria-labelledby="by-country">
+			<h2 id="by-country">
+				By country <a href="{prefix}/network/method#published">Totals only: why</a>
+			</h2>
 			<div class="fit">
-				<table class="countries" aria-labelledby="by-country">
+				<table class="countries ranked" aria-labelledby="by-country">
 					<thead>
 						<tr>
 							<th scope="col">Country</th>
@@ -94,11 +104,8 @@
 						{#each FOOT as f (f.key)}
 							<tr>
 								<th scope="row" aria-describedby={noteId(f.key)}
-									><span title={f.note}>{f.label}</span><a
-										class="mark"
-										href="#{noteId(f.key)}"
-										aria-hidden="true"
-										tabindex="-1">{mark(f.key)}</a
+									><span title={f.note}>{f.label}</span><span class="mark" aria-hidden="true"
+										>{mark(f.key)}</span
 									></th
 								>
 								<td class="num">{t(f.key)}</td>
@@ -120,45 +127,25 @@
 					</tfoot>
 				</table>
 			</div>
-			<ol class="notes">
-				{#each FOOT as f (f.key)}
-					<li id={noteId(f.key)} value={mark(f.key)}>
-						<span class="label">{f.label}:</span>
-						{f.note}
-					</li>
-				{/each}
-			</ol>
-			<p class="context credit">Country data: {ts('country_credit')}.</p>
-		</div>
-	</section>
-
-	<section class="if-ready" aria-labelledby="map">
-		<h2 id="map">On a map</h2>
-		<p class="context">
-			Each country shaded by its count. Countries counted under Other are left blank, like those with
-			no nodes.
-		</p>
-		<noscript><p class="context">The map needs script; the table above has every number.</p></noscript>
-		{#if countries.length}
-			<WorldMap {countries} />
-		{/if}
-	</section>
+			<details class="more">
+				<summary>What the last rows mean</summary>
+				<ol class="notes">
+					{#each FOOT as f (f.key)}
+						<li id={noteId(f.key)} value={mark(f.key)}>
+							<span class="label">{f.label}:</span>
+							{f.note}
+						</li>
+					{/each}
+				</ol>
+			</details>
+			<p class="note credit">Country data: {ts('country_credit')}.</p>
+		</section>
+	</div>
 </article>
 
 <style>
-	.context {
-		font-size: var(--step--1);
-		color: var(--ink-soft);
-		margin: 0.5rem 0 1rem;
-	}
-	.nowrap {
-		white-space: nowrap;
-	}
-	section {
-		margin-top: 3rem;
-	}
-	h2 {
-		margin-bottom: 0.5rem;
+	.net {
+		text-transform: capitalize;
 	}
 	[data-co]:not([data-co='none']) .if-none,
 	[data-co]:not([data-co='off']) .if-off,
@@ -166,92 +153,6 @@
 	[data-co]:not([data-co='ready']) .if-ready,
 	[data-credit='no'] .credit {
 		display: none;
-	}
-	.fit {
-		overflow-x: auto;
-	}
-	.countries {
-		width: 100%;
-		border-collapse: collapse;
-		font-variant-numeric: lining-nums tabular-nums;
-	}
-	.countries :global(th),
-	.countries :global(td) {
-		padding: 0.5rem 0;
-		text-align: left;
-		vertical-align: baseline;
-		border-bottom: 1px solid var(--line);
-		font-weight: 400;
-	}
-	.countries thead th {
-		font-size: var(--step--1);
-		color: var(--ink-faint);
-		padding-top: 0;
-	}
-	.countries :global(th[scope='row']) {
-		padding-right: 0.75rem;
-	}
-	.countries :global(.cc) {
-		font-size: var(--step--1);
-		color: var(--ink-faint);
-		margin-left: 0.25rem;
-	}
-	.countries :global(.num) {
-		text-align: right;
-		color: var(--slate);
-		white-space: nowrap;
-		padding-right: 0.75rem;
-	}
-	.countries thead .num {
-		color: var(--ink-faint);
-	}
-	.countries :global(.share) {
-		text-align: right;
-		font-size: var(--step--1);
-		color: var(--ink-soft);
-		white-space: nowrap;
-		width: 4.5rem;
-		padding-right: 1rem;
-	}
-	.countries :global(.bar) {
-		width: 30%;
-		vertical-align: middle;
-	}
-	.countries :global(.bar svg) {
-		display: block;
-		overflow: visible;
-	}
-	.countries :global(.track) {
-		fill: var(--line);
-	}
-	.countries :global(.fill) {
-		fill: var(--slate);
-	}
-	.countries tfoot th,
-	.countries tfoot td {
-		border-bottom: 0;
-		color: var(--ink-soft);
-	}
-	.countries tfoot .fill {
-		fill: var(--ink-faint);
-	}
-	.mark {
-		font-size: 0.7em;
-		vertical-align: super;
-		line-height: 0;
-		margin-left: 0.15em;
-		color: var(--ink-faint);
-		text-decoration: none;
-	}
-	.notes {
-		margin: 0.75rem 0 0;
-		padding-left: 1.25rem;
-		font-size: var(--step--1);
-		line-height: 1.5;
-		color: var(--ink-faint);
-	}
-	.notes .label {
-		color: var(--ink-soft);
 	}
 	/* On a phone the bar gives its room to the names. */
 	@media (max-width: 30rem) {

@@ -1,15 +1,22 @@
 <script>
+	import { onMount } from 'svelte';
 	import { page } from '$app/state';
 	import { slot } from '#lib/slot.js';
-	import { site, statusSlots, follow } from '#lib/site.svelte.js';
+	import { site, statusSlots, follow, followCrawl } from '#lib/site.svelte.js';
+	import { crawlSlots } from '#lib/crawl.js';
 	import { networkName } from '#lib/format.js';
+	import { claudeCommand, endpointPath } from '#lib/mcp-page.js';
+	import Connect from '#lib/Connect.svelte';
 
 	const net = $derived(page.params.net ?? 'main');
 	const name = $derived(networkName(net));
+	const prefix = $derived(net === 'main' ? '' : `/${net}`);
 	const s = $derived(/** @type {Record<string, string | undefined>} */ (statusSlots(site.status[net])));
+	const c = $derived(/** @type {Record<string, string | undefined>} */ (crawlSlots(site.crawl[net])));
 	const cli = $derived(net === 'main' ? 'sat-cli' : `sat-cli -${net}`);
 
 	$effect(() => follow(net));
+	$effect(() => followCrawl(net));
 
 	// A new block: mark the tip once. The first value is the one the page was
 	// served with, and is not new.
@@ -24,125 +31,212 @@
 		}
 		seen = height;
 	});
+
+	// The site's own address, once the page runs: an onion visitor sees the
+	// onion's. Before that, and with script off, the addresses say SITE.
+	let origin = $state('https://SITE');
+	onMount(() => {
+		origin = location.origin;
+	});
+
+	// Whether this site serves the MCP endpoint for the network: asked once
+	// the page runs. Until it says no, the entry is shown.
+	let mcp = $state(/** @type {Record<string, boolean>} */ ({}));
+	$effect(() => {
+		const n = net;
+		fetch(`/api/v1/${n}/mcp/tools`)
+			.then((r) => (r.ok ? r.json() : null))
+			.then((v) => {
+				if (v && typeof v.offered === 'boolean') mcp[n] = v.offered;
+			})
+			.catch(() => {});
+	});
+
+	/**
+	 * The ways in that are live. Another (a wallet's server, an onion
+	 * address, JSON-RPC) is another entry here.
+	 * @type {import('#lib/Connect.svelte').Method[]}
+	 */
+	const methods = $derived([
+		...(mcp[net] === false
+			? []
+			: [
+					{
+						id: 'agent',
+						tab: 'AI agent',
+						hint: 'MCP server',
+						title: 'Give your agent a Bitcoin node',
+						pitch:
+							'The chain, the mempool, fees, the network census and attestations as read-only MCP tools. A token is free: your browser earns it with a few minutes of work.',
+						endpoints: [
+							{ label: 'Claude Code', text: claudeCommand(origin + endpointPath(net), net) },
+							{ label: 'Any MCP client', text: origin + endpointPath(net) }
+						],
+						actions: [{ label: 'Get a token', href: `${prefix}/mcp`, primary: true }]
+					}
+				]),
+		{
+			id: 'api',
+			tab: 'Site API',
+			hint: 'JSON, no key',
+			title: 'Read it as JSON',
+			pitch: 'The node’s status, the census and the attestation report over plain GET requests.',
+			endpoints: [
+				{ label: 'Node status', text: `curl ${origin}/api/v1/${net}/status` },
+				{ label: 'Census counts', text: `curl ${origin}/api/v1/${net}/network` }
+			],
+			actions: [{ label: 'See every endpoint', href: `${prefix}/api` }]
+		}
+	]);
 </script>
 
 <svelte:head>
-	<title>satd {name} node</title>
-	<meta name="description" content="What a public satd node on {name} sees right now." />
+	<title>satd public {name} node</title>
+	<meta
+		name="description"
+		content="A free, public Bitcoin {name} node: connect an AI agent over MCP, read its JSON API, and see the network it counts."
+	/>
 </svelte:head>
 
-<article class="flow">
-	<section class="node" data-fresh={slot('fresh', s.fresh)} data-sync={slot('sync', s.sync)}>
-		<h1 class="visually-hidden">The {name} node</h1>
-		<p class="lede" aria-live="polite">
-			<span class="if-none">This {name} node has not answered yet. Its numbers appear here once it does.</span>
-			<span class="if-stale"
-				>The node did not answer the last request. As of {slot('fetched', s.fetched)}:</span
-			>
-			<span class="if-synced">
-				This {name} node is at block
-				<span class="num tip" class:fresh>{slot('height', s.height)}</span>, connected to
-				<span class="num">{slot('peers', s.peers)}</span>, and has been running for
-				<span class="num">{slot('uptime', s.uptime)}</span>.
-			</span>
-			<span class="if-syncing">
-				This {name} node is catching up with the chain: block
-				<span class="num tip" class:fresh>{slot('height', s.height)}</span> of
-				<span class="num">{slot('headers', s.headers)}</span> headers so far, with
-				<span class="num">{slot('peers', s.peers)}</span>. It has been running for
-				<span class="num">{slot('uptime', s.uptime)}</span>.
-			</span>
+<article>
+	<section class="hero">
+		<div>
+			<h1>A free, public Bitcoin node. Connect to it.</h1>
+			<p class="sub">
+				Connect your AI agent over MCP or read the JSON API. No account, no API key.
+			</p>
+			<div class="cta">
+				<a class="btn primary" href="{prefix}/mcp">Get an MCP token</a>
+				<a class="btn" href="{prefix}/api">Use the API</a>
+				<a class="btn" href="{prefix}/network">See the network</a>
+			</div>
+		</div>
+		<aside
+			class="live"
+			aria-label="Node status"
+			data-fresh={slot('fresh', s.fresh)}
+			data-sync={slot('sync', s.sync)}
+			data-crawl={slot('crawl', c.crawl)}
+		>
+			<div class="live-head" aria-live="polite">
+				<span><span class="net">{name}</span> node</span>
+				<span class="pill off if-none">No answer yet</span>
+				<span class="pill warn if-stale">No answer since {slot('fetched', s.fetched)}</span>
+				<span class="pill if-synced">In sync</span>
+				<span class="pill warn if-syncing">Syncing</span>
+			</div>
+			<p class="tip-line if-answered" aria-live="polite">
+				<span class="tip num" class:fresh>{slot('height', s.height)}</span>
+			</p>
+			<p class="tip-line if-none"><span class="tip">–</span></p>
+			<p class="tip-label if-synced">Block height, updated live</p>
+			<p class="tip-label if-syncing">
+				Block height, of <span class="num">{slot('headers', s.headers)}</span> headers
+			</p>
+			<p class="tip-label if-stale">Block height at {slot('fetched', s.fetched)}, the node’s last answer</p>
+			<p class="tip-label if-none">Its numbers appear once the node answers.</p>
+			<dl class="facts if-answered">
+				<div><dt>Connected to</dt><dd class="num">{slot('peers', s.peers)}</dd></div>
+				<div><dt>Running for</dt><dd>{slot('uptime', s.uptime)}</dd></div>
+				<div><dt>Version</dt><dd class="ua">{slot('user_agent', s.user_agent)}</dd></div>
+				<div class="if-counting">
+					<dt>Network seen</dt>
+					<dd><span class="num">{slot('reach_total', c.reach_total)}</span> nodes</dd>
+				</div>
+			</dl>
+		</aside>
+	</section>
+
+	<section class="band" id="connect" aria-labelledby="connect-h">
+		<h2 id="connect-h">Connect to the node</h2>
+		<p class="h2sub">Every address below is copy and paste.</p>
+		<Connect {methods} />
+		<noscript><p class="note">SITE stands for this site’s address.</p></noscript>
+	</section>
+
+	<section class="band" aria-labelledby="sees" data-crawl={slot('crawl', c.crawl)}>
+		<h2 id="sees">What this node sees</h2>
+		<p class="h2sub">Open data, counted by the node itself.</p>
+		<div class="explore">
+			<a href="{prefix}/network">
+				<span class="big num if-counting">{slot('reach_total', c.reach_total)}</span>
+				<span class="big if-not-counting">Count</span>
+				<span class="what">Network census</span>
+				<span class="cap">Reachable nodes by software, country and transport.</span>
+			</a>
+			<a href="{prefix}/network/transport">
+				<span class="big num if-counting">{slot('tr_v2_any_pct', c.tr_v2_any_pct)}</span>
+				<span class="big if-not-counting">v2</span>
+				<span class="what">Encrypted transport</span>
+				<span class="cap">Share of nodes that speak BIP 324 v2.</span>
+			</a>
+			<a href="{prefix}/nap">
+				<span class="big">Sign</span>
+				<span class="what">Node attestations</span>
+				<span class="cap">Coin holders sign statements with their coins. Add yours.</span>
+			</a>
+		</div>
+	</section>
+
+	<section class="band own">
+		<p>
+			<strong>Want this at home?</strong> Everything here is one satd node. Yours answers only to you.
 		</p>
-		<p class="detail prose if-answered">
-			{slot('peers_out', s.peers_out)} of its connections are outbound and {slot(
-				'peers_in',
-				s.peers_in
-			)} inbound. It announces itself as <code>{slot('user_agent', s.user_agent)}</code>.
-		</p>
-		<details class="asked">
-			<summary>What the node was asked</summary>
-			<pre><code>{cli} getblockchaininfo
+		<a class="btn" href="https://epochbtc.github.io/satd/installing.html">Install satd</a>
+	</section>
+
+	<details class="asked">
+		<summary>What the node was asked</summary>
+		<pre><code>{cli} getblockchaininfo
 {cli} getnetworkinfo
 {cli} uptime</code></pre>
-			<p>
-				The site asks every few seconds and serves the last answer to everyone, so reading this page
-				costs the node nothing. Your own node answers the same commands.
-			</p>
-		</details>
-	</section>
-
-	<section class="coming flow" aria-labelledby="coming">
-		<h2 id="coming">What this site shows</h2>
-		<dl>
-			<dt><a href="{net === 'main' ? '' : `/${net}`}/network">The network survey</a></dt>
-			<dd>
-				The reachable Bitcoin network as this node's crawler counts it: how many nodes, which
-				software they run, how many speak the encrypted v2 transport. No node's clearnet address is
-				published.
-			</dd>
-			<dt><a href="{net === 'main' ? '' : `/${net}`}/nap">Node attestations</a></dt>
-			<dd>
-				What coin holders have signed with the keys of their coins, weighted by the coins behind each
-				statement.
-			</dd>
-			<dt>MCP for agents</dt>
-			<dd>A read-only MCP endpoint that an agent can query with a token earned by proof of work.</dd>
-		</dl>
-		<p class="prose">The survey and the attestations are here now; MCP is still to come.</p>
-	</section>
-
-	<section class="own flow" aria-labelledby="own">
-		<h2 id="own">Run your own</h2>
-		<p class="prose">
-			Everything on this site comes from one node's public interfaces. A satd node of your own
-			answers the same questions for you, without asking anyone.
-			<a href="https://epochbtc.github.io/satd/installing.html">Install satd</a>.
-		</p>
-	</section>
+		<p>Asked every few seconds; the last answer is served to everyone.</p>
+	</details>
 </article>
 
 <style>
-	.visually-hidden {
-		position: absolute;
-		width: 1px;
-		height: 1px;
-		overflow: hidden;
-		clip-path: inset(50%);
-		white-space: nowrap;
+	.hero,
+	.band {
+		margin-top: 0;
 	}
-
-	.lede {
-		font-size: var(--step-2);
-		line-height: 1.3;
-		letter-spacing: -0.01em;
-		text-wrap: pretty;
+	.hero {
+		display: grid;
+		grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+		gap: 32px;
+		padding-block: 48px 40px;
+		align-items: center;
 	}
-	.if-stale {
-		display: block;
-		font-size: var(--step-0);
-		line-height: 1.6;
-		color: var(--warn);
-		margin-bottom: 0.5rem;
+	.hero h1 {
+		font-size: clamp(2.125rem, 5.2vw, 3.375rem);
+		line-height: 1.05;
 	}
-
-	/* The gateway sets data-fresh and data-sync; each sentence is in the page
-	   and these pick the one that is true. */
-	[data-fresh='none'] :is(.if-stale, .if-synced, .if-syncing, .if-answered),
-	[data-fresh='live'] :is(.if-none, .if-stale),
-	[data-fresh='stale'] .if-none,
-	[data-sync='synced'] .if-syncing,
-	[data-sync='syncing'] .if-synced {
-		display: none;
+	.live {
+		background: var(--surface);
+		border: 1px solid var(--line);
+		border-radius: var(--radius);
+		padding: 20px;
+		min-width: 0;
 	}
-	[data-fresh='stale'] .lede .num {
-		color: var(--ink-faint);
+	.live-head {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: space-between;
+		align-items: center;
+		gap: 4px 12px;
+		font-size: var(--tiny);
+		color: var(--ink-2);
 	}
-
+	.net {
+		text-transform: capitalize;
+	}
+	.tip-line {
+		margin: 10px 0 2px;
+		font: 600 clamp(2.5rem, 6vw, 3.75rem) / 1 var(--cond);
+		color: var(--accent-text);
+	}
 	.tip {
-		color: var(--copper);
-		font-weight: 700;
-		text-decoration: underline 2px transparent;
-		text-underline-offset: 0.2em;
+		text-decoration: underline 3px transparent;
+		text-underline-offset: 0.12em;
 	}
 	/* A new block: the tip is underlined, then the line fades. */
 	.tip.fresh {
@@ -156,41 +250,114 @@
 			text-decoration-color: transparent;
 		}
 	}
-
-	.detail {
-		margin-top: 1.25rem;
+	.tip-label {
+		font-size: var(--tiny);
+		color: var(--ink-3);
 	}
-
-	.asked {
-		margin-top: 1.5rem;
-		font-size: var(--step--1);
-		color: var(--ink-faint);
+	.facts {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 12px;
+		margin: 18px 0 0;
+		padding-top: 14px;
+		border-top: 1px solid var(--line);
 	}
-	.asked summary {
-		cursor: pointer;
-		width: fit-content;
+	.facts dt {
+		font-size: 0.75rem;
+		color: var(--ink-3);
 	}
-	.asked pre {
-		margin: 0.75rem 0;
-		padding: 0.75rem 1rem;
-		background: var(--panel);
-		border-left: 2px solid var(--line);
-		color: var(--ink);
-	}
-
-	.coming,
-	.own {
-		margin-top: 4rem;
-	}
-	dl {
+	.facts dd {
 		margin: 0;
+		font: 500 1.125rem/1.3 var(--cond);
+		overflow-wrap: anywhere;
 	}
-	dt {
+	.facts .ua {
+		font: 500 var(--small) / 1.6 var(--mono);
+	}
+
+	/* The gateway sets data-fresh, data-sync and data-crawl; every variant is
+	   in the page and these pick the one that is true. */
+	[data-fresh='none'] :is(.if-stale, .if-synced, .if-syncing, .if-answered),
+	[data-fresh='live'] :is(.if-none, .if-stale),
+	[data-fresh='stale'] :is(.if-none, .pill.if-synced, .pill.if-syncing, .tip-label:not(.if-stale)),
+	[data-sync='synced'] .if-syncing,
+	[data-sync='syncing'] .if-synced,
+	[data-crawl]:not([data-crawl='counting']) .if-counting,
+	[data-crawl='counting'] .if-not-counting {
+		display: none;
+	}
+	[data-fresh='stale'] .tip-line,
+	[data-fresh='none'] .tip-line {
+		color: var(--ink-3);
+	}
+
+	.band {
+		padding-block: 28px 8px;
+	}
+	.band h2 {
+		font-size: 1.625rem;
+		margin: 0 0 4px;
+	}
+	.h2sub {
+		color: var(--ink-2);
+		margin: 0 0 20px;
+	}
+
+	.explore {
+		display: grid;
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+		gap: 16px;
+	}
+	.explore a {
+		text-decoration: none;
+		background: var(--surface);
+		border: 1px solid var(--line);
+		border-radius: var(--radius);
+		padding: 18px;
+		display: grid;
+		gap: 4px;
+		align-content: start;
+	}
+	.explore a:hover {
+		border-color: var(--ink-3);
+	}
+	.big {
+		font: 600 2.125rem/1 var(--cond);
+	}
+	.what {
 		font-weight: 600;
-		margin-top: 1rem;
 	}
-	dd {
-		margin: 0.25rem 0 0;
-		color: var(--ink-soft);
+	.cap {
+		color: var(--ink-2);
+		font-size: var(--small);
+	}
+
+	.own {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 16px;
+		margin-top: 36px;
+		padding-block: 28px 0;
+		border-top: 1px solid var(--line);
+	}
+	.own p {
+		color: var(--ink-2);
+	}
+	.own strong {
+		color: var(--ink);
+		font-weight: 600;
+	}
+
+	@media (max-width: 760px) {
+		.hero {
+			grid-template-columns: minmax(0, 1fr);
+			padding-block: 28px 24px;
+			gap: 24px;
+		}
+		.explore {
+			grid-template-columns: minmax(0, 1fr);
+		}
 	}
 </style>

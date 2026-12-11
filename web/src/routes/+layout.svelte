@@ -14,12 +14,23 @@
 	});
 	/** @param {string} network @param {string} path */
 	const href = (network, path) => (network === 'main' ? '' : `/${network}`) + path || '/';
+
+	/** The site's sections: a path within the network, and its name. */
+	const SECTIONS = [
+		['', 'Connect'],
+		['/network', 'Network census'],
+		['/nap', 'Attestations'],
+		['/mcp', 'MCP'],
+		['/api', 'API']
+	];
+	/** @param {string} path */
+	const on = (path) => (path === '' ? within === '' : within === path || within.startsWith(`${path}/`));
 </script>
 
 <div class="page">
-	<header class="masthead">
-		<div class="sections">
-			<a class="wordmark" href={href(net, '')} aria-label="satd">
+	<header class="top">
+		<div class="wrap">
+			<a class="brand" href={href(net, '')} aria-label="satd public node: home">
 				<!-- The satd lockup (mark and wordmark). The orange half keeps the
 				     brand colour; the rest follows --brand-ink, light or dark. -->
 				<svg viewBox="168 113 944 286" aria-hidden="true" focusable="false">
@@ -36,136 +47,164 @@
 						<path d="M994.9 365.0Q970.0 365.0 955.0 347.6Q940.0 330.2 940.0 300.5V258.5Q940.0 229.1 955.0 211.55Q970.0 194.0 994.9 194.0Q1015.3 194.0 1027.0 205.70000000000002Q1035.7 214.70000000000002 1037.8 228.5H1038.7L1037.2 188.0V143.0H1082.2V362.0H1038.7V330.5H1037.8Q1035.7 344.3 1027.0 353.0Q1015.3 365.0 994.9 365.0ZM1011.1 326.0Q1023.4 326.0 1030.3 318.95Q1037.2 311.9 1037.2 299.0V260.0Q1037.2 247.10000000000002 1030.3 240.05Q1023.4 233.0 1011.1 233.0Q998.5 233.0 991.75 240.05Q985.0 247.10000000000002 985.0 260.0V299.0Q985.0 311.9 991.75 318.95Q998.5 326.0 1011.1 326.0Z" />
 					</g>
 				</svg>
+				<span>public node</span>
 			</a>
-			<nav aria-label="Sections">
-				<a
-					href={href(net, '/network')}
-					aria-current={within.startsWith('/network') ? 'page' : undefined}>Network</a
-				>
-				<a href={href(net, '/nap')} aria-current={within.startsWith('/nap') ? 'page' : undefined}
-					>Attestations</a
-				>
-				<a href={href(net, '/mcp')} aria-current={within.startsWith('/mcp') ? 'page' : undefined}
-					>MCP</a
-				>
+			<nav class="nav" aria-label="Site">
+				{#each SECTIONS as [path, label] (path)}
+					<a href={href(net, path)} aria-current={on(path) ? 'page' : undefined}>{label}</a>
+				{/each}
+			</nav>
+			<!-- Every network is in the page; the gateway's data-served on <html>
+			     shows the ones it serves. -->
+			<nav class="nets" aria-label="Network">
+				{#each NETWORKS as n (n)}
+					<a data-net={n} href={href(n, within)} aria-current={n === net ? 'page' : undefined}
+						>{networkName(n)}</a
+					>
+				{/each}
 			</nav>
 		</div>
-		<!-- Every network is in the page; the gateway's data-served on <html>
-		     shows the ones it serves. -->
-		<nav class="networks" aria-label="Network">
-			{#each NETWORKS as n (n)}
-				<a data-net={n} href={href(n, within)} aria-current={n === net ? 'page' : undefined}
-					>{networkName(n)}</a
-				>
-			{/each}
-		</nav>
 	</header>
 
-	<main>
+	<main class="wrap">
 		{@render children()}
 	</main>
 
-	<footer class="colophon">
-		<p>
-			Served by a <a href="https://github.com/epochbtc/satd">satd</a> node through
-			<a href="https://github.com/epochbtc/satd-site">satd-site</a>, whose code anyone can run beside
-			their own node.
-		</p>
-		<ul>
-			<li><a href="https://epochbtc.github.io/satd/">Operator Manual</a></li>
-			<li><a href="https://github.com/epochbtc/satd/releases">Releases</a></li>
-			<li><a href={href(net, '/api')}>API</a></li>
-			<li><a href={href(net, '/about')}>About this site</a></li>
-		</ul>
+	<footer class="wrap">
+		<div>
+			<span>Served by a <a href="https://github.com/epochbtc/satd">satd</a> node</span>
+			<a href="https://epochbtc.github.io/satd/">Operator Manual</a>
+			<a href="https://github.com/epochbtc/satd-site">Source</a>
+			<a href={href(net, '/about')}>About and privacy</a>
+		</div>
 	</footer>
 </div>
 
 <style>
-	.masthead {
+	.page {
+		min-height: 100vh;
 		display: flex;
-		align-items: center;
-		justify-content: space-between;
+		flex-direction: column;
+	}
+	main {
+		flex: 1;
+		width: 100%;
+	}
+	.top {
+		background: var(--surface);
+		border-bottom: 1px solid var(--line);
+	}
+	.top .wrap {
+		display: flex;
 		flex-wrap: wrap;
-		gap: 0.5rem 1rem;
-		padding: 1.5rem 0 3rem;
+		align-items: center;
+		gap: 8px 24px;
+		padding-block: 12px;
 	}
-	.sections {
+	.brand {
 		display: flex;
 		align-items: center;
-		gap: 1.25rem;
-	}
-	.sections nav {
-		display: flex;
-		gap: 1rem;
-	}
-	.sections nav a {
-		color: var(--ink-soft);
+		gap: 8px;
 		text-decoration: none;
+		font: 600 1.125rem/1 var(--cond);
+		color: var(--ink-2);
+		letter-spacing: 0.01em;
+		white-space: nowrap;
 	}
-	.sections nav a[aria-current='page'] {
-		color: var(--ink);
-		text-decoration: underline;
-		text-decoration-color: var(--copper);
-		text-decoration-thickness: 2px;
-		text-underline-offset: 0.35em;
-	}
-	.wordmark {
+	.brand svg {
 		display: block;
-		align-self: center;
-		text-decoration: none;
-	}
-	.wordmark svg {
-		display: block;
-		/* The lockup is 944 by 286: about 33.5 by 2rem. */
-		height: 2rem;
+		/* The lockup is 944 by 286. */
+		height: 1.625rem;
 		width: auto;
 	}
-	.networks {
+	.nav {
 		display: flex;
-		gap: 1rem;
-		font-size: var(--step--1);
+		flex-wrap: wrap;
+		gap: 4px 18px;
+		flex: 1;
 	}
-	.networks a {
-		display: none;
-		color: var(--ink-faint);
+	.nav a {
 		text-decoration: none;
+		color: var(--ink-2);
+		font-weight: 500;
+		font-size: 0.9375rem;
+		padding-block: 4px;
+		border-bottom: 2px solid transparent;
+		white-space: nowrap;
 	}
-	.networks a[aria-current='page'] {
+	.nav a:hover {
 		color: var(--ink);
-		text-decoration: underline;
-		text-decoration-color: var(--copper);
-		text-decoration-thickness: 2px;
-		text-underline-offset: 0.35em;
 	}
-	:global(html[data-served~='main']) .networks a[data-net='main'],
-	:global(html[data-served~='signet']) .networks a[data-net='signet'],
-	:global(html[data-served~='testnet4']) .networks a[data-net='testnet4'],
-	:global(html[data-served~='testnet5']) .networks a[data-net='testnet5'],
-	:global(html[data-served~='regtest']) .networks a[data-net='regtest'] {
-		display: inline;
+	.nav a[aria-current='page'] {
+		color: var(--ink);
+		border-color: var(--accent);
+	}
+	.nets {
+		display: flex;
+		border: 1px solid var(--line);
+		border-radius: 6px;
+		overflow: hidden;
+	}
+	.nets a {
+		display: none;
+		font: 500 var(--tiny) / 1.3 var(--sans);
+		padding: 5px 10px;
+		color: var(--ink-2);
+		text-decoration: none;
+		text-transform: capitalize;
+	}
+	.nets a:hover {
+		color: var(--ink);
+	}
+	.nets a[aria-current='page'] {
+		background: var(--ink);
+		color: var(--bg);
+	}
+	.nets a:focus-visible {
+		outline-offset: -2px;
+	}
+	:global(html[data-served~='main']) .nets a[data-net='main'],
+	:global(html[data-served~='signet']) .nets a[data-net='signet'],
+	:global(html[data-served~='testnet4']) .nets a[data-net='testnet4'],
+	:global(html[data-served~='testnet5']) .nets a[data-net='testnet5'],
+	:global(html[data-served~='regtest']) .nets a[data-net='regtest'] {
+		display: block;
 	}
 	/* One network served: nothing to switch between. */
-	:global(html[data-served='main']) .networks,
-	:global(html[data-served='signet']) .networks,
-	:global(html[data-served='testnet4']) .networks,
-	:global(html[data-served='testnet5']) .networks,
-	:global(html[data-served='regtest']) .networks {
+	:global(html[data-served='main']) .nets,
+	:global(html[data-served='signet']) .nets,
+	:global(html[data-served='testnet4']) .nets,
+	:global(html[data-served='testnet5']) .nets,
+	:global(html[data-served='regtest']) .nets {
 		display: none;
 	}
 
-	.colophon {
-		margin-top: 5rem;
-		padding: 1.5rem 0 2.5rem;
-		border-top: 1px solid var(--line);
-		font-size: var(--step--1);
-		color: var(--ink-faint);
+	footer {
+		width: 100%;
 	}
-	.colophon ul {
-		list-style: none;
-		padding: 0;
-		margin: 0.75rem 0 0;
+	footer div {
 		display: flex;
 		flex-wrap: wrap;
-		gap: 0.25rem 1.25rem;
+		gap: 8px 20px;
+		padding-block: 24px 40px;
+		margin-top: 40px;
+		border-top: 1px solid var(--line);
+		font-size: var(--small);
+		color: var(--ink-3);
+	}
+	footer a {
+		color: var(--ink-2);
+	}
+
+	@media (max-width: 760px) {
+		/* The sections on a line of their own, under the name and the networks. */
+		.nav {
+			order: 3;
+			flex: 1 0 100%;
+			gap: 2px 16px;
+		}
+		.nets {
+			margin-left: auto;
+		}
 	}
 </style>

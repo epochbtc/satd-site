@@ -1,7 +1,7 @@
 <script>
 	/**
 	 * One count over the chosen range (the reachable total unless `pick`
-	 * says otherwise): one line, a y axis on round
+	 * says otherwise): one line over its area, the newest point marked, a y axis on round
 	 * steps, the first and last times on the x axis. Hovering, or the arrow
 	 * keys once the chart has focus, moves a crosshair and reads out that
 	 * point. The same numbers are in the table under it. To assistive
@@ -21,7 +21,7 @@
 	 */
 	let { points, label, pick = (p) => p.reachable.total, format = count, unit = 'nodes' } = $props();
 
-	const H = 180;
+	const H = 220;
 	const LEFT = 52;
 	const RIGHT = 8;
 	const TOP = 8;
@@ -41,6 +41,13 @@
 	const d = $derived(
 		points.map((p, i) => `${i ? 'L' : 'M'}${xOf(p.t).toFixed(1)},${yOf(pick(p)).toFixed(1)}`).join('')
 	);
+	/** The line closed down to the x axis: the area under it. */
+	const area = $derived(
+		points.length
+			? `${d}L${xOf(t1).toFixed(1)},${H - BOTTOM}L${xOf(t0).toFixed(1)},${H - BOTTOM}Z`
+			: ''
+	);
+	const last = $derived(points.at(-1));
 	const shown = $derived(at === null ? null : points[at]);
 	const valuetext = $derived.by(() => {
 		const p = points[at ?? points.length - 1];
@@ -95,7 +102,11 @@
 		{/each}
 		<text class="tick" x={LEFT} y={H - 6}>{short(t0)}</text>
 		<text class="tick" x={width - RIGHT} y={H - 6} text-anchor="end">{short(t1)}</text>
+		<path class="area" d={area} />
 		<path class="line" {d} />
+		{#if last && !shown}
+			<circle class="now" cx={xOf(last.t)} cy={yOf(pick(last))} r="5" />
+		{/if}
 		{#if shown}
 			<line class="cross" x1={xOf(shown.t)} x2={xOf(shown.t)} y1={TOP} y2={H - BOTTOM} />
 			<circle class="dot" cx={xOf(shown.t)} cy={yOf(pick(shown))} r="4" />
@@ -120,7 +131,7 @@
 		touch-action: pan-y;
 	}
 	svg:focus-visible {
-		outline: 2px solid var(--slate);
+		outline: 2px solid var(--bar);
 		outline-offset: 4px;
 	}
 	.grid {
@@ -128,37 +139,48 @@
 		stroke-width: 1;
 	}
 	.tick {
-		fill: var(--ink-faint);
+		fill: var(--ink-3);
 		font-size: 0.75rem;
 		font-variant-numeric: tabular-nums;
 	}
+	.area {
+		fill: var(--bar-soft);
+	}
+	/* The newest point: the one live thing on the chart. */
+	.now {
+		fill: var(--accent);
+	}
 	.line {
 		fill: none;
-		stroke: var(--slate);
-		stroke-width: 2;
+		stroke: var(--bar);
+		stroke-width: 2.5;
 		stroke-linejoin: round;
 	}
 	.cross {
-		stroke: var(--ink-faint);
+		stroke: var(--ink-3);
 		stroke-width: 1;
 	}
 	.dot {
-		fill: var(--slate);
-		stroke: var(--paper);
+		fill: var(--bar);
+		stroke: var(--surface);
 		stroke-width: 2;
 	}
 	.readout {
 		margin-top: 0.25rem;
-		font-size: var(--step--1);
-		color: var(--ink-soft);
+		font-size: var(--small);
+		color: var(--ink-2);
 		min-height: 1.6em;
 	}
 	@media (forced-colors: active) {
 		.line {
 			stroke: CanvasText;
 		}
-		.dot {
+		.dot,
+		.now {
 			fill: CanvasText;
+		}
+		.area {
+			fill: none;
 		}
 	}
 </style>

@@ -43,14 +43,14 @@
 
 <noscript>
 	<p class="context">
-		The history is drawn by the page’s script. The tables below are the counts now; every kept count
-		is also at <a href="/api/v1/{net}/network/history" rel="external">its JSON address</a>.
+		The chart needs script. Every kept count is at
+		<a href="/api/v1/{net}/network/history" rel="external">its JSON address</a>.
 	</p>
 </noscript>
 {#if points.length >= 2}
 	<div class="ranges" role="group" aria-label="Time range">
 		{#each RANGES as r (r.key)}
-			<button type="button" aria-pressed={range === r.key} onclick={() => (range = r.key)}
+			<button type="button" class="range" aria-pressed={range === r.key} onclick={() => (range = r.key)}
 				>{r.label}</button
 			>
 		{/each}
@@ -70,59 +70,44 @@
 		</table>
 	</details>
 {:else if browser}
-	<p class="context">The history appears here once two hourly counts have been kept.</p>
+	<p class="context">The chart appears once two hourly counts are kept.</p>
 {/if}
 
 <style>
 	.context {
-		font-size: var(--step--1);
-		color: var(--ink-soft);
-		margin-bottom: 1rem;
+		margin: 0;
 	}
 	.ranges {
 		display: flex;
 		flex-wrap: wrap;
-		gap: 0.25rem;
-		margin-bottom: 1rem;
+		gap: 4px;
+		margin-bottom: 12px;
 	}
-	.ranges button {
-		font: inherit;
-		font-size: var(--step--1);
-		padding: 0.25rem 0.65rem;
+	.range {
+		font: 500 var(--tiny) / 1.3 var(--sans);
+		padding: 4px 10px;
 		border: 1px solid var(--line);
 		border-radius: 999px;
 		background: none;
-		color: var(--ink-soft);
+		color: var(--ink-2);
 		cursor: pointer;
 	}
-	.ranges button[aria-pressed='true'] {
-		border-color: var(--slate);
-		color: var(--ink);
-		background: var(--panel);
+	.range:hover {
+		border-color: var(--ink-3);
+	}
+	.range[aria-pressed='true'] {
+		border-color: var(--ink);
+		background: var(--ink);
+		color: var(--bg);
 	}
 	.numbers {
-		margin-top: 1rem;
-		font-size: var(--step--1);
-		color: var(--ink-soft);
-	}
-	.numbers summary {
-		cursor: pointer;
-		width: fit-content;
+		margin-top: 8px;
 	}
 	.numbers table {
-		margin-top: 0.5rem;
-		border-collapse: collapse;
-		font-variant-numeric: tabular-nums;
+		width: auto;
+		margin-top: 8px;
 	}
-	.numbers th,
 	.numbers td {
-		text-align: left;
-		font-weight: 400;
-		padding: 0.2rem 1.5rem 0.2rem 0;
-		border-bottom: 1px solid var(--line);
-	}
-	.numbers .n {
-		text-align: right;
-		padding-right: 0;
+		padding-right: 1.5rem;
 	}
 </style>
