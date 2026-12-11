@@ -431,12 +431,23 @@ pub fn sanitize(
 #[derive(Debug, Default)]
 pub struct WatchSet {
     scripts: HashSet<[u8; 32]>,
-    /// What each `SetWatchSet` the node has not answered yet replaced,
-    /// oldest first: the scripts, the categories before it, and the
-    /// categories it set.
-    before: VecDeque<(HashSet<[u8; 32]>, u32, u32)>,
-    /// The categories asked for last (0: the node's default, all).
-    categories: u32,
+    /// The scripts each `SetWatchSet` the node has not answered yet
+    /// replaced, oldest first.
+    before: VecDeque<HashSet<[u8; 32]>>,
+    /// The node's categories as of the oldest change not yet answered (0:
+    /// its default, all).
+    applied: u32,
+    /// The category changes since, in the order sent: each with whether
+    /// the node took it (a `SetCategories` always; a `SetWatchSet` when its
+    /// answer says so), refused it, or has not answered yet.
+    changes: VecDeque<(u32, Taken)>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Taken {
+    Yes,
+    No,
+    Pending,
 }
 
 impl WatchSet {
@@ -451,14 +462,42 @@ impl WatchSet {
     /// The node answered the oldest `SetWatchSet`: a refused one leaves the
     /// set it kept watched, so those count again.
     fn settle(&mut self, rejected: bool) {
-        if let Some((scripts, categories, set)) = self.before.pop_front()
+        if let Some(scripts) = self.before.pop_front()
             && rejected
         {
             self.scripts.extend(scripts);
-            // The node kept its mask, unless the client has changed it since.
-            if self.categories == set {
-                self.categories = categories;
+        }
+        // Sets are answered in the order sent: this answers the oldest one
+        // pending.
+        if let Some(change) = self.changes.iter_mut().find(|c| c.1 == Taken::Pending) {
+            change.1 = if rejected { Taken::No } else { Taken::Yes };
+        }
+        while let Some(&(mask, taken)) = self.changes.front() {
+            match taken {
+                Taken::Pending => break,
+                Taken::Yes => self.applied = mask,
+                Taken::No => {}
             }
+            self.changes.pop_front();
+        }
+    }
+
+    /// The categories the node streams if every set not yet answered is
+    /// taken: the last change not refused.
+    fn categories(&self) -> u32 {
+        self.changes
+            .iter()
+            .rev()
+            .find(|c| c.1 != Taken::No)
+            .map_or(self.applied, |c| c.0)
+    }
+
+    /// A change of categories sent to the node.
+    fn change(&mut self, mask: u32, taken: Taken) {
+        if self.changes.is_empty() && taken == Taken::Yes {
+            self.applied = mask;
+        } else {
+            self.changes.push_back((mask, taken));
         }
     }
 }
@@ -546,7 +585,7 @@ pub fn judge(control: pb::SubscribeControl, watch: &mut WatchSet, caps: &Caps) -
         },
         Msg::SetCategories(set) => match categories(set.categories) {
             Some(c) => {
-                watch.categories = c;
+                watch.change(c, Taken::Yes);
                 Judged::Forward(pb::SubscribeControl {
                     msg: Some(Msg::SetCategories(pb::SetCategories { categories: c })),
                 })
@@ -614,13 +653,13 @@ pub fn judge(control: pb::SubscribeControl, watch: &mut WatchSet, caps: &Caps) -
                     caps.max_watches as u64,
                 );
             }
-            set.categories = categories(set.categories).unwrap_or(match watch.categories {
+            set.categories = categories(set.categories).unwrap_or(match watch.categories() {
                 0 => CATEGORIES,
                 c => c,
             });
-            let before = std::mem::replace(&mut watch.categories, set.categories);
+            watch.change(set.categories, Taken::Pending);
             let replaced = std::mem::replace(&mut watch.scripts, scripts);
-            watch.before.push_back((replaced, before, set.categories));
+            watch.before.push_back(replaced);
             Judged::Forward(pb::SubscribeControl {
                 msg: Some(Msg::SetWatchSet(set)),
             })

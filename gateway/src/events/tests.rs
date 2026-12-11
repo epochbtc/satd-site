@@ -486,5 +486,32 @@ fn a_set_the_node_refuses_keeps_the_categories_it_had() {
     assert!(matches!(judge(set(1), &mut w, &CAPS), Judged::Forward(_)));
     assert!(matches!(judge(cats(4), &mut w, &CAPS), Judged::Forward(_)));
     w.settle(true);
-    assert_eq!(w.categories, 4);
+    assert_eq!(w.categories(), 4);
+}
+
+#[test]
+fn two_refused_sets_leave_the_mask_the_node_has() {
+    let mut w = WatchSet::default();
+    let cats = |c| control(Msg::SetCategories(pb::SetCategories { categories: c }));
+    let set = |c| {
+        control(Msg::SetWatchSet(pb::SetWatchSet {
+            categories: c,
+            ..Default::default()
+        }))
+    };
+    assert!(matches!(judge(cats(5), &mut w, &CAPS), Judged::Forward(_)));
+    assert!(matches!(judge(set(3), &mut w, &CAPS), Judged::Forward(_)));
+    assert!(matches!(judge(set(7), &mut w, &CAPS), Judged::Forward(_)));
+    assert_eq!(w.categories(), 7);
+    w.settle(true);
+    assert_eq!(w.categories(), 7, "the later set may still be taken");
+    w.settle(true);
+    assert_eq!(w.categories(), 5, "never a mask the node did not apply");
+    // A refused set between taken changes.
+    assert!(matches!(judge(set(1), &mut w, &CAPS), Judged::Forward(_)));
+    assert!(matches!(judge(cats(2), &mut w, &CAPS), Judged::Forward(_)));
+    assert!(matches!(judge(set(4), &mut w, &CAPS), Judged::Forward(_)));
+    w.settle(false);
+    w.settle(true);
+    assert_eq!(w.categories(), 2);
 }
