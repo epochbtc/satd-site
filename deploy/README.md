@@ -96,7 +96,7 @@ The node flags the site uses, on each network it serves:
 
 ## 2. The gateway's tokens
 
-The gateway holds five tokens per network, each with one job. Generate
+The gateway holds up to six tokens per network, each with one job. Generate
 each and its hash:
 
 ```sh
@@ -113,7 +113,9 @@ version = 1
 # Status and counts: the gateway's poll, and the MCP mint's view of the
 # chain, which asks for the last 145 block hashes one after another when the
 # gateway starts. Below that the start is slower (a refused call waits and
-# is tried again) and the status poll is refused now and then.
+# is tried again) and the status poll is refused now and then. With the
+# JSON-RPC endpoint on, visitors' read calls go out under this token too:
+# its rate_limit is the node's backstop above the gateway's own limits.
 [[token]]
 id = "site-read"
 hash = "sha256:<hash>"
@@ -154,6 +156,14 @@ id = "site-mcp"
 hash = "sha256:<hash>"
 capabilities = ["mcp:read"]
 rate_limit = "20/s"
+
+# Only to let the JSON-RPC endpoint broadcast: sendrawtransaction and
+# nothing else. Leave it out and the endpoint refuses to broadcast.
+[[token]]
+id = "site-broadcast"
+hash = "sha256:<hash>"
+capabilities = ["rpc:submit"]
+rate_limit = "1/s"
 ```
 
 The `id`s are the node's names for the tokens; the site never shows them.
@@ -198,6 +208,9 @@ In `satd-site.toml` (start from `satd-site.example.toml`):
 - `[[mcp.endpoint]]` for each network that serves the MCP endpoint: the
   node's MCP address (`http://127.0.0.1:<-mcpport>/`) and
   `token_file = "/etc/satd-site/<network>-mcp.token"`.
+- `[[rpc.endpoint]]` for each network that serves the JSON-RPC endpoint,
+  with `broadcast_token_file = "/etc/satd-site/<network>-broadcast.token"`
+  only where it should broadcast ([below](#the-json-rpc-endpoint)).
 - `[site] crawler_addresses`: the addresses the crawl dials from, shown on
   `/network/method`.
 - `[mcp]`, to mint MCP tokens ([below](#mcp-tokens)).
@@ -290,6 +303,39 @@ Check it from outside with a token you minted:
 curl -s https://example.org/mcp/ -H "Authorization: Bearer $TOKEN" \
   -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' \
   -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"check","version":"1"}}}'
+```
+
+### The JSON-RPC endpoint
+
+With `[[rpc.endpoint]]` for a network, `POST /rpc` (or `/<network>/rpc`)
+passes a fixed list of read-only methods on to the node's JSON-RPC, for a
+minted token: the same token as the MCP endpoint's. It is off by default.
+It needs `[mcp]` and the network's `rpc_token_file`; read calls reach the
+node under the `site-read` token, a broadcast under `site-broadcast`. The
+node's JSON-RPC needs `rpcauthbearer=1`, as it does for the other tokens.
+
+```toml
+[rpc]
+
+[[rpc.endpoint]]
+network = "main"
+# Only to broadcast:
+# broadcast_token_file = "/etc/satd-site/main-broadcast.token"
+```
+
+The limits are in `satd-site.toml` (`[limits] rpc_calls`, `rpc_global`,
+`rpc_broadcast`, `rpc_broadcast_global` and the `[rpc]` settings). To switch
+it off, remove the network's `[[rpc.endpoint]]` and restart the gateway:
+the pages stop showing it. The Caddyfile needs nothing for it.
+
+A broadcast leaves the node as any transaction it relays does; a node
+started with `privatebroadcast=1` sends it over Tor or I2P only.
+
+Check it from outside with a token you minted:
+
+```sh
+curl -s https://example.org/rpc -H "Authorization: Bearer $TOKEN" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"getblockcount","params":[]}'
 ```
 
 ## 4. The onion service

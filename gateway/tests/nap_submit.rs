@@ -156,6 +156,7 @@ fn config(node: SocketAddr, dir: &std::path::Path, frontend: &std::path::Path) -
         trusted_proxies: vec![],
         site: Default::default(),
         mcp: None,
+        rpc: None,
         limits: Limits {
             page: Bucket::per_minute(6000, 1000),
             ..Limits::default()

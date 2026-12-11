@@ -151,6 +151,18 @@ const SLOTS: &[&str] = &[
     "lim_mcp_calls",
     "lim_mcp_requests",
     "lim_mcp_global",
+    "lim_rpc_calls",
+    "lim_rpc_global",
+    "lim_rpc_broadcast",
+    "lim_rpc_broadcast_global",
+    // The JSON-RPC endpoint (`crate::rpc`): whether the network serves it
+    // and whether it broadcasts (`yes` or `no`), its methods, and its caps.
+    "rpc_offered",
+    "rpc_broadcast",
+    "rpc_methods",
+    "rpc_max_batch",
+    "rpc_max_request",
+    "rpc_max_answer",
     "lim_nap_submit",
     "lim_nap_submit_global",
     "lim_nap_submit_hourly",
@@ -518,6 +530,10 @@ pub struct Embedded<'a> {
     /// form only, and only to them.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub check: Option<crate::check::CheckView>,
+    /// The network's JSON-RPC endpoint: whether it is served, and what it
+    /// takes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rpc: Option<crate::rpc::RpcInfo>,
     /// Whether this site takes NAP attestations on the network.
     pub nap_submit_offered: bool,
     /// The submission a visitor just sent, on the page that answers their
@@ -549,6 +565,7 @@ impl<'a> Embedded<'a> {
             node: None,
             check_offered: false,
             check: None,
+            rpc: None,
             nap_submit_offered: false,
             nap_submit: None,
             nap: None,
@@ -654,9 +671,22 @@ impl Values {
             set("lim_mcp_calls", rate(l.mcp_calls));
             set("lim_mcp_requests", rate(l.mcp_requests));
             set("lim_mcp_global", rate(l.mcp_global));
+            set("lim_rpc_calls", rate(l.rpc_calls));
+            set("lim_rpc_global", rate(l.rpc_global));
+            set("lim_rpc_broadcast", rate(l.rpc_broadcast));
+            set("lim_rpc_broadcast_global", rate(l.rpc_broadcast_global));
             set("lim_nap_submit", rate(l.nap_submit));
             set("lim_nap_submit_global", rate(l.nap_submit_global));
             set("lim_nap_submit_hourly", rate(l.nap_submit_hourly));
+        }
+        let rpc = embedded.rpc.as_ref();
+        set("rpc_offered", yes_no(rpc.is_some_and(|r| r.offered)));
+        set("rpc_broadcast", yes_no(rpc.is_some_and(|r| r.broadcast)));
+        if let Some(r) = rpc {
+            set("rpc_methods", r.methods.join(", "));
+            set("rpc_max_batch", count(r.max_batch as u64));
+            set("rpc_max_request", count(r.max_request_bytes as u64));
+            set("rpc_max_answer", count(r.max_answer_bytes as u64));
         }
         let archive = embedded.archive.as_deref().unwrap_or_default();
         set(

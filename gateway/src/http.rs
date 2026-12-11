@@ -17,6 +17,8 @@
 //! | `POST /api/v1/{network}/mcp/token` | an MCP token, for a solved challenge ([`crate::mcp`]) |
 //! | `GET /api/v1/{network}/mcp/tools` | whether the network's MCP endpoint is served, and its tools ([`crate::mcp::endpoint`]) |
 //! | `/mcp/`, `/signet/mcp/`, ... (any method) | the public MCP endpoint, for a token ([`crate::mcp::endpoint`]) |
+//! | `GET /api/v1/{network}/rpc` | whether the network's JSON-RPC endpoint is served, and its methods ([`crate::rpc`]) |
+//! | `POST /rpc`, `/signet/rpc`, ... | the public JSON-RPC endpoint, for a token ([`crate::rpc`]) |
 //! | `GET /api/v1/{network}/nap` | NAP's report as the overview draws it: the heaviest keys and values, the rest counted, and the peers serving NAP ([`crate::nap`]) |
 //! | `GET /api/v1/{network}/nap/keys` | every key kept of the report, with its weights and how many values it has |
 //! | `GET /api/v1/{network}/nap/keys/{key}` | one key of the report, with each value's breakdowns |
@@ -31,8 +33,9 @@
 //! Every `/api/` request and every page is charged to its client's bucket;
 //! scripts and styles are not, since each page view needs them. A snapshot
 //! download is charged to a stricter bucket as well, and to one bucket all
-//! clients share. No request reaches the node but a check and a NAP
-//! submission: handlers read the snapshot cache and the kept exports only.
+//! clients share. No request reaches the node but a check, a NAP
+//! submission and a call to the MCP or JSON-RPC endpoint: the other
+//! handlers read the snapshot cache and the kept exports only.
 //! A check or a submission is charged to buckets of its own as well, and
 //! neither it nor its answer is ever cached or logged.
 
@@ -94,6 +97,8 @@ pub struct AppState {
     pub frontend: Option<Frontend>,
     /// The MCP token mint, when one is configured.
     pub mcp: Option<crate::mcp::McpState>,
+    /// The public JSON-RPC endpoint, when any network serves one.
+    pub rpc: Option<crate::rpc::RpcState>,
 }
 
 /// One network's NAP submissions: the node client that sends them, and the
@@ -758,6 +763,7 @@ fn render_asked(
     embedded.check_offered = state.check_client(network).is_some();
     embedded.check = ask.check;
     embedded.nap_submit_offered = state.submit(network).is_some();
+    embedded.rpc = Some(crate::rpc::RpcInfo::of(state, network));
     embedded.nap_submit = ask.nap_submit;
     // Only the archive lists the kept exports.
     if template.uses(page::ARCHIVE_ROWS) {
@@ -853,6 +859,11 @@ async fn frontend(
     {
         let network = network.to_owned();
         return crate::mcp::endpoint::serve(state, peer, network, request).await;
+    }
+    // The JSON-RPC endpoint: `/rpc`, `/signet/rpc`.
+    if let Some(network) = crate::rpc::network_of(path) {
+        let network = network.to_owned();
+        return crate::rpc::serve(state, peer, network, request).await;
     }
     let Some(frontend) = &state.frontend else {
         return (StatusCode::NOT_FOUND, "not found\n").into_response();
@@ -1405,6 +1416,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/{network}/mcp/challenge", get(crate::mcp::challenge))
         .route("/{network}/mcp/token", post(crate::mcp::token))
         .route("/{network}/mcp/tools", get(crate::mcp::endpoint::tools))
+        .route("/{network}/rpc", get(crate::rpc::info))
         .route("/{network}/nap", get(nap))
         .route("/{network}/nap/keys", get(nap_keys))
         .route("/{network}/nap/keys/{key}", get(nap_key))

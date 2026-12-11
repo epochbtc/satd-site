@@ -3,6 +3,7 @@ import { count, counted, duration, clock } from './format.js';
 import { keepAnswer, nextAsk } from './history.js';
 import { keepNodeAnswer } from './nodes.js';
 import { keepKeyAnswer, keyJson } from './nap.js';
+import { keepRpcAnswer } from './rpc-page.js';
 
 /**
  * @typedef {object} NodeStatus
@@ -39,6 +40,7 @@ import { keepKeyAnswer, keyJson } from './nap.js';
  * @property {import('./nodes.js').NodeView} [node]  one node and its history, on its page only
  * @property {boolean} [check_offered]  whether the site offers the node check for the network
  * @property {import('./check.js').CheckView} [check]  the check the visitor just asked for, on the page answering their form
+ * @property {import('./rpc-page.js').RpcInfo} [rpc]  the network's JSON-RPC endpoint: whether it is served, and what it takes
  * @property {boolean} [nap_submit_offered]  whether the site takes NAP attestations on the network
  * @property {import('./nap-submit.js').SubmitView} [nap_submit]  the submission the visitor just sent, on the page answering their form
  * @property {import('./nap.js').Nap} [nap]  NAP's report, summarized, on its overview only
@@ -59,6 +61,10 @@ import { keepKeyAnswer, keyJson } from './nap.js';
  * @property {Bucket} [mcp_calls]
  * @property {Bucket} [mcp_requests]
  * @property {Bucket} [mcp_global]
+ * @property {Bucket} [rpc_calls]
+ * @property {Bucket} [rpc_global]
+ * @property {Bucket} [rpc_broadcast]
+ * @property {Bucket} [rpc_broadcast_global]
  * @property {Bucket} [nap_submit]
  * @property {Bucket} [nap_submit_global]
  * @property {Bucket} [nap_submit_hourly]
@@ -138,6 +144,12 @@ export const site = $state({
 	 */
 	napSubmitOffered: embedded ? { [embedded.network]: embedded.nap_submit_offered ?? false } : {},
 	/**
+	 * The JSON-RPC endpoint, per network: seeded from the page the gateway
+	 * served, then asked for (`askRpc`). A network not seen yet is unknown.
+	 * @type {Record<string, import('./rpc-page.js').RpcInfo>}
+	 */
+	rpc: embedded?.rpc ? { [embedded.network]: embedded.rpc } : {},
+	/**
 	 * Pages of the node explorer's list, by network and query string
 	 * (`main?network=ipv4`): seeded from the page the gateway served.
 	 * @type {Record<string, import('./nodes.js').ListPage | null>}
@@ -173,6 +185,22 @@ export const site = $state({
 	 */
 	failed: {}
 });
+
+/**
+ * Ask whether `network` serves the JSON-RPC endpoint, once, when the page
+ * the gateway served did not say.
+ * @param {string} network
+ */
+export function askRpc(network) {
+	if (site.rpc[network]) return;
+	fetch(`/api/v1/${network}/rpc`)
+		.then((r) => (r.ok ? r.json() : null))
+		.then((v) => {
+			const info = keepRpcAnswer(v);
+			if (info) site.rpc[network] = info;
+		})
+		.catch(() => {});
+}
 
 /**
  * The check the gateway answered a form with, for the check page to show

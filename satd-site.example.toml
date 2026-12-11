@@ -57,6 +57,15 @@ mcp_mint = { per_hour = 1, burst = 1 }
 mcp_calls = { per_minute = 30, burst = 30 }
 mcp_requests = { per_minute = 120, burst = 60 }
 mcp_global = { per_minute = 600, burst = 300 }
+# The JSON-RPC endpoint ([rpc] below). Per token: calls (a batch is one per
+# call), apart from the token's MCP buckets, and broadcasts
+# (sendrawtransaction), charged as well as a call. Per network, for all
+# tokens together: the calls that reach the node (rpc_global) and the
+# broadcasts (rpc_broadcast_global).
+rpc_calls = { per_minute = 60, burst = 60 }
+rpc_global = { per_minute = 600, burst = 300 }
+rpc_broadcast = { per_hour = 10, burst = 10 }
+rpc_broadcast_global = { per_minute = 10, burst = 20 }
 # NAP submissions from the attest page and its API: per client, on every
 # network together, as well as `page`; a submission refused unread costs
 # none. Per network, for all clients together: what reaches the node
@@ -110,6 +119,34 @@ max_clients = 100000
 # network = "main"
 # url = "http://127.0.0.1:8335/"
 # token_file = "/etc/satd-site/main-mcp.token"
+
+# The public JSON-RPC endpoint: POST /rpc for mainnet, /signet/rpc and so
+# on, open to a token the mint above issued (it needs [mcp]). Without this
+# section, or without a block for a network, the site serves none there. It
+# passes on a fixed list of read-only methods and nothing else; a token that
+# keeps going over its limits is dropped, as on the MCP endpoint.
+# [rpc]
+# Calls in one batch; at most limits.rpc_calls.burst.
+# max_batch = 10
+# The largest request body. The default holds the largest standard
+# transaction as hex.
+# max_request_bytes = 1048576
+# The most bytes of results one request is answered with, a batch's together.
+# max_answer_bytes = 16777216
+# Requests one token may have at the node at once, and all tokens together
+# on one network. Each may hold up to max_answer_bytes of memory.
+# in_flight = 4
+# max_in_flight = 32
+#
+# One block per network that serves it. Calls go to the network's rpc_url
+# under its rpc_token_file, which the network must have (a token with
+# rpc:read and a rate_limit in the node's auth file; a cookie is not used
+# for visitors' calls). `broadcast_token_file` holds a token of its own for
+# sendrawtransaction, with only the rpc:submit permission and a rate_limit;
+# without it the endpoint refuses to broadcast.
+# [[rpc.endpoint]]
+# network = "main"
+# broadcast_token_file = "/etc/satd-site/main-broadcast.token"
 
 # One block per network served. `name` is main, signet, testnet4, testnet5 or
 # regtest.

@@ -53,6 +53,9 @@ pub struct Config {
     /// The MCP token mint. Without it the site mints no tokens.
     #[serde(default)]
     pub mcp: Option<McpConfig>,
+    /// The public JSON-RPC endpoint. Without it the site serves none.
+    #[serde(default)]
+    pub rpc: Option<RpcConfig>,
     /// The networks served, in the order given. At least one.
     #[serde(rename = "network")]
     pub networks: Vec<NetworkConfig>,
@@ -206,6 +209,98 @@ pub struct McpEndpointConfig {
     pub token_file: PathBuf,
 }
 
+/// The public JSON-RPC endpoint (`crate::rpc`): `POST /rpc`, `/signet/rpc`,
+/// ..., for a token the mint issued. It needs `[mcp]`, whose tokens open it.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RpcConfig {
+    /// One per network that serves it (`[[rpc.endpoint]]`).
+    #[serde(default, rename = "endpoint")]
+    pub endpoints: Vec<RpcEndpointConfig>,
+    /// The most calls in one batch. Each is charged as a call.
+    #[serde(default = "default_rpc_max_batch")]
+    pub max_batch: usize,
+    /// The largest request body read from a client, in bytes. The default
+    /// holds the largest standard transaction as hex.
+    #[serde(default = "default_rpc_max_request_bytes")]
+    pub max_request_bytes: usize,
+    /// The most bytes of results one request is answered with, a batch's
+    /// together; a call whose result would pass it is answered with an
+    /// error instead.
+    #[serde(default = "default_rpc_max_answer_bytes")]
+    pub max_answer_bytes: usize,
+    /// Requests one token may have at the node at once.
+    #[serde(default = "default_rpc_in_flight")]
+    pub in_flight: u32,
+    /// Requests every token together may have at one network's node at
+    /// once. Each may hold up to `max_answer_bytes` of the gateway's memory.
+    #[serde(default = "default_rpc_max_in_flight")]
+    pub max_in_flight: u32,
+}
+
+/// One network's public JSON-RPC endpoint. Calls go to the network's
+/// `rpc_url` under its `rpc_token_file`, which is required: a cookie is the
+/// operator's credential, and is not used to forward a visitor's call.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RpcEndpointConfig {
+    /// A `[[network]]`'s name.
+    pub network: String,
+    /// A bearer token for `sendrawtransaction`, read at startup. It needs
+    /// `rpc:submit` and nothing more. The gateway uses it for that one
+    /// call. Without it the endpoint refuses to broadcast.
+    #[serde(default)]
+    pub broadcast_token_file: Option<PathBuf>,
+}
+
+impl RpcConfig {
+    /// The endpoint for `network`, if it serves one.
+    pub fn endpoint(&self, network: &str) -> Option<&RpcEndpointConfig> {
+        self.endpoints.iter().find(|e| e.network == network)
+    }
+
+    fn validate(&self, networks: &[NetworkConfig]) -> Result<(), ConfigError> {
+        let invalid = |m: String| Err(ConfigError::Invalid(m));
+        let mut seen = BTreeSet::new();
+        for e in &self.endpoints {
+            let Some(net) = networks.iter().find(|n| n.name == e.network) else {
+                return invalid(format!(
+                    "rpc.endpoint: network {:?} is not a [[network]] served",
+                    e.network
+                ));
+            };
+            if !seen.insert(e.network.as_str()) {
+                return invalid(format!(
+                    "rpc.endpoint: network {:?} is given twice",
+                    e.network
+                ));
+            }
+            if net.rpc_token_file.is_none() {
+                return invalid(format!(
+                    "rpc.endpoint {:?}: the network needs rpc_token_file (a token with rpc:read): \
+                     visitors' calls are not forwarded under a cookie or with no credential",
+                    e.network
+                ));
+            }
+        }
+        if !(1..=RPC_MAX_BATCH_MAX).contains(&self.max_batch) {
+            return invalid(format!("rpc.max_batch: 1 to {RPC_MAX_BATCH_MAX}"));
+        }
+        if self.max_request_bytes < 1024 || self.max_answer_bytes < 1024 {
+            return invalid(
+                "rpc.max_request_bytes and rpc.max_answer_bytes must be at least 1024".into(),
+            );
+        }
+        if self.in_flight == 0 || self.max_in_flight == 0 {
+            return invalid("rpc.in_flight and rpc.max_in_flight must be at least 1".into());
+        }
+        Ok(())
+    }
+}
+
+/// The most `[rpc] max_batch`.
+pub const RPC_MAX_BATCH_MAX: usize = 100;
+
 impl McpConfig {
     pub fn work(&self) -> satd_site_pow::Work {
         satd_site_pow::Work {
@@ -343,6 +438,22 @@ pub struct Limits {
     /// together: one bucket, a tool call counting as one.
     #[serde(default = "default_mcp_global")]
     pub mcp_global: Bucket,
+    /// Calls to the JSON-RPC endpoint, per token: each call of a batch is
+    /// one. Apart from the token's MCP buckets.
+    #[serde(default = "default_rpc_calls")]
+    pub rpc_calls: Bucket,
+    /// Calls the JSON-RPC endpoint sends a network's node, for every token
+    /// together: one bucket per network.
+    #[serde(default = "default_rpc_global")]
+    pub rpc_global: Bucket,
+    /// Transactions broadcast through the JSON-RPC endpoint
+    /// (`sendrawtransaction`), per token, charged as well as `rpc_calls`.
+    #[serde(default = "default_rpc_broadcast")]
+    pub rpc_broadcast: Bucket,
+    /// Transactions broadcast through a network's JSON-RPC endpoint, for
+    /// every token together: one bucket per network.
+    #[serde(default = "default_rpc_broadcast_global")]
+    pub rpc_broadcast_global: Bucket,
     /// NAP submissions, per client, on every network together, charged as
     /// well as `page`. A submission the gateway refuses unasked (malformed,
     /// or over another limit) costs none.
@@ -463,6 +574,10 @@ impl Default for Limits {
             mcp_calls: default_mcp_calls(),
             mcp_requests: default_mcp_requests(),
             mcp_global: default_mcp_global(),
+            rpc_calls: default_rpc_calls(),
+            rpc_global: default_rpc_global(),
+            rpc_broadcast: default_rpc_broadcast(),
+            rpc_broadcast_global: default_rpc_broadcast_global(),
             nap_submit: default_nap_submit(),
             nap_submit_global: default_nap_submit_global(),
             nap_submit_hourly: default_nap_submit_hourly(),
@@ -533,6 +648,42 @@ fn default_mcp_requests() -> Bucket {
 /// Ten a second for every token together, on average.
 fn default_mcp_global() -> Bucket {
     Bucket::per_minute(600, 300)
+}
+/// Sixty calls a minute per token: a script reading blocks, not a crawler.
+fn default_rpc_calls() -> Bucket {
+    Bucket::per_minute(60, 60)
+}
+/// Ten a second for every token together on a network, on average.
+fn default_rpc_global() -> Bucket {
+    Bucket::per_minute(600, 300)
+}
+/// Ten broadcasts an hour per token.
+fn default_rpc_broadcast() -> Bucket {
+    Bucket::per_hour(10, 10)
+}
+/// One broadcast every six seconds for every token together on a network,
+/// on average.
+fn default_rpc_broadcast_global() -> Bucket {
+    Bucket::per_minute(10, 20)
+}
+fn default_rpc_max_batch() -> usize {
+    10
+}
+/// The largest standard transaction is 400,000 weight units, at most
+/// 400,000 bytes, 800,000 characters of hex: this holds one and the call
+/// around it.
+fn default_rpc_max_request_bytes() -> usize {
+    1024 * 1024
+}
+/// A full block as hex is 8 MB.
+fn default_rpc_max_answer_bytes() -> usize {
+    16 * 1024 * 1024
+}
+fn default_rpc_in_flight() -> u32 {
+    4
+}
+fn default_rpc_max_in_flight() -> u32 {
+    32
 }
 /// Two an hour: a visitor who pastes a wrong signature has a second try.
 fn default_nap_submit() -> Bucket {
@@ -667,6 +818,11 @@ impl Config {
                 endpoint.token_file = token.unwrap_or_default();
             }
         }
+        if let Some(rpc) = &mut self.rpc {
+            for endpoint in &mut rpc.endpoints {
+                expand(&mut endpoint.broadcast_token_file)?;
+            }
+        }
         for net in &mut self.networks {
             expand(&mut net.rpc_cookie_file)?;
             expand(&mut net.rpc_token_file)?;
@@ -778,6 +934,10 @@ impl Config {
             ("mcp_calls", l.mcp_calls),
             ("mcp_requests", l.mcp_requests),
             ("mcp_global", l.mcp_global),
+            ("rpc_calls", l.rpc_calls),
+            ("rpc_global", l.rpc_global),
+            ("rpc_broadcast", l.rpc_broadcast),
+            ("rpc_broadcast_global", l.rpc_broadcast_global),
             ("nap_submit", l.nap_submit),
             ("nap_submit_global", l.nap_submit_global),
             ("nap_submit_hourly", l.nap_submit_hourly),
@@ -819,6 +979,22 @@ impl Config {
                 return invalid(format!("mcp.verifiers: 1 to {MCP_VERIFIERS_MAX}"));
             }
             mcp.validate_endpoints(&self.networks)?;
+        }
+        if let Some(rpc) = &self.rpc {
+            // Its tokens are the mint's.
+            if self.mcp.is_none() {
+                return invalid("rpc needs [mcp]: the mint's tokens open the endpoint".into());
+            }
+            rpc.validate(&self.networks)?;
+            // A batch the token's bucket could never hold would be refused
+            // for ever.
+            if rpc.max_batch > self.limits.rpc_calls.burst as usize {
+                return invalid(
+                    "rpc.max_batch must be at most limits.rpc_calls.burst, or a full batch could \
+                     never be paid for"
+                        .into(),
+                );
+            }
         }
         if self.limits.max_clients == 0 {
             return invalid("limits.max_clients must be at least 1".into());
@@ -1135,6 +1311,74 @@ mod tests {
         assert!(e.to_string().contains("http://"), "{e}");
         let e = parse(&format!("{base}in_flight = 0\n{net}")).unwrap_err();
         assert!(e.to_string().contains("in_flight"), "{e}");
+    }
+
+    #[test]
+    fn the_rpc_endpoint_needs_the_mint_and_a_token_for_the_node() {
+        let mint = "data_dir = \"/d\"\n[mcp]\nkey_file = \"~/mcp.key\"\n";
+        let net = |credential: &str| {
+            format!("[[network]]\nname=\"main\"\nrpc_url=\"http://a\"\n{credential}\n")
+        };
+        let token = net("rpc_token_file = \"~/main.token\"");
+        let endpoint = "[[rpc.endpoint]]\nnetwork = \"main\"\n";
+        let ok = parse(&format!(
+            "{mint}[rpc]\nmax_batch = 5\n{endpoint}broadcast_token_file = \"~/b.token\"\n{token}"
+        ))
+        .unwrap();
+        let rpc = ok.rpc.unwrap();
+        assert_eq!(rpc.max_batch, 5);
+        assert_eq!(rpc.max_request_bytes, 1024 * 1024);
+        assert_eq!(rpc.max_answer_bytes, 16 * 1024 * 1024);
+        assert_eq!((rpc.in_flight, rpc.max_in_flight), (4, 32));
+        let e = rpc.endpoint("main").unwrap();
+        assert_eq!(
+            e.broadcast_token_file.as_deref().unwrap(),
+            Path::new("/home/op/b.token")
+        );
+        assert!(rpc.endpoint("signet").is_none());
+        assert_eq!(ok.limits.rpc_calls, Bucket::per_minute(60, 60));
+        assert_eq!(ok.limits.rpc_broadcast, Bucket::per_hour(10, 10));
+        // Off unless asked for.
+        assert!(parse(&format!("{mint}{token}")).unwrap().rpc.is_none());
+
+        let refused = |text: String, why: &str| {
+            let e = parse(&text).unwrap_err();
+            assert!(e.to_string().contains(why), "{e}");
+        };
+        // No mint: no tokens to open it.
+        refused(format!("[rpc]\n{endpoint}{token}"), "rpc needs [mcp]");
+        // A cookie, or no credential, is not what visitors' calls go under.
+        refused(
+            format!("{mint}{endpoint}{}", net("rpc_cookie_file = \"~/.cookie\"")),
+            "rpc_token_file",
+        );
+        refused(format!("{mint}{endpoint}{}", net("")), "rpc_token_file");
+        refused(
+            format!("{mint}[[rpc.endpoint]]\nnetwork = \"signet\"\n{token}"),
+            "not a [[network]] served",
+        );
+        refused(format!("{mint}{endpoint}{endpoint}{token}"), "twice");
+        refused(format!("{mint}[rpc]\nmax_batch = 0\n{token}"), "max_batch");
+        refused(
+            format!("{mint}[rpc]\nmax_batch = 101\n{token}"),
+            "max_batch",
+        );
+        // A batch the token's bucket could never pay for.
+        refused(
+            format!(
+                "data_dir = \"/d\"\n[limits]\nrpc_calls = {{ per_minute = 60, burst = 5 }}\n[mcp]\nkey_file = \"~/mcp.key\"\n[rpc]\nmax_batch = 6\n{token}"
+            ),
+            "rpc_calls.burst",
+        );
+        refused(format!("{mint}[rpc]\nin_flight = 0\n{token}"), "in_flight");
+        refused(
+            format!("{mint}[rpc]\nmax_request_bytes = 10\n{token}"),
+            "max_request_bytes",
+        );
+        refused(
+            format!("{mint}[rpc]\nnetworks = []\n{token}"),
+            "unknown field",
+        );
     }
 
     #[test]

@@ -2,8 +2,9 @@
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
 	import { slot } from '#lib/slot.js';
-	import { site } from '#lib/site.svelte.js';
-	import { networkName, rate } from '#lib/format.js';
+	import { site, askRpc } from '#lib/site.svelte.js';
+	import { count, networkName, rate } from '#lib/format.js';
+	import { curlCall, rpcPath, yesNo } from '#lib/rpc-page.js';
 	import Endpoint from '#lib/Endpoint.svelte';
 
 	const net = $derived(page.params.net ?? 'main');
@@ -17,6 +18,12 @@
 	onMount(() => {
 		origin = location.origin;
 	});
+
+	// The JSON-RPC endpoint: the gateway says in the page whether the
+	// network serves it, what it passes on and its caps.
+	const rpc = $derived(site.rpc[net]);
+	$effect(() => askRpc(net));
+	const rpcUrl = $derived(origin + rpcPath(net));
 
 	/** @typedef {keyof import('#lib/site.svelte.js').Limits} LimitName */
 	/** @param {LimitName} k */
@@ -131,6 +138,18 @@
 					node: []
 				}
 			]
+		},
+		{
+			id: 'rpc',
+			title: 'JSON-RPC',
+			page: `${prefix}/api#rpc`,
+			rows: [
+				{
+					path: '/rpc',
+					gives: 'Whether the JSON-RPC endpoint is served, its path, its methods and its size limits',
+					node: []
+				}
+			]
 		}
 	]);
 </script>
@@ -143,7 +162,10 @@
 	/>
 </svelte:head>
 
-<article>
+<article
+	data-rpc={slot('rpc_offered', yesNo(rpc, 'offered'))}
+	data-broadcast={slot('rpc_broadcast', yesNo(rpc, 'broadcast'))}
+>
 	<header class="pagehead">
 		<div>
 			<h1>The site’s API</h1>
@@ -172,7 +194,7 @@
 					<tbody aria-labelledby="group-{g.id}">
 						<tr class="group">
 							<th scope="rowgroup" colspan="2" id="group-{g.id}"
-								>{g.title} <a href={g.page}>{g.id === 'survey' ? 'Fields and notes' : 'Its page'}</a></th
+								>{g.title} <a href={g.page}>{g.id === 'survey' ? 'Fields and notes' : g.id === 'rpc' ? 'Below' : 'Its page'}</a></th
 							>
 						</tr>
 						{#each g.rows as e (e.path)}
@@ -195,9 +217,49 @@
 			<p class="note">
 				<code>GET</code> unless marked, answered from what the site last heard from its node.
 				<code>/api/v1/networks</code> lists the networks served. The
-				<a href="{prefix}/mcp">MCP endpoint</a> is at <code>{prefix}/mcp/</code> and takes a token.
+				<a href="{prefix}/mcp">MCP endpoint</a> is at <code>{prefix}/mcp/</code> and takes a token<span class="if-rpc">; so does <a href="#rpc">JSON-RPC</a> at <code>{rpcPath(net)}</code></span>.
 				An <a href="{prefix}/nap/attest">attestation you publish</a> goes to the node, under the limits below.
 			</p>
+		</section>
+
+		<section class="card if-rpc" id="rpc" aria-labelledby="rpc-h">
+			<h2 id="rpc-h">JSON-RPC <em>the node’s own, read-only, for a token</em></h2>
+			<Endpoint label="POST {rpcPath(net)}" text={curlCall(rpcUrl)} />
+			<ul class="points">
+				<li>
+					The token is the <a href="{prefix}/mcp">MCP token</a>, sent as
+					<code>Authorization: Bearer</code>. One token opens both, each with its own budget.
+				</li>
+				<li>
+					JSON-RPC 2.0, parameters as an array. A batch holds up to
+					<span class="num">{slot('rpc_max_batch', rpc ? count(rpc.max_batch) : undefined)}</span> calls;
+					each counts as one.
+				</li>
+				<li>
+					A request is at most
+					<span class="num">{slot('rpc_max_request', rpc ? count(rpc.max_request_bytes) : undefined)}</span>
+					bytes; the results of one request at most
+					<span class="num">{slot('rpc_max_answer', rpc ? count(rpc.max_answer_bytes) : undefined)}</span>.
+				</li>
+				<li>
+					Not served: <code>getblock</code> and <code>getrawtransaction</code> above verbosity 1,
+					verbose mempool lists, <code>getchaintxstats</code> past 4,320 blocks,
+					<code>gettxoutproof</code> without its block hash, and anything about the node’s machine
+					or its peers.
+				</li>
+				<li class="if-broadcast">
+					<code>sendrawtransaction</code> takes the transaction alone, up to the largest standard
+					size. The site sees the address a broadcast comes from, as any node you hand a transaction does.
+				</li>
+				<li class="if-no-broadcast">This site does not broadcast: no <code>sendrawtransaction</code>.</li>
+				<li>
+					Use <code>curl</code> or any HTTP client that can set the header. <code>sat-cli</code> cannot
+					send a token yet.
+				</li>
+			</ul>
+			<h3 id="rpc-methods">Methods</h3>
+			<p class="methods"><code>{slot('rpc_methods', rpc?.methods.join(', '))}</code></p>
+			<noscript><p class="note">SITE stands for this site’s address.</p></noscript>
 		</section>
 
 		<section class="card" aria-labelledby="limits">
@@ -283,6 +345,26 @@
 						<td class="num">{limit('mcp_global')}</td>
 						<td>Everything the MCP endpoint sends the node, for all tokens together</td>
 					</tr>
+					<tr class="if-rpc">
+						<th scope="row">JSON-RPC calls</th>
+						<td class="num">{limit('rpc_calls')}</td>
+						<td>Each <a href="#rpc">JSON-RPC</a> call, per token; a refused call counts</td>
+					</tr>
+					<tr class="if-rpc">
+						<th scope="row">JSON-RPC calls, everyone</th>
+						<td class="num">{limit('rpc_global')}</td>
+						<td>Each call sent to a network’s node, for all tokens together</td>
+					</tr>
+					<tr class="if-rpc if-broadcast">
+						<th scope="row">Broadcasts</th>
+						<td class="num">{limit('rpc_broadcast')}</td>
+						<td>Each <code>sendrawtransaction</code>, per token</td>
+					</tr>
+					<tr class="if-rpc if-broadcast">
+						<th scope="row">Broadcasts, everyone</th>
+						<td class="num">{limit('rpc_broadcast_global')}</td>
+						<td>Each <code>sendrawtransaction</code> on a network, for all tokens together</td>
+					</tr>
 				</tbody>
 			</table>
 		</div>
@@ -315,6 +397,12 @@
 					<li>The token endpoints add a <code>reason</code>, one word a program can act on.</li>
 					<li>The attestation endpoint adds a <code>refusal</code>, one word for the rule it was refused by (<code>signature</code>, <code>coin_missing</code>, <code>limited</code>, …).</li>
 					<li>The MCP endpoint answers with a JSON-RPC error whose <code>data.reason</code> is that word.</li>
+					<li class="if-rpc">
+						So does JSON-RPC when the site refuses: <code>401</code> without a token,
+						<code>429</code> over a limit, and inside a <code>200</code> for one call
+						(<code>not_allowed</code>, <code>params</code>, <code>too_large</code>, <code>busy</code>).
+						A node error keeps its code; its text only when it is about your call.
+					</li>
 				</ul>
 			</section>
 		</div>
@@ -334,6 +422,21 @@
 <style>
 	.net {
 		text-transform: capitalize;
+	}
+	/* The gateway says whether the network serves JSON-RPC, and whether it
+	   broadcasts; these pick the lines that are true. */
+	[data-rpc]:not([data-rpc='yes']) .if-rpc,
+	[data-broadcast]:not([data-broadcast='yes']) .if-broadcast,
+	[data-broadcast='yes'] .if-no-broadcast {
+		display: none;
+	}
+	#rpc h3 {
+		font: 600 1rem var(--cond);
+		margin: 1rem 0 0.25rem;
+	}
+	.methods code {
+		white-space: normal;
+		overflow-wrap: anywhere;
 	}
 	.try {
 		flex: 1 1 22rem;
