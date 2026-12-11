@@ -41,10 +41,17 @@ pub enum Method {
     /// key and value, no outpoint and no peer address. Read-only; the
     /// node computes it once per tip and set.
     GetNapReport,
+    /// A visitor's NAP attestation, handed to the node to store and publish
+    /// (`crate::nap_submit`). It adds to the node's store and changes
+    /// nothing else; the node checks every rule and the signature first.
+    /// Sent only by [`NapSubmitClient`], with the message and signature the
+    /// gateway has checked the shape of. Its answer is projected field by
+    /// field. Removing an attestation is not, and will not be, here.
+    SubmitNapAttestation,
 }
 
 impl Method {
-    pub const ALL: [Method; 8] = [
+    pub const ALL: [Method; 9] = [
         Method::GetBlockchainInfo,
         Method::GetNetworkInfo,
         Method::Uptime,
@@ -53,6 +60,7 @@ impl Method {
         Method::CheckCrawlNode,
         Method::GetBlockHash,
         Method::GetNapReport,
+        Method::SubmitNapAttestation,
     ];
 
     pub fn name(self) -> &'static str {
@@ -65,6 +73,7 @@ impl Method {
             Method::CheckCrawlNode => "checkcrawlnode",
             Method::GetBlockHash => "getblockhash",
             Method::GetNapReport => "getnapreport",
+            Method::SubmitNapAttestation => "submitnapattestation",
         }
     }
 }
@@ -212,6 +221,48 @@ impl CheckClient {
         let params = json!([address, requester.to_canonical().to_string()]);
         self.inner
             .call_raw_with(Method::CheckCrawlNode, params)
+            .await?
+            .result()
+    }
+}
+
+/// The client for NAP submissions, and nothing else.
+///
+/// A submission writes to the node's attestation store, so the token is a
+/// credential of its own (`nap_submit_token_file`): on a satd with the
+/// `nap:submit` capability it needs only that; an older satd gives the call
+/// only to `rpc:write`, which could also stop the node. Either way only this
+/// client holds the token, and this client has one call.
+#[derive(Debug, Clone)]
+pub struct NapSubmitClient {
+    inner: NodeClient,
+}
+
+/// A submission verifies one signature, or finalizes one PSBT: the node
+/// answers in well under a second unless it is very busy.
+const SUBMIT_TIMEOUT: Duration = Duration::from_secs(30);
+
+impl NapSubmitClient {
+    /// `None` when the network has no submission token: the site takes no
+    /// attestations there.
+    pub fn new(net: &NetworkConfig) -> Result<Option<Self>, NodeError> {
+        let Some(path) = &net.nap_submit_token_file else {
+            return Ok(None);
+        };
+        Ok(Some(Self {
+            inner: NodeClient {
+                http: http_client(SUBMIT_TIMEOUT)?,
+                url: net.rpc_url.clone(),
+                auth: Auth::Bearer(read_token(path)?),
+                max_bytes: MAX_ANSWER_BYTES,
+            },
+        }))
+    }
+
+    /// `submitnapattestation message signature`.
+    pub async fn submit(&self, message: &str, signature: &str) -> Result<Value, NodeError> {
+        self.inner
+            .call_raw_with(Method::SubmitNapAttestation, json!([message, signature]))
             .await?
             .result()
     }
@@ -421,14 +472,17 @@ mod tests {
     }
 
     /// The allowlist holds read-only methods, the crawl's keyed export,
-    /// which only `ExportClient` sends and only in its keyed form, and the
-    /// node check, which only `CheckClient` sends and which writes nothing
-    /// on the node. NAP's report is read-only; a method that submits or
-    /// removes an attestation is not here. A method that changes the node,
-    /// or one whose answer the gateway does not check and project, must not
-    /// be added without changing this test deliberately.
+    /// which only `ExportClient` sends and only in its keyed form, the node
+    /// check, which only `CheckClient` sends and which writes nothing on the
+    /// node, and NAP submission, which only `NapSubmitClient` sends and
+    /// which adds a visitor's attestation to the node's store and nothing
+    /// more. NAP's report is read-only. `removenapattestation`, or any other
+    /// method that removes, replays or exports attestations, is not here and
+    /// must never be. A method that changes the node, or one whose answer the
+    /// gateway does not check and project, must not be added without
+    /// changing this test deliberately.
     #[test]
-    fn allowlist_is_the_read_only_methods_the_keyed_export_and_the_check() {
+    fn allowlist_is_the_read_only_methods_the_keyed_export_the_check_and_nap_submission() {
         let names: Vec<_> = Method::ALL.iter().map(|m| m.name()).collect();
         assert_eq!(
             names,
@@ -440,8 +494,16 @@ mod tests {
                 "dumpcrawlsnapshot",
                 "checkcrawlnode",
                 "getblockhash",
-                "getnapreport"
+                "getnapreport",
+                "submitnapattestation"
             ]
         );
+        for never in [
+            "removenapattestation",
+            "exportnapsnapshot",
+            "replaynapsnapshot",
+        ] {
+            assert!(!names.contains(&never), "{never} is allowlisted");
+        }
     }
 }

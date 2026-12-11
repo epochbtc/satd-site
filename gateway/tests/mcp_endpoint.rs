@@ -296,6 +296,7 @@ fn network(name: &str, rpc: SocketAddr) -> NetworkConfig {
         crawl_export_token_file: None,
         crawl_export_secs: 3600,
         crawl_check_token_file: None,
+        nap_submit_token_file: None,
     }
 }
 

@@ -143,7 +143,7 @@ aggregator, is shown as such, and an empty report reads as an explanation.
   and value, never an outpoint or a peer address, and the gateway passes
   on only the fields it names. `listnapaggregate`, which lists every
   attestation with the peer it came from, is not called, and no method
-  that submits or removes an attestation is on the allowlist.
+  that removes, exports or replays attestations is on the allowlist.
 - **Bounded.** The heaviest 1,000 keys of a report are kept, each with its
   heaviest 200 values; the rest are counted. The overview shows the
   heaviest 100 keys with 5 values each, and its JSON is the same summary,
@@ -153,8 +153,49 @@ aggregator, is shown as such, and an empty report reads as an explanation.
 - **Nodes serving NAP** are counted from the crawl's latest kept export:
   the reachable nodes that set the NAP service flag (bit 30). Without the
   export there is no count. `/network/nodes?services=nap` lists them.
-- `/nap/attest` is a guide to attesting from a node of your own. The site
-  takes no attestation itself.
+- `/nap/attest` is a guide to attesting, and the form that publishes an
+  attestation through the site's node ([below](#nap-submission)).
+
+### NAP submission
+
+`/nap/attest` takes a signed attestation, the message
+`createnapattestation` wrote and its signature, and with a network's
+`nap_submit_token_file` set hands it to the node as
+`submitnapattestation message signature`. `POST
+/api/v1/{network}/nap/submit` takes the same as JSON. Without the token
+the page says the site takes none on that network.
+
+- **The token.** Give it `nap:submit` and nothing else, with a
+  `rate_limit`; satd 0.8.0, which has no `nap:submit`, needs `rpc:write`.
+  The gateway sends it with that one call only. `removenapattestation` is
+  never on the allowlist: the site cannot take back what it published.
+- **Checked first.** The message must be the five lines in order, printable
+  ASCII, at most 1,024 bytes; the signature base64 or hex, at most 32 KiB;
+  the body at most 128 KiB. A form's CRLF line breaks are sent as the LF
+  the message was signed with. Anything else is refused without a node
+  call or a charge to any limit.
+- **Limits.** `[limits] nap_submit` per client on every network together
+  (2 an hour by default), then per network `nap_submit_global` for what
+  reaches the node and `nap_submit_hourly`, a ceiling on new attestations
+  the node takes from the site: charged before the call, given back when
+  the node refuses one or replaces one it held. Over any, 429 with
+  `Retry-After`. The node's `napmaxattestations` and its 32 keys per coin
+  are the backstop; `getnapreport` says nothing of the publisher's store,
+  so the ceiling is a configured rate.
+- **Answers.** The node's refusal is read for its rule (`signature`,
+  `coin_missing`, `stale`, `store_full`, ...) and shown as a sentence;
+  what it took is projected field by field. Attestations are public, and
+  the page says so above the form.
+- **Nothing kept.** The gateway logs nothing of a submission at any level.
+  The answer is sent `Cache-Control: private, no-store`; a refused form
+  comes back filled so the visitor can mend it. The form is a plain
+  `POST`, so it works with script off; with script on it goes to the API
+  and the answer is shown in place. One sent from another site's page is
+  refused, as the node check's is, and the API takes JSON only.
+- **The site's own report** counts what its node collects from other
+  publishers, so an attestation published through the site is counted by
+  other aggregators, not by this site's report, unless it is also
+  published from another node.
 
 ### The node check
 

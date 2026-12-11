@@ -129,6 +129,14 @@ pub struct NetworkConfig {
     /// private as the node's export key.
     #[serde(default)]
     pub crawl_check_token_file: Option<PathBuf>,
+    /// A bearer token for NAP submissions from the attest page
+    /// (`submitnapattestation`), read at startup. On a satd with the
+    /// `nap:submit` capability give it only that; satd 0.8.0 gives the call
+    /// only to `rpc:write`. The gateway uses it for that one call and
+    /// nothing else. Without it the attest page says the site takes no
+    /// attestations on the network.
+    #[serde(default)]
+    pub nap_submit_token_file: Option<PathBuf>,
 }
 
 /// The MCP token mint: proof of work for a token (`crate::mcp`).
@@ -335,6 +343,22 @@ pub struct Limits {
     /// together: one bucket, a tool call counting as one.
     #[serde(default = "default_mcp_global")]
     pub mcp_global: Bucket,
+    /// NAP submissions, per client, on every network together, charged as
+    /// well as `page`. A submission the gateway refuses unasked (malformed,
+    /// or over another limit) costs none.
+    #[serde(default = "default_nap_submit")]
+    pub nap_submit: Bucket,
+    /// NAP submissions that reach a network's node, for every client
+    /// together: one bucket per network.
+    #[serde(default = "default_nap_submit_global")]
+    pub nap_submit_global: Bucket,
+    /// New attestations a network's node takes from this site: one bucket
+    /// per network, charged before the node is asked and given back when the
+    /// node refuses or only replaces one it holds. It bounds how fast the
+    /// site fills the node's store; the node's own `-napmaxattestations` is
+    /// the backstop.
+    #[serde(default = "default_nap_submit_hourly")]
+    pub nap_submit_hourly: Bucket,
     /// Buckets idle this long are dropped, in seconds.
     #[serde(default = "default_idle_secs")]
     pub idle_secs: u64,
@@ -413,6 +437,11 @@ impl Limits {
         self.idle_for(self.check)
     }
 
+    /// The same for a client's NAP submission bucket.
+    pub fn nap_submit_idle(&self) -> std::time::Duration {
+        self.idle_for(self.nap_submit)
+    }
+
     /// How long a client's bucket of `bucket`'s size is kept while idle.
     pub fn idle_for(&self, bucket: Bucket) -> std::time::Duration {
         std::time::Duration::from_secs(self.idle_secs.max(bucket.refill_secs()))
@@ -434,6 +463,9 @@ impl Default for Limits {
             mcp_calls: default_mcp_calls(),
             mcp_requests: default_mcp_requests(),
             mcp_global: default_mcp_global(),
+            nap_submit: default_nap_submit(),
+            nap_submit_global: default_nap_submit_global(),
+            nap_submit_hourly: default_nap_submit_hourly(),
             idle_secs: default_idle_secs(),
             max_clients: default_max_clients(),
         }
@@ -501,6 +533,18 @@ fn default_mcp_requests() -> Bucket {
 /// Ten a second for every token together, on average.
 fn default_mcp_global() -> Bucket {
     Bucket::per_minute(600, 300)
+}
+/// Two an hour: a visitor who pastes a wrong signature has a second try.
+fn default_nap_submit() -> Bucket {
+    Bucket::per_hour(2, 2)
+}
+/// Each submission costs the node a signature check or a PSBT to finalize.
+fn default_nap_submit_global() -> Bucket {
+    Bucket::per_minute(10, 20)
+}
+/// A hundred new attestations an hour: 2,400 a day at most.
+fn default_nap_submit_hourly() -> Bucket {
+    Bucket::per_hour(100, 100)
 }
 fn default_mcp_session_idle_secs() -> u64 {
     120
@@ -628,6 +672,7 @@ impl Config {
             expand(&mut net.rpc_token_file)?;
             expand(&mut net.crawl_export_token_file)?;
             expand(&mut net.crawl_check_token_file)?;
+            expand(&mut net.nap_submit_token_file)?;
         }
         Ok(())
     }
@@ -733,6 +778,9 @@ impl Config {
             ("mcp_calls", l.mcp_calls),
             ("mcp_requests", l.mcp_requests),
             ("mcp_global", l.mcp_global),
+            ("nap_submit", l.nap_submit),
+            ("nap_submit_global", l.nap_submit_global),
+            ("nap_submit_hourly", l.nap_submit_hourly),
         ] {
             if (b.per_minute == 0) == (b.per_hour == 0) {
                 return invalid(format!(
@@ -746,9 +794,9 @@ impl Config {
         // A bucket dropped as idle comes back full. If that could happen
         // before an emptied bucket has refilled by itself, going quiet would
         // be a way to get the burst back early, and at zero every sweep
-        // would empty the table. The download and check buckets keep their
-        // own idle time (`Limits::download_idle`, `Limits::check_idle`), so
-        // they add nothing here.
+        // would empty the table. The download, check and NAP submission
+        // buckets keep their own idle time (`Limits::download_idle`,
+        // `Limits::idle_for`), so they add nothing here.
         let refill_secs = l.page.refill_secs();
         if self.limits.idle_secs < refill_secs.max(1) {
             return invalid(format!(

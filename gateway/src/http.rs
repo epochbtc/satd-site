@@ -20,18 +20,21 @@
 //! | `GET /api/v1/{network}/nap` | NAP's report as the overview draws it: the heaviest keys and values, the rest counted, and the peers serving NAP ([`crate::nap`]) |
 //! | `GET /api/v1/{network}/nap/keys` | every key kept of the report, with its weights and how many values it has |
 //! | `GET /api/v1/{network}/nap/keys/{key}` | one key of the report, with each value's breakdowns |
+//! | `POST /api/v1/{network}/nap/submit` | hand the network's node a NAP attestation, as JSON ([`crate::nap_submit`]) |
 //! | `GET /`, `/about`, `/signet`, `/signet/about`, ... | a page of the built frontend, filled in from the cache ([`crate::page`]) |
 //! | `GET /network/nodes/{id}`, `/signet/network/nodes/{id}`, ... | one node's page: the built page for nodes, filled in for that node |
 //! | `GET /nap/{key}`, `/signet/nap/{key}`, ... | one NAP key's page: the built page for keys, filled in for that key |
 //! | `POST /network/check`, `/signet/network/check`, ... | the node check's form: the page, with the node's answer ([`crate::check`]) |
+//! | `POST /nap/attest`, `/signet/nap/attest`, ... | the NAP submission form: the page, with the node's answer ([`crate::nap_submit`]) |
 //! | `GET /_app/...` and other files | the built frontend's scripts, styles and images |
 //!
 //! Every `/api/` request and every page is charged to its client's bucket;
 //! scripts and styles are not, since each page view needs them. A snapshot
 //! download is charged to a stricter bucket as well, and to one bucket all
-//! clients share. No request reaches the node but a check: handlers read
-//! the snapshot cache and the kept exports only. A check is charged to a
-//! bucket of its own as well, and its answer is never cached or logged.
+//! clients share. No request reaches the node but a check and a NAP
+//! submission: handlers read the snapshot cache and the kept exports only.
+//! A check or a submission is charged to buckets of its own as well, and
+//! neither it nor its answer is ever cached or logged.
 
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
@@ -57,6 +60,7 @@ use crate::explorer;
 use crate::history::{History, HistoryError};
 use crate::limit::{ClientKey, Decision, RateLimiter};
 use crate::nap::{KeyView, NapCache};
+use crate::nap_submit::{Refusal as SubmitRefusal, SubmitView};
 use crate::nodes::{Filters, valid_id};
 use crate::page::{self, Embedded, Pages, Values};
 use crate::status::StatusCache;
@@ -80,11 +84,46 @@ pub struct AppState {
     pub checks: Vec<(String, crate::node::CheckClient)>,
     /// Node checks, per client: charged as well as `limiter`.
     pub check_limiter: RateLimiter,
+    /// The networks this site takes NAP attestations on.
+    pub submits: Vec<NapSubmit>,
+    /// NAP submissions, per client on every network together: charged as
+    /// well as `limiter`.
+    pub submit_limiter: RateLimiter,
     pub site: SiteConfig,
     /// The built frontend, when one is configured.
     pub frontend: Option<Frontend>,
     /// The MCP token mint, when one is configured.
     pub mcp: Option<crate::mcp::McpState>,
+}
+
+/// One network's NAP submissions: the node client that sends them, and the
+/// buckets every client's submissions there share.
+#[derive(Debug)]
+pub struct NapSubmit {
+    network: String,
+    client: crate::node::NapSubmitClient,
+    /// What reaches the node, for everyone: `limits.nap_submit_global`.
+    global: RateLimiter,
+    /// New attestations the node takes, for everyone:
+    /// `limits.nap_submit_hourly`.
+    hourly: RateLimiter,
+}
+
+impl NapSubmit {
+    pub fn new(
+        network: String,
+        client: crate::node::NapSubmitClient,
+        limits: &crate::config::Limits,
+    ) -> Self {
+        // One bucket each, never swept, so never dropped as idle.
+        let idle = std::time::Duration::from_secs(limits.idle_secs);
+        Self {
+            network,
+            client,
+            global: RateLimiter::new(limits.nap_submit_global, idle, 1),
+            hourly: RateLimiter::new(limits.nap_submit_hourly, idle, 1),
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -117,6 +156,10 @@ impl AppState {
 
     fn check_client(&self, name: &str) -> Option<&crate::node::CheckClient> {
         self.checks.iter().find(|(n, _)| n == name).map(|(_, c)| c)
+    }
+
+    fn submit(&self, name: &str) -> Option<&NapSubmit> {
+        self.submits.iter().find(|s| s.network == name)
     }
 }
 
@@ -683,6 +726,7 @@ struct Ask<'a> {
     node: Option<&'a str>,
     nap_key: Option<&'a str>,
     check: Option<CheckView>,
+    nap_submit: Option<SubmitView>,
 }
 
 fn render(
@@ -713,6 +757,8 @@ fn render_asked(
     embedded.limits = Some(state.limits);
     embedded.check_offered = state.check_client(network).is_some();
     embedded.check = ask.check;
+    embedded.nap_submit_offered = state.submit(network).is_some();
+    embedded.nap_submit = ask.nap_submit;
     // Only the archive lists the kept exports.
     if template.uses(page::ARCHIVE_ROWS) {
         embedded.archive = Some(
@@ -812,6 +858,10 @@ async fn frontend(
         return (StatusCode::NOT_FOUND, "not found\n").into_response();
     };
     if request.method() == Method::POST {
+        let (_, page_name) = page::split_network(path);
+        if page_name == NAP_ATTEST_PAGE {
+            return nap_submit_post(state.clone(), peer, request).await;
+        }
         return check_post(state.clone(), peer, request).await;
     }
     if request.method() != Method::GET && request.method() != Method::HEAD {
@@ -1129,6 +1179,218 @@ async fn check_post(state: Arc<AppState>, peer: SocketAddr, request: Request) ->
     answer(StatusCode::OK, view)
 }
 
+/// The page NAP submissions are answered on.
+pub const NAP_ATTEST_PAGE: &str = "nap/attest";
+
+fn retry_secs(retry_after: std::time::Duration) -> u64 {
+    retry_after.as_secs_f64().ceil().max(1.0) as u64
+}
+
+/// Hand one attestation to `network`'s node, charging the visitor's bucket,
+/// everyone's, and the network's hourly ceiling first. A submission the
+/// gateway refuses unasked costs nothing; one a later limit refuses gives
+/// back what the earlier ones charged. The ceiling counts new attestations
+/// only: it is given back when the node refuses one or replaces one it
+/// held, but not when the answer is lost, since the node may have taken it. Nothing here logs the submission, its visitor or the answer.
+async fn submit_attestation(
+    state: &AppState,
+    network: &str,
+    visitor: IpAddr,
+    message: &str,
+    signature: &str,
+) -> SubmitView {
+    let (Some(message), Some(signature)) = (
+        crate::nap_submit::message(message),
+        crate::nap_submit::signature(signature),
+    ) else {
+        return SubmitView::refused(SubmitRefusal::Invalid, None);
+    };
+    let Some(submit) = state.submit(network) else {
+        return SubmitView::refused(SubmitRefusal::NotOffered, None);
+    };
+    let client = ClientKey::from(visitor);
+    if let Decision::Limited { retry_after } = state.submit_limiter.check(client) {
+        return SubmitView::refused(SubmitRefusal::Limited, Some(retry_secs(retry_after)));
+    }
+    if let Decision::Limited { retry_after } = submit.global.check(EVERYONE) {
+        state.submit_limiter.refund(client);
+        return SubmitView::refused(SubmitRefusal::Busy, Some(retry_secs(retry_after)));
+    }
+    if let Decision::Limited { retry_after } = submit.hourly.check(EVERYONE) {
+        state.submit_limiter.refund(client);
+        submit.global.refund(EVERYONE);
+        return SubmitView::refused(SubmitRefusal::Ceiling, Some(retry_secs(retry_after)));
+    }
+    // From here every bucket stays charged, even if the visitor goes away
+    // before the node answers: the node may have taken the attestation.
+    match submit.client.submit(&message, &signature).await {
+        Ok(answer) => match crate::nap_submit::Accepted::project(&answer) {
+            Ok(accepted) => {
+                if accepted.replaced {
+                    submit.hourly.refund(EVERYONE);
+                }
+                SubmitView::accepted(accepted)
+            }
+            Err(_) => SubmitView::refused(SubmitRefusal::Unavailable, None),
+        },
+        Err(e) => {
+            // A lost answer may follow a stored attestation: its place stays
+            // spent.
+            if crate::nap_submit::took_nothing(&e) {
+                submit.hourly.refund(EVERYONE);
+            }
+            let (refusal, retry) = crate::nap_submit::refusal(&e);
+            SubmitView::refused(refusal, retry)
+        }
+    }
+}
+
+/// The status a submission's answer is sent with, and its `Retry-After`.
+fn submit_status(view: &SubmitView) -> (StatusCode, Option<u64>) {
+    match view.refusal {
+        None => (StatusCode::OK, None),
+        Some(r) => (
+            StatusCode::from_u16(r.status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
+            if r.status() == 429 {
+                view.retry_after_secs
+            } else {
+                None
+            },
+        ),
+    }
+}
+
+fn private_answer(mut response: Response, retry: Option<u64>) -> Response {
+    let h = response.headers_mut();
+    // The answer is this visitor's alone.
+    h.insert(CACHE_CONTROL, HeaderValue::from_static("private, no-store"));
+    if let Some(secs) = retry {
+        h.insert(RETRY_AFTER, HeaderValue::from(secs));
+    }
+    response
+}
+
+/// `POST {network}/nap/attest`: hand the node the attestation the form
+/// gives, and answer with the attest page. Nothing of it is logged at any
+/// level, kept, or cached: what the visitor sent is shown back in this one
+/// answer when it was refused, so they can mend it.
+async fn nap_submit_post(state: Arc<AppState>, peer: SocketAddr, request: Request) -> Response {
+    let Some(frontend) = &state.frontend else {
+        return (StatusCode::NOT_FOUND, "not found\n").into_response();
+    };
+    let path = request.uri().path().trim_start_matches('/').to_owned();
+    let (network, _) = page::split_network(&path);
+    let network = network.to_owned();
+    let template = frontend
+        .pages
+        .get(&page::page_path(&network, NAP_ATTEST_PAGE));
+    let (Some(template), true) = (template, state.network(&network).is_some()) else {
+        return StatusCode::METHOD_NOT_ALLOWED.into_response();
+    };
+    let headers = request.headers().clone();
+    let authority = request.uri().authority().map(|a| a.as_str().to_owned());
+    if let Some(limited) = over_limit(&state, peer, &headers) {
+        return limited;
+    }
+    let answer = |view: SubmitView, status: Option<StatusCode>| {
+        let (code, retry) = submit_status(&view);
+        let response = render_asked(
+            &state,
+            template,
+            &network,
+            status.unwrap_or(code),
+            Ask {
+                nap_submit: Some(view),
+                ..Ask::default()
+            },
+        );
+        private_answer(response, retry)
+    };
+    let Ok(body) = axum::body::to_bytes(request.into_body(), crate::nap_submit::BODY_MAX).await
+    else {
+        return answer(
+            SubmitView::refused(SubmitRefusal::Invalid, None),
+            Some(StatusCode::PAYLOAD_TOO_LARGE),
+        );
+    };
+    let (message, signature) = crate::nap_submit::form_fields(&body);
+    let mut view = if !same_origin(&headers, authority.as_deref()) {
+        SubmitView::refused(SubmitRefusal::CrossSite, None)
+    } else {
+        let visitor = client_addr(peer.ip(), &headers, &state.trusted_proxies);
+        submit_attestation(&state, &network, visitor, &message, &signature).await
+    };
+    if view.refusal.is_some() {
+        view.message = message;
+        view.signature = signature;
+    }
+    answer(view, None)
+}
+
+/// `POST /api/v1/{network}/nap/submit`: the same as the form, as JSON:
+/// `{"message": "...", "signature": "..."}` in, and out the attestation the
+/// node took, or a `refusal` (one word a program can act on) and an
+/// `error` (a sentence).
+async fn nap_submit_api(
+    State(state): State<Arc<AppState>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    Path(network): Path<String>,
+    request: Request,
+) -> Response {
+    if state.network(&network).is_none() {
+        return api_error(StatusCode::NOT_FOUND, "no such network");
+    }
+    let headers = request.headers().clone();
+    let authority = request.uri().authority().map(|a| a.as_str().to_owned());
+    // JSON only: another site's page cannot send it without asking first,
+    // and this site never says yes.
+    let json = headers
+        .get(CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(';').next())
+        .is_some_and(|v| v.trim().eq_ignore_ascii_case("application/json"));
+    if !json {
+        return api_error(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "send the attestation as application/json",
+        );
+    }
+    let view = if !same_origin(&headers, authority.as_deref()) {
+        SubmitView::refused(SubmitRefusal::CrossSite, None)
+    } else {
+        let Ok(body) = axum::body::to_bytes(request.into_body(), crate::nap_submit::BODY_MAX).await
+        else {
+            return api_error(StatusCode::PAYLOAD_TOO_LARGE, "the request is too large");
+        };
+        let fields: Option<(String, String)> = serde_json::from_slice::<serde_json::Value>(&body)
+            .ok()
+            .and_then(|v| {
+                Some((
+                    v.get("message")?.as_str()?.to_owned(),
+                    v.get("signature")?.as_str()?.to_owned(),
+                ))
+            });
+        match fields {
+            Some((message, signature)) => {
+                let visitor = client_addr(peer.ip(), &headers, &state.trusted_proxies);
+                submit_attestation(&state, &network, visitor, &message, &signature).await
+            }
+            None => SubmitView::refused(SubmitRefusal::Invalid, None),
+        }
+    };
+    let (status, retry) = submit_status(&view);
+    let mut body = json!({
+        "network": network,
+        "accepted": view.accepted,
+        "refusal": view.refusal.map(SubmitRefusal::name),
+        "retry_after_secs": view.retry_after_secs,
+    });
+    if let Some(r) = view.refusal {
+        body["error"] = json!(r.sentence());
+    }
+    private_answer((status, Json(body)).into_response(), retry)
+}
+
 pub fn router(state: Arc<AppState>) -> Router {
     let api = Router::new()
         .route("/networks", get(networks))
@@ -1146,6 +1408,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/{network}/nap", get(nap))
         .route("/{network}/nap/keys", get(nap_keys))
         .route("/{network}/nap/keys/{key}", get(nap_key))
+        .route("/{network}/nap/submit", post(nap_submit_api))
         .fallback(api_not_found)
         .layer(middleware::from_fn_with_state(state.clone(), rate_limit));
 

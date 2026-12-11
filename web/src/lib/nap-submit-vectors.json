@@ -1,0 +1,140 @@
+{
+	"cases": [
+		{
+			"name": "nothing sent",
+			"offered": true,
+			"view": null,
+			"slots": {
+				"ns_offered": "yes",
+				"ns_state": "none"
+			}
+		},
+		{
+			"name": "not offered, nothing sent",
+			"offered": false,
+			"view": null,
+			"slots": {
+				"ns_offered": "no",
+				"ns_state": "none"
+			}
+		},
+		{
+			"name": "accepted",
+			"offered": true,
+			"view": {
+				"accepted": {
+					"id": "abababababababababababababababababababababababababababababababab",
+					"outpoint": "4a5e1e4baab89f3a32518a88c31bc87f618f76673e2cc77ab2127b7afdeda33b:3",
+					"key": "bip_xyz.support",
+					"value": "yes",
+					"anchor_height": 254321,
+					"replaced": false
+				},
+				"refusal": null,
+				"retry_after_secs": null
+			},
+			"slots": {
+				"ns_offered": "yes",
+				"ns_state": "accepted",
+				"ns_id": "abababababababababababababababababababababababababababababababab",
+				"ns_outpoint": "4a5e1e4baab89f3a32518a88c31bc87f618f76673e2cc77ab2127b7afdeda33b:3",
+				"ns_key": "bip_xyz.support",
+				"ns_value": "yes",
+				"ns_anchor": "254,321",
+				"ns_replaced": "no"
+			}
+		},
+		{
+			"name": "accepted, replacing",
+			"offered": true,
+			"view": {
+				"accepted": {
+					"id": "abababababababababababababababababababababababababababababababab",
+					"outpoint": "4a5e1e4baab89f3a32518a88c31bc87f618f76673e2cc77ab2127b7afdeda33b:3",
+					"key": "bip_xyz.support",
+					"value": "",
+					"anchor_height": 254321,
+					"replaced": true
+				},
+				"refusal": null,
+				"retry_after_secs": null
+			},
+			"slots": {
+				"ns_offered": "yes",
+				"ns_state": "accepted",
+				"ns_id": "abababababababababababababababababababababababababababababababab",
+				"ns_outpoint": "4a5e1e4baab89f3a32518a88c31bc87f618f76673e2cc77ab2127b7afdeda33b:3",
+				"ns_key": "bip_xyz.support",
+				"ns_value": "",
+				"ns_anchor": "254,321",
+				"ns_replaced": "yes"
+			}
+		},
+		{
+			"name": "limited, form shown back",
+			"offered": true,
+			"view": {
+				"accepted": null,
+				"refusal": "limited",
+				"retry_after_secs": 1800,
+				"message": "NAP attestation v1\noutpoint: x",
+				"signature": "smpAkcw"
+			},
+			"slots": {
+				"ns_offered": "yes",
+				"ns_message": "NAP attestation v1\noutpoint: x",
+				"ns_signature": "smpAkcw",
+				"ns_state": "refused",
+				"ns_reason": "limited",
+				"ns_retry": "30 minutes"
+			}
+		},
+		{
+			"name": "busy, a few seconds",
+			"offered": true,
+			"view": {
+				"accepted": null,
+				"refusal": "busy",
+				"retry_after_secs": 3
+			},
+			"slots": {
+				"ns_offered": "yes",
+				"ns_state": "refused",
+				"ns_reason": "busy",
+				"ns_retry": "1 minute"
+			}
+		},
+		{
+			"name": "signature refused",
+			"offered": true,
+			"view": {
+				"accepted": null,
+				"refusal": "signature",
+				"retry_after_secs": null,
+				"message": "<b>&\"",
+				"signature": "AA=="
+			},
+			"slots": {
+				"ns_offered": "yes",
+				"ns_message": "<b>&\"",
+				"ns_signature": "AA==",
+				"ns_state": "refused",
+				"ns_reason": "signature"
+			}
+		},
+		{
+			"name": "not offered",
+			"offered": false,
+			"view": {
+				"accepted": null,
+				"refusal": "not_offered",
+				"retry_after_secs": null
+			},
+			"slots": {
+				"ns_offered": "no",
+				"ns_state": "refused",
+				"ns_reason": "not_offered"
+			}
+		}
+	]
+}

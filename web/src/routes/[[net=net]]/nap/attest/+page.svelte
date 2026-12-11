@@ -1,6 +1,9 @@
 <script>
 	import { page } from '$app/state';
-	import { networkName } from '#lib/format.js';
+	import { slot } from '#lib/slot.js';
+	import { site, takeNapSubmit } from '#lib/site.svelte.js';
+	import { submitSlots, viewOfAnswer } from '#lib/nap-submit.js';
+	import { networkName, rate } from '#lib/format.js';
 	import NapNav from '#lib/NapNav.svelte';
 
 	const net = $derived(page.params.net ?? 'main');
@@ -9,13 +12,66 @@
 	const cli = $derived(net === 'main' ? 'sat-cli' : `sat-cli -${net}`);
 	// A coin must have confirmed this many blocks before the anchor.
 	const age = $derived(net === 'main' ? '4,032 blocks (about four weeks)' : '6 blocks');
+
+	// The submission the gateway answered the form with (script off), shown
+	// on the page it was served with, for that network only.
+	const served = { net: page.params.net ?? 'main', view: takeNapSubmit() };
+	// The fields start with what a refused form sent, and are never written
+	// again: a value set on each update would wipe what the visitor typed.
+	const initialMessage = slot('ns_message', served.view?.message);
+	const initialSignature = slot('ns_signature', served.view?.signature);
+	/** The answer to a submission sent with script on, and its network. */
+	let sent = $state(/** @type {{ net: string, view: import('#lib/nap-submit.js').SubmitView } | null} */ (null));
+	let sending = $state(false);
+	const view = $derived(
+		sent?.net === net ? sent.view : served.net === net ? served.view : null
+	);
+	const offered = $derived(site.napSubmitOffered[net] ?? true);
+	const ns = $derived(/** @type {Record<string, string | undefined>} */ (submitSlots(offered, view)));
+	/** @param {string} n */
+	const t = (n) => slot(n, ns[n]);
+	/** @param {'nap_submit' | 'nap_submit_global' | 'nap_submit_hourly'} k */
+	const limit = (k) => {
+		const b = site.limits?.[k];
+		return slot(`lim_${k}`, b ? rate(b) : undefined);
+	};
+
+	/**
+	 * With script on, the form is sent to the JSON API and its answer shown
+	 * in place; with script off the browser posts it and the gateway answers
+	 * with this page.
+	 * @param {SubmitEvent} e
+	 */
+	async function submit(e) {
+		e.preventDefault();
+		if (sending) return;
+		const form = /** @type {HTMLFormElement} */ (e.currentTarget);
+		const data = new FormData(form);
+		const at = net;
+		sending = true;
+		/** @type {import('#lib/nap-submit.js').SubmitView} */
+		let answer;
+		try {
+			const res = await fetch(`/api/v1/${at}/nap/submit`, {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify({ message: data.get('message') ?? '', signature: data.get('signature') ?? '' }),
+				cache: 'no-store'
+			});
+			answer = viewOfAnswer(res.status, await res.json().catch(() => null));
+		} catch {
+			answer = viewOfAnswer(0, null);
+		}
+		sending = false;
+		sent = { net: at, view: answer };
+	}
 </script>
 
 <svelte:head>
 	<title>How to attest on {name}</title>
 	<meta
 		name="description"
-		content="Sign a node attestation with a Bitcoin {name} coin of your own: build the message with satd, sign it in Sparrow or on a hardware wallet, and publish it from your own node."
+		content="Sign a node attestation with a Bitcoin {name} coin of your own: build the message with satd, sign it in Sparrow or on a hardware wallet, and publish it through this site’s node or your own."
 	/>
 </svelte:head>
 
@@ -125,22 +181,151 @@ anchor: &lt;height&gt; &lt;block hash&gt;</code
 	</section>
 
 	<section aria-labelledby="submit">
-		<h2 id="submit">3. Publish it from your node</h2>
+		<h2 id="submit">3. Publish it</h2>
 		<p class="prose">
-			Hand your node the message and the signature, the signed PSBT, or the signed transaction in hex:
+			Hand the message and the signature (or the signed PSBT, or the signed transaction in hex) to a
+			satd node that publishes: this site’s, below, or your own. The node checks every rule and refuses
+			an attestation that would not count, naming the rule. One it takes it stores, judges again at every
+			block, and serves to any peer that asks.
 		</p>
+
+		<div
+			class="here"
+			data-offered={t('ns_offered')}
+			data-ns={t('ns_state')}
+			data-reason={t('ns_reason')}
+			data-replaced={t('ns_replaced')}
+		>
+			<h3 id="here">Here, through this site’s node</h3>
+			<p class="if-not-offered prose">
+				This site does not take attestations on the {name} network: publish it from your own node, as
+				below.
+			</p>
+			<div class="if-offered">
+				<p class="public prose">
+					<b>Attestations are public.</b> What you send here is published: anyone can read its coin, key
+					and value, and link your statement to that coin, its amount and its history, for good. This site
+					keeps no log of who sent it, and its node keeps nothing of you but the attestation.
+				</p>
+				<form method="post" action="{prefix}/nap/attest" onsubmit={submit}>
+					<label for="message">Message, exactly as <code>createnapattestation</code> returned it</label>
+					<textarea
+						id="message"
+						name="message"
+						rows="5"
+						autocomplete="off"
+						autocapitalize="off"
+						spellcheck="false"
+						required
+						value={initialMessage}
+					></textarea>
+					<label for="signature">Signature, signed PSBT, or signed transaction in hex</label>
+					<textarea
+						id="signature"
+						name="signature"
+						rows="3"
+						autocomplete="off"
+						autocapitalize="off"
+						spellcheck="false"
+						required
+						value={initialSignature}
+					></textarea>
+					<div class="row">
+						<button type="submit" disabled={sending}>Publish</button>
+						<span class="hint">{sending ? 'Sending…' : ''}</span>
+					</div>
+				</form>
+			</div>
+
+			<section class="if-refused answer" aria-labelledby="refused" aria-live="polite">
+				<h3 id="refused">Not published</h3>
+				<p class="r-invalid">
+					That is not a NAP message and a signature. Paste the message whole, five lines from
+					<code>NAP attestation v1</code> to the anchor, and the signature, PSBT or transaction whole.
+				</p>
+				<p class="r-not_offered">This site does not take attestations on the {name} network.</p>
+				<p class="r-cross_site">The form was sent from another site. Use the form on this page.</p>
+				<p class="r-limited">
+					This site takes a few attestations an hour from one visitor: try again in {t('ns_retry')}.
+				</p>
+				<p class="r-busy">This site is sending as many attestations as it will at once: try again shortly.</p>
+				<p class="r-ceiling">
+					This site has taken as many new attestations as it will this hour: try again in {t('ns_retry')},
+					or publish it from your own node.
+				</p>
+				<p class="r-malformed">
+					The node could not read the message or the signature. The message must be exactly the text
+					<code>createnapattestation</code> returned, and a PSBT fully signed.
+				</p>
+				<p class="r-signature">
+					The signature does not verify for this coin, or is in a format the coin’s script does not take.
+					The text signed must be the message exactly, signed with the coin’s own key.
+				</p>
+				<p class="r-coin_missing">
+					The coin does not exist at the node’s tip: the outpoint is wrong, or the coin has been spent.
+				</p>
+				<p class="r-coin_small">The coin holds less than 10,000 sats.</p>
+				<p class="r-coin_young">
+					The coin confirmed too recently before the anchor: wait, then build and sign the message again.
+				</p>
+				<p class="r-anchor">
+					The anchor block is not on the node’s best chain: build and sign the message again.
+				</p>
+				<p class="r-stale">The anchor is too old: build and sign the message again.</p>
+				<p class="r-not_yet_valid">
+					The proof’s timelock is not met yet: send it again once the chain reaches it.
+				</p>
+				<p class="r-superseded">The node holds a newer attestation for this coin and key.</p>
+				<p class="r-key_limit">The node already publishes 32 keys for this coin, the most it takes.</p>
+				<p class="r-store_full">
+					The node’s attestation store is full: publish it from your own node.
+				</p>
+				<p class="r-retry">The chain moved while the node checked it: send it again.</p>
+				<p class="r-unavailable">The node did not answer: try again later.</p>
+			</section>
+
+			<section class="if-accepted answer" aria-labelledby="published" aria-live="polite">
+				<h3 id="published">Published</h3>
+				<table class="plain" aria-labelledby="published">
+					<tbody>
+						<tr><th scope="row">Attestation</th><td class="mono">{t('ns_id')}</td></tr>
+						<tr><th scope="row">Coin</th><td class="mono">{t('ns_outpoint')}</td></tr>
+						<tr><th scope="row">Key</th><td class="mono">{t('ns_key')}</td></tr>
+						<tr><th scope="row">Value</th><td class="mono">{t('ns_value')}</td></tr>
+						<tr><th scope="row">Anchor</th><td>{t('ns_anchor')}</td></tr>
+					</tbody>
+				</table>
+				<p class="if-replaced prose">It replaces the older attestation the node held for this coin and key.</p>
+				<p class="prose">
+					This site’s node now serves it to every aggregator that asks, and keeps it while it counts.
+				</p>
+			</section>
+
+			<table class="plain limits" aria-label="Limits">
+				<thead>
+					<tr><th scope="col">Limit</th><th scope="col">How many</th></tr>
+				</thead>
+				<tbody>
+					<tr><th scope="row">You, on this site</th><td>{limit('nap_submit')}</td></tr>
+					<tr><th scope="row">Everyone, to the node</th><td>{limit('nap_submit_global')}</td></tr>
+					<tr><th scope="row">New attestations, everyone</th><td>{limit('nap_submit_hourly')}</td></tr>
+				</tbody>
+			</table>
+		</div>
+
+		<h3 id="own">From your own node</h3>
 		<pre><code>{cli} submitnapattestation "$MESSAGE" "smpAkcwRAIg…"
 {cli} listnapattestations</code></pre>
 		<p class="prose">
-			The node checks every rule and refuses an attestation that would not count, naming the rule. One
-			it takes it stores, judges again at every block, and serves to any peer that asks, advertising the
-			NAP service flag. Keep the node running and reachable: an aggregator collects from the publishers it
-			can reach, when it connects and once an hour after.
+			Keep the node running and reachable: an aggregator collects from the publishers it can reach, when
+			it connects and once an hour after. Your own node is the one to use if you want the attestation
+			served from where you choose, over Tor if you like.
 		</p>
 		<p class="prose">
-			Once this site’s node has collected it, the statement is in
-			<a href="{prefix}/nap">the report</a> from the next block. This site does not take attestations
-			itself yet.
+			This site’s <a href="{prefix}/nap">report</a> counts what its node collects from other publishers,
+			from the next block after it does. An attestation sent through the form above is published by this
+			site’s node itself, so other aggregators count it; for this site’s report to count it too, publish
+			it from your own node as well.
 		</p>
 	</section>
 
@@ -150,7 +335,8 @@ anchor: &lt;height&gt; &lt;block hash&gt;</code
 			Sign again with a newer anchor: the newer attestation for the same coin and key replaces the older
 			one everywhere it is collected. An empty value withdraws the statement.
 			<code>{cli} removenapattestation</code> only stops your node publishing it; copies already collected
-			count until they go stale or the coin is spent.
+			count until they go stale or the coin is spent. For one sent through this site, send the newer
+			attestation here too: this site cannot remove one.
 		</p>
 	</section>
 
@@ -197,5 +383,122 @@ anchor: &lt;height&gt; &lt;block hash&gt;</code
 	}
 	dd {
 		margin: 0.25rem 0 0;
+	}
+	h3 {
+		margin: 2rem 0 0.5rem;
+		font-size: var(--step-0);
+	}
+	[data-offered='no'] .if-offered,
+	[data-offered='no'] .limits,
+	[data-offered]:not([data-offered='no']) .if-not-offered,
+	[data-ns]:not([data-ns='refused']) .if-refused,
+	[data-ns]:not([data-ns='accepted']) .if-accepted,
+	[data-replaced]:not([data-replaced='yes']) .if-replaced,
+	[data-reason]:not([data-reason='invalid']) .r-invalid,
+	[data-reason]:not([data-reason='not_offered']) .r-not_offered,
+	[data-reason]:not([data-reason='cross_site']) .r-cross_site,
+	[data-reason]:not([data-reason='limited']) .r-limited,
+	[data-reason]:not([data-reason='busy']) .r-busy,
+	[data-reason]:not([data-reason='ceiling']) .r-ceiling,
+	[data-reason]:not([data-reason='malformed']) .r-malformed,
+	[data-reason]:not([data-reason='signature']) .r-signature,
+	[data-reason]:not([data-reason='coin_missing']) .r-coin_missing,
+	[data-reason]:not([data-reason='coin_small']) .r-coin_small,
+	[data-reason]:not([data-reason='coin_young']) .r-coin_young,
+	[data-reason]:not([data-reason='anchor']) .r-anchor,
+	[data-reason]:not([data-reason='stale']) .r-stale,
+	[data-reason]:not([data-reason='not_yet_valid']) .r-not_yet_valid,
+	[data-reason]:not([data-reason='superseded']) .r-superseded,
+	[data-reason]:not([data-reason='key_limit']) .r-key_limit,
+	[data-reason]:not([data-reason='store_full']) .r-store_full,
+	[data-reason]:not([data-reason='retry']) .r-retry,
+	[data-reason]:not([data-reason='unavailable']) .r-unavailable {
+		display: none;
+	}
+	.public {
+		padding: 0.75rem 1rem;
+		border-left: 2px solid var(--copper);
+		background: var(--panel);
+	}
+	form {
+		margin: 1rem 0 0;
+	}
+	label {
+		display: block;
+		font-size: var(--step--1);
+		color: var(--ink-soft);
+		margin: 0.75rem 0 0.25rem;
+	}
+	textarea {
+		display: block;
+		box-sizing: border-box;
+		width: 100%;
+		font: inherit;
+		font-family: var(--mono);
+		font-size: var(--step--1);
+		padding: 0.5rem 0.6rem;
+		color: var(--ink);
+		background: var(--paper);
+		border: 1px solid var(--ink-faint);
+		border-radius: 3px;
+		resize: vertical;
+	}
+	.row {
+		display: flex;
+		gap: 0.75rem;
+		align-items: baseline;
+		margin-top: 0.75rem;
+	}
+	button {
+		font: inherit;
+		padding: 0.45rem 1.1rem;
+		color: var(--paper);
+		background: var(--slate);
+		border: 1px solid var(--slate);
+		border-radius: 3px;
+		cursor: pointer;
+	}
+	button:disabled {
+		opacity: 0.6;
+		cursor: progress;
+	}
+	textarea:focus-visible,
+	button:focus-visible {
+		outline: 2px solid var(--copper);
+		outline-offset: 2px;
+	}
+	.hint {
+		font-size: var(--step--1);
+		color: var(--ink-faint);
+	}
+	.answer {
+		margin-top: 1.5rem;
+	}
+	.plain {
+		border-collapse: collapse;
+		width: 100%;
+		margin: 1rem 0;
+	}
+	.plain th,
+	.plain td {
+		padding: 0.45rem 1.25rem 0.45rem 0;
+		text-align: left;
+		vertical-align: baseline;
+		font-weight: 400;
+		border-bottom: 1px solid var(--line);
+	}
+	.plain thead th {
+		font-size: var(--step--1);
+		color: var(--ink-faint);
+		padding-top: 0;
+	}
+	.plain tbody th {
+		color: var(--ink-soft);
+		width: 40%;
+	}
+	.mono {
+		font-family: var(--mono);
+		font-size: var(--step--1);
+		overflow-wrap: anywhere;
 	}
 </style>

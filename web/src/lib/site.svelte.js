@@ -39,6 +39,8 @@ import { keepKeyAnswer, keyJson } from './nap.js';
  * @property {import('./nodes.js').NodeView} [node]  one node and its history, on its page only
  * @property {boolean} [check_offered]  whether the site offers the node check for the network
  * @property {import('./check.js').CheckView} [check]  the check the visitor just asked for, on the page answering their form
+ * @property {boolean} [nap_submit_offered]  whether the site takes NAP attestations on the network
+ * @property {import('./nap-submit.js').SubmitView} [nap_submit]  the submission the visitor just sent, on the page answering their form
  * @property {import('./nap.js').Nap} [nap]  NAP's report, summarized, on its overview only
  * @property {import('./nap.js').NapPeers} [nap_peers]  the reachable nodes serving NAP, on the overview only
  * @property {import('./nap.js').KeyView} [nap_key]  one NAP key and the report's state, on its page only
@@ -57,6 +59,9 @@ import { keepKeyAnswer, keyJson } from './nap.js';
  * @property {Bucket} [mcp_calls]
  * @property {Bucket} [mcp_requests]
  * @property {Bucket} [mcp_global]
+ * @property {Bucket} [nap_submit]
+ * @property {Bucket} [nap_submit_global]
+ * @property {Bucket} [nap_submit_hourly]
  */
 
 /**
@@ -127,6 +132,12 @@ export const site = $state({
 	 */
 	checkOffered: embedded ? { [embedded.network]: embedded.check_offered ?? false } : {},
 	/**
+	 * Whether the site takes NAP attestations, per network: seeded from the
+	 * page the gateway served. A network not seen yet is unknown.
+	 * @type {Record<string, boolean>}
+	 */
+	napSubmitOffered: embedded ? { [embedded.network]: embedded.nap_submit_offered ?? false } : {},
+	/**
 	 * Pages of the node explorer's list, by network and query string
 	 * (`main?network=ipv4`): seeded from the page the gateway served.
 	 * @type {Record<string, import('./nodes.js').ListPage | null>}
@@ -176,6 +187,20 @@ export function takeCheck() {
 	const c = pendingCheck;
 	pendingCheck = null;
 	return c;
+}
+
+/**
+ * The NAP submission the gateway answered a form with, for the attest page
+ * to show once, as the check is.
+ * @type {import('./nap-submit.js').SubmitView | null}
+ */
+let pendingSubmit = embedded?.nap_submit ?? null;
+
+/** Take the NAP submission this page was served with, if any. */
+export function takeNapSubmit() {
+	const v = pendingSubmit;
+	pendingSubmit = null;
+	return v;
 }
 
 /**

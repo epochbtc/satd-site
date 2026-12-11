@@ -92,6 +92,12 @@
 					path: '/nap/keys/<key>',
 					gives: 'One key, each value broken down by coin value, anchor age, coin age and script type; a 404 with the report’s state for a key it does not have',
 					node: ['getnapreport']
+				},
+				{
+					method: 'POST',
+					path: '/nap/submit',
+					gives: 'Publish an attestation through this site’s node: JSON with the message and the signature in, the attestation the node took out, or a refusal naming the rule. Attestations are public',
+					node: ['submitnapattestation']
 				}
 			]
 		},
@@ -137,9 +143,10 @@
 	</p>
 	<p class="context">
 		Each endpoint is <code>GET</code> unless marked, needs no key, and is answered from what the
-		site last heard from its node: no request of yours reaches the node. The one exception is the
+		site last heard from its node: no request of yours reaches the node. The exceptions are the
 		<a href="{prefix}/mcp">MCP endpoint</a>, which passes your tool calls on, under your token’s
-		limits. <code>/api/v1/networks</code> lists the networks this site serves.
+		limits, and an <a href="{prefix}/nap/attest">attestation you publish</a>, under the limits below.
+		<code>/api/v1/networks</code> lists the networks this site serves.
 	</p>
 
 	<section aria-labelledby="endpoints">
@@ -189,7 +196,9 @@
 		<p class="context">
 			An error is JSON with an <code>error</code> that says what went wrong: <code>404</code> for a
 			network or path this site does not serve, <code>503</code> while the node has not answered yet.
-			The token endpoints add a <code>reason</code>, one word a program can act on. The MCP endpoint
+			The token endpoints add a <code>reason</code>, one word a program can act on, and the
+			attestation endpoint a <code>refusal</code>, the same for the rule the node or this site refused
+			it by (<code>signature</code>, <code>coin_missing</code>, <code>limited</code>, …). The MCP endpoint
 			answers as MCP does, with a JSON-RPC error whose <code>data.reason</code> is that word.
 		</p>
 	</section>
@@ -226,6 +235,21 @@
 						<th scope="row">Node checks</th>
 						<td class="num">{limit('check')}</td>
 						<td>Each use of the <a href="{prefix}/network/check">node check</a>, per client</td>
+					</tr>
+					<tr>
+						<th scope="row">Attestations</th>
+						<td class="num">{limit('nap_submit')}</td>
+						<td>Each attestation <a href="{prefix}/nap/attest">published here</a>, per client, on every network together; one refused unread costs none</td>
+					</tr>
+					<tr>
+						<th scope="row">Attestations, everyone</th>
+						<td class="num">{limit('nap_submit_global')}</td>
+						<td>Each attestation sent to a network’s node, for all clients together</td>
+					</tr>
+					<tr>
+						<th scope="row">New attestations</th>
+						<td class="num">{limit('nap_submit_hourly')}</td>
+						<td>Each attestation a network’s node takes that it did not hold, for all clients together</td>
 					</tr>
 					<tr>
 						<th scope="row">Challenges</th>
