@@ -163,6 +163,20 @@ const SLOTS: &[&str] = &[
     "rpc_max_batch",
     "rpc_max_request",
     "rpc_max_answer",
+    // The event stream for the SDKs (`crate::events`): whether this
+    // listener serves it for the network (`yes` or `no`), where, and its
+    // caps.
+    "events_offered",
+    "events_url",
+    "events_categories",
+    "events_max_watches",
+    "events_token_streams",
+    "events_max_streams",
+    "events_max_replay",
+    "lim_events_opens",
+    "lim_events_opens_global",
+    "lim_events_controls",
+    "lim_events_controls_global",
     "lim_nap_submit",
     "lim_nap_submit_global",
     "lim_nap_submit_hourly",
@@ -534,6 +548,10 @@ pub struct Embedded<'a> {
     /// takes.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rpc: Option<crate::rpc::RpcInfo>,
+    /// The network's event stream for the SDKs: whether it is served from
+    /// this listener, where, and its caps.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub events: Option<crate::events::EventsInfo>,
     /// Whether this site takes NAP attestations on the network.
     pub nap_submit_offered: bool,
     /// The submission a visitor just sent, on the page that answers their
@@ -566,6 +584,7 @@ impl<'a> Embedded<'a> {
             check_offered: false,
             check: None,
             rpc: None,
+            events: None,
             nap_submit_offered: false,
             nap_submit: None,
             nap: None,
@@ -675,6 +694,10 @@ impl Values {
             set("lim_rpc_global", rate(l.rpc_global));
             set("lim_rpc_broadcast", rate(l.rpc_broadcast));
             set("lim_rpc_broadcast_global", rate(l.rpc_broadcast_global));
+            set("lim_events_opens", rate(l.events_opens));
+            set("lim_events_opens_global", rate(l.events_opens_global));
+            set("lim_events_controls", rate(l.events_controls));
+            set("lim_events_controls_global", rate(l.events_controls_global));
             set("lim_nap_submit", rate(l.nap_submit));
             set("lim_nap_submit_global", rate(l.nap_submit_global));
             set("lim_nap_submit_hourly", rate(l.nap_submit_hourly));
@@ -687,6 +710,16 @@ impl Values {
             set("rpc_max_batch", count(r.max_batch as u64));
             set("rpc_max_request", count(r.max_request_bytes as u64));
             set("rpc_max_answer", count(r.max_answer_bytes as u64));
+        }
+        let events = embedded.events.as_ref();
+        set("events_offered", yes_no(events.is_some_and(|e| e.offered)));
+        if let Some(e) = events {
+            set("events_url", e.url.clone());
+            set("events_categories", e.categories.join(", "));
+            set("events_max_watches", count(e.max_watches as u64));
+            set("events_token_streams", count(u64::from(e.token_streams)));
+            set("events_max_streams", count(e.max_streams as u64));
+            set("events_max_replay", count(u64::from(e.max_replay_blocks)));
         }
         let archive = embedded.archive.as_deref().unwrap_or_default();
         set(

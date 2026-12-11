@@ -216,6 +216,7 @@ fn config(node: SocketAddr, dir: &std::path::Path) -> Config {
         data_dir: Some(dir.join("data")),
         trusted_proxies: vec![],
         onion: None,
+        events: None,
         site: Default::default(),
         mcp: Some(mcp),
         rpc: Some(rpc_config(vec![
@@ -1408,6 +1409,7 @@ async fn a_real_node_answers_through_the_endpoint() {
         data_dir: Some(dir.path().join("data")),
         trusted_proxies: vec![],
         onion: None,
+        events: None,
         site: Default::default(),
         mcp: Some(mcp),
         rpc: Some(rpc_config(vec![RpcEndpointConfig {

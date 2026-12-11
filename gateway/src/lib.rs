@@ -10,6 +10,7 @@ pub mod check;
 pub mod config;
 pub mod countries;
 pub mod crawl;
+pub mod events;
 pub mod explorer;
 pub mod history;
 pub mod http;
@@ -41,6 +42,8 @@ pub enum StartError {
     Mcp(String),
     #[error("rpc: {0}")]
     Rpc(String),
+    #[error("events: {0}")]
+    Events(String),
     #[error("cannot listen on {addr}: {source}")]
     Listen {
         addr: SocketAddr,
@@ -161,6 +164,13 @@ pub async fn start(config: &Config) -> Result<Running, StartError> {
             mcp_nodes.push(node);
         }
     }
+    // The nodes' event streams: one connection to each, for both listeners.
+    let mut events_nodes = Vec::new();
+    if let Some(events) = &config.events {
+        for e in &events.endpoints {
+            events_nodes.push(events::NodeEvents::new(e).map_err(StartError::Events)?);
+        }
+    }
     // What both listeners share: the caches, the node clients and the
     // mint's key and spent nonces. What each has of its own: every bucket
     // and ceiling, so neither side can spend the other's.
@@ -176,6 +186,7 @@ pub async fn start(config: &Config) -> Result<Running, StartError> {
         windows,
         spent,
         mcp_nodes,
+        events_nodes,
     };
     let state = Arc::new(shared.state(http::Side::Clearnet)?);
     let onion_state = match &config.onion {
@@ -270,6 +281,7 @@ struct Shared<'a> {
     windows: Vec<Arc<mcp::ChainWindow>>,
     spent: Option<Arc<mcp::Spent>>,
     mcp_nodes: Vec<Arc<mcp::endpoint::NodeMcp>>,
+    events_nodes: Vec<events::NodeEvents>,
 }
 
 impl Shared<'_> {
@@ -281,17 +293,24 @@ impl Shared<'_> {
         let idle = Duration::from_secs(limits.idle_secs);
         let mcp = match (&config.mcp, &self.key, &self.spent) {
             (Some(mcp), Some(key), Some(spent)) => {
-                // The token table is the RPC endpoint's too: it is kept when
-                // either endpoint is served.
+                // The token table is the RPC endpoint's and the event
+                // stream's too: it is kept when any of them is served.
                 let rpc_served = config.rpc.as_ref().is_some_and(|r| !r.endpoints.is_empty());
-                let endpoint = (!self.mcp_nodes.is_empty() || rpc_served).then(|| {
-                    let endpoint = Arc::new(mcp::endpoint::Endpoint::new(
-                        self.mcp_nodes.clone(),
-                        mcp::endpoint::Settings::new(mcp, config.rpc.as_ref(), limits),
-                    ));
-                    tokio::spawn(endpoint.clone().run_sweeper(self.windows.clone()));
-                    endpoint
-                });
+                let events_served = !self.events_nodes.is_empty();
+                let endpoint =
+                    (!self.mcp_nodes.is_empty() || rpc_served || events_served).then(|| {
+                        let endpoint = Arc::new(mcp::endpoint::Endpoint::new(
+                            self.mcp_nodes.clone(),
+                            mcp::endpoint::Settings::new(
+                                mcp,
+                                config.rpc.as_ref(),
+                                config.events.as_ref(),
+                                limits,
+                            ),
+                        ));
+                        tokio::spawn(endpoint.clone().run_sweeper(self.windows.clone()));
+                        endpoint
+                    });
                 Some(mcp::McpState::new(
                     mcp::Mint::new(key.clone(), mcp.work()),
                     self.windows.clone(),
@@ -355,6 +374,7 @@ impl Shared<'_> {
             frontend: self.frontend.clone(),
             mcp,
             rpc: rpc::RpcState::new(config).map_err(StartError::Rpc)?,
+            events: events::EventsState::new(config, &self.events_nodes, side),
         })
     }
 }

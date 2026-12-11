@@ -92,11 +92,12 @@ The node flags the site uses, on each network it serves:
 | `-authfile=<file>` and `-rpcauthbearer` | The gateway's tokens, below. |
 | `-nap=1`, `-napaggregator=1`, `-napmaxattestations=<n>` | NAP: publishing what visitors submit through `/nap/attest`, and the report. The report counts what the node itself publishes from satd 0.8.1 on. `-napmaxattestations` caps the publisher's store, the backstop under the gateway's hourly ceiling (`[limits] nap_submit_hourly`). |
 | `-mcp`, `-mcpport=<port>`, `-mcpauth` | The public MCP endpoint (`/mcp/`). Leave `-mcpbind` at its default, loopback: the gateway is the only client. `-mcpauth` makes the node check the gateway's token, so only `mcp:read`'s tools exist for it. |
+| `-eventsgrpcbind=127.0.0.1:<port>`, `-eventsgrpcauth` | The event stream for the SDKs. On loopback: the gateway is the only client. `-eventsgrpcauth` makes the node check the gateway's token. Leave `-eventsregion` unset; the gateway strips it all the same. |
 | `-rpcbind=127.0.0.1` | RPC on loopback only. |
 
 ## 2. The gateway's tokens
 
-The gateway holds up to six tokens per network, each with one job. Generate
+The gateway holds up to seven tokens per network, each with one job. Generate
 each and its hash:
 
 ```sh
@@ -164,6 +165,19 @@ id = "site-broadcast"
 hash = "sha256:<hash>"
 capabilities = ["rpc:submit"]
 rate_limit = "1/s"
+
+# The event stream: every visitor's stream reaches the node under this
+# token. Never add rpc:read to it: with rpc:read the node would also stream
+# its own health. watch_quota is every visitor's watches together: at least
+# 2 x [events] max_streams x max_watches (both listeners). rate_limit must
+# stay above twice events_opens_global + events_controls_global (both
+# listeners; 14/s at the defaults), or one visitor's burst refuses others.
+[[token]]
+id = "site-events"
+hash = "sha256:<hash>"
+capabilities = ["stream:subscribe", "stream:watch"]
+watch_quota = 12800
+rate_limit = "20/s"
 ```
 
 The `id`s are the node's names for the tokens; the site never shows them.
@@ -341,6 +355,61 @@ Check it from outside with a token you minted:
 ```sh
 curl -s https://example.org/rpc -H "Authorization: Bearer $TOKEN" \
   -d '{"jsonrpc":"2.0","id":1,"method":"getblockcount","params":[]}'
+```
+
+### The event stream
+
+With `[[events.endpoint]]` for a network, the gateway serves satd's events
+gRPC service (`satd.events.v1.NodeEventStream`) for the SDKs, for a minted
+token: the same token as the MCP and JSON-RPC endpoints'. Every stream
+reaches the node under the `site-events` token. It is off by default.
+
+```toml
+[events]
+address = "events.example.org"
+
+[[events.endpoint]]
+network = "main"
+url = "http://127.0.0.1:<the node's events gRPC port>"
+token_file = "/etc/satd-site/main-events.token"
+```
+
+gRPC needs HTTP/2 from end to end, and lives at fixed paths, so it gets a
+name of its own (`address`); the gateway serves it on its usual `listen`
+port, as HTTP/2 without TLS (h2c), beside the pages.
+
+- **Caddy.** Uncomment the event stream's block in the `Caddyfile` and set
+  `EVENTS_HOST` in `satd-site.env` to the name. Caddy obtains its
+  certificate, speaks HTTP/2 to clients, and passes the stream to the
+  gateway as h2c, unbuffered. Add the name to `check-exposure.sh`'s names.
+- **A CDN or tunnel in front instead.** The name needs gRPC switched on at
+  the CDN, and HTTP/2 from the CDN or its tunnel to the origin. If the
+  tunnel can only speak HTTP/2 to an HTTPS origin, point it at Caddy (the
+  block above) rather than at the gateway. Long streams with nothing to
+  send may be cut by the CDN's idle timeout: the heartbeat category keeps
+  them busy, and the SDKs' resilient streams reconnect from their cursor.
+- **The onion.** Nothing to add: tor already forwards to the gateway's
+  onion listener, which speaks h2c too. Clients use `http://<onion>` with
+  the SDKs' insecure-token option (tor encrypts the link): Go through a
+  SOCKS dialer (`WithGRPCDialOption`), Rust through a local port forwarded
+  to the onion over tor.
+- **Size.** Each stream holds one at the node: keep the node's
+  `-eventsgrpcmaxsubscriptions` (256 by default) above twice
+  `[events] max_streams`, and `site-events`'s `watch_quota` at least twice
+  `max_streams` times `max_watches`.
+
+The limits are in `satd-site.toml` (`[limits] events_opens`,
+`events_opens_global`, `events_controls`, `events_controls_global` and the
+`[events]` settings). To
+switch it off, remove the network's `[[events.endpoint]]` and restart the
+gateway: the pages stop showing it.
+
+Check it from outside with a token you minted, with `grpcurl` and the
+events `.proto` from satd's repository:
+
+```sh
+grpcurl -proto events.proto -H "authorization: Bearer $TOKEN" \
+  -d '{"categories": 2}' events.example.org:443 satd.events.v1.NodeEventStream/Subscribe
 ```
 
 ## 4. The onion service

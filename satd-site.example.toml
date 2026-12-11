@@ -66,6 +66,14 @@ rpc_calls = { per_minute = 60, burst = 60 }
 rpc_global = { per_minute = 600, burst = 300 }
 rpc_broadcast = { per_hour = 10, burst = 10 }
 rpc_broadcast_global = { per_minute = 10, burst = 20 }
+# The event stream ([events] below). Per token: streams opened, and messages
+# on its watch streams. Per network, for every token together: streams
+# opened, and the messages the node charges to the gateway's one token
+# (watches added, watch-sets, cursors).
+events_opens = { per_minute = 2, burst = 6 }
+events_opens_global = { per_minute = 120, burst = 60 }
+events_controls = { per_minute = 60, burst = 60 }
+events_controls_global = { per_minute = 300, burst = 150 }
 # NAP submissions from the attest page and its API: per client, on every
 # network together, as well as `page`; a submission refused unread costs
 # none. Per network, for all clients together: what reaches the node
@@ -147,6 +155,36 @@ max_clients = 100000
 # [[rpc.endpoint]]
 # network = "main"
 # broadcast_token_file = "/etc/satd-site/main-broadcast.token"
+
+# The event stream for satd's Rust and Go SDKs: the node's satd.events.v1
+# gRPC service, open to a token the mint above issued (it needs [mcp]).
+# gRPC lives at fixed paths, so clients reach it at the root of a name of its
+# own, over HTTP/2: the proxy in front passes that name to `listen` as h2c
+# (deploy/README.md). The token names its network. Without this section, or
+# without a block for a network, the site serves none there.
+# [events]
+# The name clients use over clearnet, for the pages (https:// is added).
+# address = "events.example.org"
+# Streams open for every token together, on each listener; streams one token
+# may have open; scripts one stream may watch; how far below the tip a resume
+# cursor may be, in blocks; the largest message read from a client.
+# max_streams = 64
+# token_streams = 2
+# max_watches = 100
+# max_replay_blocks = 1008
+# max_message_bytes = 65536
+# How often an open stream checks its token: a dropped or expired token's
+# streams end within this, events or none.
+# check_secs = 30
+#
+# One block per network that serves it: the node's events gRPC server
+# (-eventsgrpcbind, on loopback, with -eventsgrpcauth) and the gateway's
+# token for it, with stream:subscribe and stream:watch only, a watch_quota of
+# at least 2 x max_streams x max_watches, and a rate_limit.
+# [[events.endpoint]]
+# network = "main"
+# url = "http://127.0.0.1:50051"
+# token_file = "/etc/satd-site/main-events.token"
 
 # The onion service's own listener. tor's HiddenServicePort points here,
 # with HiddenServiceExportCircuitID haproxy: each connection starts with a

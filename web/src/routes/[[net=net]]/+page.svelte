@@ -2,11 +2,12 @@
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
 	import { slot } from '#lib/slot.js';
-	import { site, statusSlots, follow, followCrawl, askRpc } from '#lib/site.svelte.js';
+	import { site, statusSlots, follow, followCrawl, askRpc, askEvents } from '#lib/site.svelte.js';
 	import { crawlSlots } from '#lib/crawl.js';
 	import { networkName } from '#lib/format.js';
 	import { claudeCommand, endpointPath } from '#lib/mcp-page.js';
 	import { curlCall, rpcPath, yesNo } from '#lib/rpc-page.js';
+	import { GO_SDK, RUST_SDK, goSnippet, offered, rustSnippet } from '#lib/events-page.js';
 	import Connect from '#lib/Connect.svelte';
 
 	const net = $derived(page.params.net ?? 'main');
@@ -48,6 +49,13 @@
 	const rpc = $derived(site.rpc[net]);
 	$effect(() => askRpc(net));
 	const showRpc = $derived(mounted ? rpc?.offered === true : true);
+
+	// The event stream for the SDKs: on a name of its own, which the gateway
+	// writes into the page, and shown only where it is served, as JSON-RPC.
+	const events = $derived(site.events[net]);
+	$effect(() => askEvents(net));
+	const showEvents = $derived(mounted ? events?.offered === true : true);
+	const eventsUrl = $derived(slot('events_url', events?.url));
 
 	// Whether this site serves the MCP endpoint for the network: asked once
 	// the page runs. Until it says no, the entry is shown.
@@ -101,6 +109,29 @@
 						actions: [
 							{ label: 'Get a token', href: `${prefix}/mcp#get-h`, primary: true },
 							{ label: 'Methods and limits', href: `${prefix}/api#rpc` }
+						]
+					}
+				]
+			: []),
+		...(showEvents
+			? [
+					{
+						id: 'events',
+						tab: 'Your code',
+						hint: 'SDKs',
+						title: 'Stream the chain to your code',
+						pitch:
+							'New blocks, the mempool, and payments to the addresses you watch, as they happen. Over gRPC with satd’s Rust and Go SDKs, for the same token.',
+						endpoints: [
+							{ label: 'Endpoint', text: eventsUrl },
+							{ label: 'Rust', text: rustSnippet(eventsUrl) },
+							{ label: 'Go', text: goSnippet(eventsUrl) }
+						],
+						actions: [
+							{ label: 'Get a token', href: `${prefix}/mcp#get-h`, primary: true },
+							{ label: 'Rust SDK', href: RUST_SDK, external: true },
+							{ label: 'Go SDK', href: GO_SDK, external: true },
+							{ label: 'What it streams', href: `${prefix}/api#events` }
 						]
 					}
 				]
@@ -183,6 +214,7 @@
 		id="connect"
 		aria-labelledby="connect-h"
 		data-rpc={slot('rpc_offered', yesNo(rpc, 'offered'))}
+		data-events={slot('events_offered', offered(events))}
 	>
 		<h2 id="connect-h">Connect to the node</h2>
 		<p class="h2sub">Every address below is copy and paste.</p>
@@ -320,7 +352,8 @@
 	[data-sync='syncing'] .if-synced,
 	[data-crawl]:not([data-crawl='counting']) .if-counting,
 	[data-crawl='counting'] .if-not-counting,
-	[data-rpc='no'] :global(#connect-rpc) {
+	[data-rpc='no'] :global(#connect-rpc),
+	[data-events='no'] :global(#connect-events) {
 		display: none;
 	}
 	[data-fresh='stale'] .tip-line,

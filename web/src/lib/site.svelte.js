@@ -4,6 +4,7 @@ import { keepAnswer, nextAsk } from './history.js';
 import { keepNodeAnswer } from './nodes.js';
 import { keepKeyAnswer, keyJson } from './nap.js';
 import { keepRpcAnswer } from './rpc-page.js';
+import { keepEventsAnswer } from './events-page.js';
 
 /**
  * @typedef {object} NodeStatus
@@ -41,6 +42,7 @@ import { keepRpcAnswer } from './rpc-page.js';
  * @property {boolean} [check_offered]  whether the site offers the node check for the network
  * @property {import('./check.js').CheckView} [check]  the check the visitor just asked for, on the page answering their form
  * @property {import('./rpc-page.js').RpcInfo} [rpc]  the network's JSON-RPC endpoint: whether it is served, and what it takes
+ * @property {import('./events-page.js').EventsInfo} [events]  the network's event stream for the SDKs: whether it is served from here, where, and its caps
  * @property {boolean} [nap_submit_offered]  whether the site takes NAP attestations on the network
  * @property {import('./nap-submit.js').SubmitView} [nap_submit]  the submission the visitor just sent, on the page answering their form
  * @property {import('./nap.js').Nap} [nap]  NAP's report, summarized, on its overview only
@@ -65,6 +67,10 @@ import { keepRpcAnswer } from './rpc-page.js';
  * @property {Bucket} [rpc_global]
  * @property {Bucket} [rpc_broadcast]
  * @property {Bucket} [rpc_broadcast_global]
+ * @property {Bucket} [events_opens]
+ * @property {Bucket} [events_opens_global]
+ * @property {Bucket} [events_controls]
+ * @property {Bucket} [events_controls_global]
  * @property {Bucket} [nap_submit]
  * @property {Bucket} [nap_submit_global]
  * @property {Bucket} [nap_submit_hourly]
@@ -150,6 +156,12 @@ export const site = $state({
 	 */
 	rpc: embedded?.rpc ? { [embedded.network]: embedded.rpc } : {},
 	/**
+	 * The event stream for the SDKs, per network: seeded from the page the
+	 * gateway served, then asked for (`askEvents`).
+	 * @type {Record<string, import('./events-page.js').EventsInfo>}
+	 */
+	events: embedded?.events ? { [embedded.network]: embedded.events } : {},
+	/**
 	 * Pages of the node explorer's list, by network and query string
 	 * (`main?network=ipv4`): seeded from the page the gateway served.
 	 * @type {Record<string, import('./nodes.js').ListPage | null>}
@@ -198,6 +210,21 @@ export function askRpc(network) {
 		.then((v) => {
 			const info = keepRpcAnswer(v);
 			if (info) site.rpc[network] = info;
+		})
+		.catch(() => {});
+}
+
+/**
+ * Ask the gateway about a network's event stream, once.
+ * @param {string} network
+ */
+export function askEvents(network) {
+	if (site.events[network]) return;
+	fetch(`/api/v1/${network}/events`)
+		.then((r) => (r.ok ? r.json() : null))
+		.then((v) => {
+			const info = keepEventsAnswer(v);
+			if (info) site.events[network] = info;
 		})
 		.catch(() => {});
 }

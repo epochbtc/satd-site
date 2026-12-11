@@ -12,6 +12,8 @@ the node's own public surfaces.
 - **MCP**: a read-only MCP endpoint for agents.
 - **JSON-RPC**: a fixed list of the node's read-only methods, for the same
   token.
+- **Event stream**: satd's gRPC events (blocks, the mempool, watched
+  scripts) for its Rust and Go SDKs, for the same token.
 
 It runs beside a stock satd and talks to it over JSON-RPC and Esplora. The
 gateway holds the node's credentials, calls a fixed allowlist of methods,
@@ -53,6 +55,8 @@ the built pages once, at startup: restart it after every frontend build.
 | `POST /api/v1/{network}/mcp/token` | an MCP token, for a challenge and a counter that solves it |
 | `GET /api/v1/{network}/mcp/tools` | whether the network's MCP endpoint is served, its path, and the tools the node offers it |
 | `GET /api/v1/{network}/rpc` | whether the network's JSON-RPC endpoint is served, its path, its methods and its size limits ([below](#the-json-rpc-endpoint)) |
+| `GET /api/v1/{network}/events` | whether the network's event stream is served from this listener, its address, and its caps ([below](#the-event-stream)) |
+| `/satd.events.v1.NodeEventStream/Subscribe`, `/Watch` (gRPC, HTTP/2) | the event stream for the SDKs, for a token, on a name of its own ([below](#the-event-stream)) |
 | `/mcp/`, `/signet/mcp/`, ... (`POST`, `GET`, `DELETE`) | the public MCP endpoint, for a token ([below](#the-mcp-endpoint)) |
 | `GET /api/v1/{network}/nap` | NAP's report as `/nap` draws it: the heaviest 100 keys with their heaviest 5 values (weight, coins, share, coverage), the rest counted, the counts of attestations, and the reachable nodes serving NAP |
 | `GET /api/v1/{network}/nap/keys` | every key kept of the report, heaviest first, with its weights and how many values it has |
@@ -473,6 +477,73 @@ curl -s https://SITE/signet/rpc -H "Authorization: Bearer $TOKEN" \
 `cargo test` runs the endpoint against a stand-in node; with
 `SATD_SITE_SATD=/path/to/satd` (0.8.0 or later) it also runs it through a
 real regtest node.
+
+### The event stream
+
+satd's Rust SDK ([`satd-events-client`](https://crates.io/crates/satd-events-client))
+and Go SDK ([`satdevents`](https://pkg.go.dev/github.com/epochbtc/satd/clients/go))
+are clients of the node's `satd.events.v1` gRPC service. The gateway serves
+that service, for the token the mint issues, and opens each visitor's
+stream at the node under a token of its own. It is off unless `[events]`
+has an `[[events.endpoint]]` for the network, and it needs `[mcp]`.
+
+gRPC lives at fixed paths (`/satd.events.v1.NodeEventStream/Subscribe` and
+`/Watch`) and cannot sit under a URL path, so clients reach it at the root
+of a name of its own (`[events] address`, `https://events.example.org`) over
+HTTP/2, and over the onion at the onion's own address (`http://`). The
+token names its network, and its streams go to that network's node.
+
+```rust
+let mut client = satd_events_client::StreamClient::builder("https://events.example.org")
+    .tls()
+    .bearer_token(token)
+    .connect()
+    .await?;
+let mut events = client.subscribe(Default::default()).await?;
+```
+
+- **What is streamed** (`gateway/src/events.rs`): the categories
+  `mempool` (1), `chain` (2) and `heartbeat` (4); a resume cursor at most
+  `[events] max_replay_blocks` (1,008) below the tip; and on `Watch`,
+  scripts by scripthash (`AddScripts`, `RemoveScripts`, a `SetWatchSet` of
+  scripts only), at most `[events] max_watches` (100) a stream, and
+  `SetWatchOptions`.
+- **Not streamed**, and refused in the stream the way the node refuses a
+  watch, so the SDKs see a rejection: outpoint, transaction, depth-alarm,
+  descriptor, prefix and silent-payment watches (`PERMISSION_DENIED`; a
+  scan key is never passed on or echoed), historical rescans
+  (`RescanRejected NO_SOURCE`), a cursor past the window (`CursorRejected
+  NO_SOURCE`; `OUT_OF_RANGE` on `Subscribe`), and a watch-set past the cap
+  (`CAP_EXCEEDED`). `Subscribe` refuses the tweak (8) and health (16)
+  categories with `INVALID_ARGUMENT`; on `Watch` a category change keeps
+  only the three above. A message or event of a kind this code does not
+  know is dropped until it is judged here.
+- **What comes back.** Events of those kinds, with what describes the
+  node's process taken out: the stamp's node ID, region and uptime, the
+  wall clock below the second, and a heartbeat's uptime. The node's
+  numbers for its own watch quota (every visitor's together) are zeroed.
+  Of the node's response headers only `satd-version`, `satd-events-schema`
+  and `satd-head-cursor` pass, which the SDKs read. A node error keeps its
+  code, its text only when it is about the request.
+- **Limits.** Per token: `[limits] events_opens` (2 a minute, 6 at once),
+  `[events] token_streams` (2) open at once, and `events_controls` (60 a
+  minute) for the messages on its watch streams. For every token together:
+  `events_opens_global` per network, `events_controls_global` (300 a
+  minute) per network for what the node charges to the gateway's one
+  token (watches added, watch-sets, cursors; refused in the stream with
+  `RATE_LIMITED` where the protocol has the word), and `[events]
+  max_streams` (64) open.
+  Each listener has its own. Over a limit is `RESOURCE_EXHAUSTED` with a
+  `retry-after` trailer, and a strike in the table the MCP and JSON-RPC
+  endpoints share: a token that keeps going over is dropped for all three,
+  and its open streams end, as they do when the token expires (checked on
+  each event and every `[events] check_secs`, 30).
+- **What is kept.** The token's counters, with its others. No token,
+  script, cursor or client address is logged.
+
+`cargo test` runs the Rust SDK through the gateway against a stand-in
+events node; with `SATD_SITE_SATD=/path/to/satd` (0.8.0 or later) it also
+streams blocks and a watched script's payment from a real regtest node.
 
 ## The onion listener
 

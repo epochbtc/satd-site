@@ -353,6 +353,7 @@ fn config(node: SocketAddr) -> Config {
         data_dir: None,
         trusted_proxies: vec![],
         onion: None,
+        events: None,
         site: Default::default(),
         mcp: None,
         rpc: None,

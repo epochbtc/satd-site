@@ -133,6 +133,7 @@ fn config(node: SocketAddr, dir: &std::path::Path) -> Config {
         data_dir: Some(dir.join("data")),
         trusted_proxies: vec![],
         onion: None,
+        events: None,
         site: Default::default(),
         mcp: Some(McpConfig {
             key_file,

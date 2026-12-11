@@ -119,6 +119,8 @@ pub struct AppState {
     pub mcp: Option<crate::mcp::McpState>,
     /// The public JSON-RPC endpoint, when any network serves one.
     pub rpc: Option<crate::rpc::RpcState>,
+    /// The public event stream, when any network serves one.
+    pub events: Option<crate::events::EventsState>,
 }
 
 /// One network's NAP submissions: the node client that sends them, and the
@@ -848,6 +850,7 @@ fn render_asked(
     embedded.check = ask.check;
     embedded.nap_submit_offered = state.submit(network).is_some();
     embedded.rpc = Some(crate::rpc::RpcInfo::of(state, network));
+    embedded.events = Some(crate::events::EventsInfo::of(state, network));
     embedded.nap_submit = ask.nap_submit;
     // Only the archive lists the kept exports.
     if template.uses(page::ARCHIVE_ROWS) {
@@ -1502,6 +1505,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/{network}/mcp/token", post(crate::mcp::token))
         .route("/{network}/mcp/tools", get(crate::mcp::endpoint::tools))
         .route("/{network}/rpc", get(crate::rpc::info))
+        .route("/{network}/events", get(crate::events::info))
         .route("/{network}/nap", get(nap))
         .route("/{network}/nap/keys", get(nap_keys))
         .route("/{network}/nap/keys/{key}", get(nap_key))
@@ -1524,6 +1528,14 @@ pub fn router(state: Arc<AppState>) -> Router {
         // are slow. Streams of server-sent events, and what is already
         // encoded, are left as they are.
         Side::Onion => router.layer(tower_http::compression::CompressionLayer::new()),
+    };
+    // The event stream's gRPC paths, outside the page layers: gRPC has its
+    // own headers, limits and framing, and is never compressed here.
+    let router = match crate::events::service(state.clone()) {
+        Some(service) => router
+            .route_service(crate::events::SUBSCRIBE_PATH, service.clone())
+            .route_service(crate::events::WATCH_PATH, service),
+        None => router,
     };
     router.with_state(state)
 }
