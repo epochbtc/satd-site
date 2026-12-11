@@ -78,7 +78,7 @@
 		{
 			id: 'api',
 			tab: 'Site API',
-			hint: 'JSON, no key',
+			hint: 'The site’s numbers',
 			title: 'Read it as JSON',
 			pitch: 'The node’s status, the census and the attestation report over plain GET requests.',
 			endpoints: [
@@ -101,9 +101,10 @@
 <article>
 	<section class="hero">
 		<div>
-			<h1>A free, public Bitcoin node. Connect to it.</h1>
+			<h1>A free, public Bitcoin node.</h1>
 			<p class="sub">
-				Connect your AI agent over MCP or read the JSON API. No account, no API key.
+				Connect your AI agent over MCP. No account: an anonymous proof-of-work token is all the
+				node asks for. The site’s own numbers are open as JSON.
 			</p>
 			<div class="cta">
 				<a class="btn primary" href="{prefix}/mcp">Get an MCP token</a>
