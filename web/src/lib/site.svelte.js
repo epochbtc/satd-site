@@ -70,6 +70,7 @@ import { keepEventsAnswer } from './events-page.js';
  * @property {Bucket} [events_opens]
  * @property {Bucket} [events_opens_global]
  * @property {Bucket} [events_controls]
+ * @property {Bucket} [events_controls_global]
  * @property {Bucket} [nap_submit]
  * @property {Bucket} [nap_submit_global]
  * @property {Bucket} [nap_submit_hourly]

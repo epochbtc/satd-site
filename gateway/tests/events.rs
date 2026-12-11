@@ -657,6 +657,101 @@ async fn streams_are_capped_per_token_and_for_everyone() {
 }
 
 #[tokio::test]
+async fn messages_the_node_prices_share_one_bucket_for_everyone() {
+    let dir = tempfile::tempdir().unwrap();
+    let (node, events) = fake_events().await;
+    let (_chain, rpc) = chain().await;
+    let gw = start(rpc, events, dir.path(), |c| {
+        c.limits.events_controls_global = Bucket::per_hour(1, 2);
+    })
+    .await;
+    let token = token(gw.addr, "regtest").await;
+    let mut client = sdk(gw.addr, &token).await;
+    let (handle, mut stream) = client.watch().await.unwrap();
+    next(&mut stream).await;
+    next(&mut stream).await;
+    // Answered here (past the cap of three): the bucket gets it back.
+    handle
+        .add_scripts([
+            ([1; 32], None),
+            ([2; 32], None),
+            ([3; 32], None),
+            ([4; 32], None),
+        ])
+        .await
+        .unwrap();
+    assert!(format!("{:?}", next(&mut stream).await).contains("CapExceeded"));
+    for n in [1u8, 2] {
+        handle.add_scripts([([n; 32], None)]).await.unwrap();
+        assert!(matches!(
+            next(&mut stream).await,
+            Event::ScriptMatched { .. }
+        ));
+    }
+    // The bucket is empty: refused in the stream, with a wait.
+    handle.add_scripts([([3; 32], None)]).await.unwrap();
+    let refused = format!("{:?}", next(&mut stream).await);
+    assert!(refused.contains("RateLimited"), "{refused}");
+    handle
+        .set_cursor(satd_events_client::Cursor {
+            height: 150,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let refused = format!("{:?}", next(&mut stream).await);
+    assert!(refused.contains("RateLimited"), "{refused}");
+    assert_eq!(node.seen.lock().unwrap().controls.len(), 2);
+}
+
+#[tokio::test]
+async fn a_quiet_stream_ends_when_its_token_is_dropped() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_chain, rpc) = chain().await;
+    let (_node, events) = fake_events().await;
+    let gw = start(rpc, events, dir.path(), |c| {
+        c.events.as_mut().unwrap().check_secs = 1;
+        c.limits.events_opens = Bucket::per_hour(1, 1);
+        c.mcp.as_mut().unwrap().drop_after = 1;
+    })
+    .await;
+    let token = token(gw.addr, "regtest").await;
+    let mut raw = raw(gw.addr).await;
+    let mut stream = raw
+        .subscribe(with_token(pb::SubscribeRequest::default(), &token))
+        .await
+        .unwrap()
+        .into_inner();
+    // The opening events; then the node sends nothing more.
+    for _ in 0..2 {
+        stream.message().await.unwrap().unwrap();
+    }
+    // Two opens over the token's bucket: a strike, then the drop.
+    let first = raw
+        .subscribe(with_token(pb::SubscribeRequest::default(), &token))
+        .await
+        .unwrap_err();
+    assert_eq!(first.code(), Code::ResourceExhausted);
+    let second = raw
+        .subscribe(with_token(pb::SubscribeRequest::default(), &token))
+        .await
+        .unwrap_err();
+    assert_eq!(second.code(), Code::PermissionDenied);
+    // The open stream ends too, though no event comes.
+    let ended = tokio::time::timeout(Duration::from_secs(5), stream.message())
+        .await
+        .expect("the stream ends without an event");
+    assert_eq!(ended.unwrap_err().code(), Code::PermissionDenied);
+    for _ in 0..100 {
+        if gw.state.events.as_ref().unwrap().streams_open() == 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(gw.state.events.as_ref().unwrap().streams_open(), 0);
+}
+
+#[tokio::test]
 async fn the_onion_listener_streams_with_budgets_of_its_own() {
     use tokio::io::AsyncWriteExt as _;
     let dir = tempfile::tempdir().unwrap();

@@ -176,6 +176,7 @@ const SLOTS: &[&str] = &[
     "lim_events_opens",
     "lim_events_opens_global",
     "lim_events_controls",
+    "lim_events_controls_global",
     "lim_nap_submit",
     "lim_nap_submit_global",
     "lim_nap_submit_hourly",
@@ -696,6 +697,7 @@ impl Values {
             set("lim_events_opens", rate(l.events_opens));
             set("lim_events_opens_global", rate(l.events_opens_global));
             set("lim_events_controls", rate(l.events_controls));
+            set("lim_events_controls_global", rate(l.events_controls_global));
             set("lim_nap_submit", rate(l.nap_submit));
             set("lim_nap_submit_global", rate(l.nap_submit_global));
             set("lim_nap_submit_hourly", rate(l.nap_submit_hourly));

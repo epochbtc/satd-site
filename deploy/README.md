@@ -169,7 +169,9 @@ rate_limit = "1/s"
 # The event stream: every visitor's stream reaches the node under this
 # token. Never add rpc:read to it: with rpc:read the node would also stream
 # its own health. watch_quota is every visitor's watches together: at least
-# 2 x [events] max_streams x max_watches (both listeners).
+# 2 x [events] max_streams x max_watches (both listeners). rate_limit must
+# stay above twice events_opens_global + events_controls_global (both
+# listeners; 14/s at the defaults), or one visitor's burst refuses others.
 [[token]]
 id = "site-events"
 hash = "sha256:<hash>"
@@ -397,7 +399,8 @@ port, as HTTP/2 without TLS (h2c), beside the pages.
   `max_streams` times `max_watches`.
 
 The limits are in `satd-site.toml` (`[limits] events_opens`,
-`events_opens_global`, `events_controls` and the `[events]` settings). To
+`events_opens_global`, `events_controls`, `events_controls_global` and the
+`[events]` settings). To
 switch it off, remove the network's `[[events.endpoint]]` and restart the
 gateway: the pages stop showing it.
 

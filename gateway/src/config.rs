@@ -401,6 +401,11 @@ pub struct EventsConfig {
     /// The largest message read from a client, in bytes.
     #[serde(default = "default_events_max_message_bytes")]
     pub max_message_bytes: usize,
+    /// How often an open stream checks its token, in seconds: a stream
+    /// whose token was dropped or has expired ends within this, events or
+    /// none.
+    #[serde(default = "default_events_check_secs")]
+    pub check_secs: u64,
 }
 
 /// One network's event stream: where the node's events gRPC server is, and
@@ -486,6 +491,9 @@ impl EventsConfig {
                 "events.max_replay_blocks: at most {EVENTS_MAX_REPLAY_MAX} (the node's own \
                  replay window)"
             ));
+        }
+        if !(1..=3600).contains(&self.check_secs) {
+            return invalid("events.check_secs: 1 to 3600".into());
         }
         if !(1024..=EVENTS_MAX_MESSAGE_MAX).contains(&self.max_message_bytes) {
             return invalid(format!(
@@ -666,6 +674,11 @@ pub struct Limits {
     /// one bucket per network.
     #[serde(default = "default_events_opens_global")]
     pub events_opens_global: Bucket,
+    /// Watches added, watch-sets and cursors sent to a network's node, for
+    /// every token together: one bucket per network. The node charges each
+    /// to the gateway's one token, whose rate_limit every visitor shares.
+    #[serde(default = "default_events_controls_global")]
+    pub events_controls_global: Bucket,
     /// Messages a token sends on its watch streams (a watch added or
     /// removed, a cursor, a change of categories), all its streams together.
     #[serde(default = "default_events_controls")]
@@ -796,6 +809,7 @@ impl Default for Limits {
             rpc_broadcast_global: default_rpc_broadcast_global(),
             events_opens: default_events_opens(),
             events_opens_global: default_events_opens_global(),
+            events_controls_global: default_events_controls_global(),
             events_controls: default_events_controls(),
             nap_submit: default_nap_submit(),
             nap_submit_global: default_nap_submit_global(),
@@ -893,6 +907,11 @@ fn default_events_opens() -> Bucket {
 fn default_events_opens_global() -> Bucket {
     Bucket::per_minute(120, 60)
 }
+/// Five a second for every token together on a network, on average: with
+/// the opens, under the node token's rate_limit for both listeners.
+fn default_events_controls_global() -> Bucket {
+    Bucket::per_minute(300, 150)
+}
 /// One a second, on average, for a wallet adding addresses as it goes.
 fn default_events_controls() -> Bucket {
     Bucket::per_minute(60, 60)
@@ -909,6 +928,9 @@ fn default_events_max_watches() -> usize {
 /// A week of blocks.
 fn default_events_max_replay_blocks() -> u32 {
     1008
+}
+fn default_events_check_secs() -> u64 {
+    30
 }
 fn default_events_max_message_bytes() -> usize {
     64 * 1024
@@ -1195,6 +1217,7 @@ impl Config {
             ("events_opens", l.events_opens),
             ("events_opens_global", l.events_opens_global),
             ("events_controls", l.events_controls),
+            ("events_controls_global", l.events_controls_global),
             ("nap_submit", l.nap_submit),
             ("nap_submit_global", l.nap_submit_global),
             ("nap_submit_hourly", l.nap_submit_hourly),

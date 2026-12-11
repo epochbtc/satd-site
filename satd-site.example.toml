@@ -68,10 +68,12 @@ rpc_broadcast = { per_hour = 10, burst = 10 }
 rpc_broadcast_global = { per_minute = 10, burst = 20 }
 # The event stream ([events] below). Per token: streams opened, and messages
 # on its watch streams. Per network, for every token together: streams
-# opened.
+# opened, and the messages the node charges to the gateway's one token
+# (watches added, watch-sets, cursors).
 events_opens = { per_minute = 2, burst = 6 }
 events_opens_global = { per_minute = 120, burst = 60 }
 events_controls = { per_minute = 60, burst = 60 }
+events_controls_global = { per_minute = 300, burst = 150 }
 # NAP submissions from the attest page and its API: per client, on every
 # network together, as well as `page`; a submission refused unread costs
 # none. Per network, for all clients together: what reaches the node
@@ -171,6 +173,9 @@ max_clients = 100000
 # max_watches = 100
 # max_replay_blocks = 1008
 # max_message_bytes = 65536
+# How often an open stream checks its token: a dropped or expired token's
+# streams end within this, events or none.
+# check_secs = 30
 #
 # One block per network that serves it: the node's events gRPC server
 # (-eventsgrpcbind, on loopback, with -eventsgrpcauth) and the gateway's

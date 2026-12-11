@@ -149,6 +149,7 @@ impl NodeEvents {
 pub struct EventsNetwork {
     node: NodeEvents,
     opens_global: Mutex<Tb>,
+    controls_global: Mutex<Tb>,
 }
 
 impl EventsNetwork {
@@ -169,7 +170,10 @@ pub struct EventsState {
     pub max_watches: usize,
     pub max_replay_blocks: u32,
     pub max_message_bytes: usize,
+    /// How often an open stream checks its token.
+    pub check_every: Duration,
     opens_global: Rate,
+    controls_global: Rate,
     /// Streams open on this listener, every token's together.
     streams: Arc<AtomicUsize>,
 }
@@ -194,6 +198,10 @@ impl EventsState {
                 .map(|node| EventsNetwork {
                     node: node.clone(),
                     opens_global: Mutex::new(Tb::full(limits.events_opens_global.into(), now)),
+                    controls_global: Mutex::new(Tb::full(
+                        limits.events_controls_global.into(),
+                        now,
+                    )),
                 })
                 .collect(),
             url,
@@ -202,13 +210,39 @@ impl EventsState {
             max_watches: events.max_watches,
             max_replay_blocks: events.max_replay_blocks,
             max_message_bytes: events.max_message_bytes,
+            check_every: Duration::from_secs(events.check_secs),
             opens_global: limits.events_opens_global.into(),
+            controls_global: limits.events_controls_global.into(),
             streams: Arc::new(AtomicUsize::new(0)),
         })
     }
 
     pub fn network(&self, network: &str) -> Option<&EventsNetwork> {
         self.networks.iter().find(|n| n.network() == network)
+    }
+
+    /// Charge one message the node prices (a watch added, a watch-set, a
+    /// cursor) to the bucket every token's share on `network`: the node
+    /// charges each to the gateway's one token there.
+    fn take_control(&self, network: &str, now: Instant) -> Result<(), Duration> {
+        let Some(net) = self.network(network) else {
+            return Ok(());
+        };
+        net.controls_global
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take(self.controls_global, 1.0, now)
+    }
+
+    /// Give back a message [`take_control`](Self::take_control) charged that
+    /// was answered here, not sent.
+    fn give_control(&self, network: &str) {
+        if let Some(net) = self.network(network) {
+            net.controls_global
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .give(self.controls_global, 1.0);
+        }
     }
 
     /// Streams open on this listener now.
@@ -397,9 +431,10 @@ pub fn sanitize(
 #[derive(Debug, Default)]
 pub struct WatchSet {
     scripts: HashSet<[u8; 32]>,
-    /// The sets before each `SetWatchSet` the node has not answered yet,
-    /// oldest first.
-    before: VecDeque<HashSet<[u8; 32]>>,
+    /// What each `SetWatchSet` the node has not answered yet replaced,
+    /// oldest first: the scripts, the categories before it, and the
+    /// categories it set.
+    before: VecDeque<(HashSet<[u8; 32]>, u32, u32)>,
     /// The categories asked for last (0: the node's default, all).
     categories: u32,
 }
@@ -416,10 +451,14 @@ impl WatchSet {
     /// The node answered the oldest `SetWatchSet`: a refused one leaves the
     /// set it kept watched, so those count again.
     fn settle(&mut self, rejected: bool) {
-        if let Some(before) = self.before.pop_front()
+        if let Some((scripts, categories, set)) = self.before.pop_front()
             && rejected
         {
-            self.scripts.extend(before);
+            self.scripts.extend(scripts);
+            // The node kept its mask, unless the client has changed it since.
+            if self.categories == set {
+                self.categories = categories;
+            }
         }
     }
 }
@@ -579,10 +618,9 @@ pub fn judge(control: pb::SubscribeControl, watch: &mut WatchSet, caps: &Caps) -
                 0 => CATEGORIES,
                 c => c,
             });
-            watch.categories = set.categories;
-            watch
-                .before
-                .push_back(std::mem::replace(&mut watch.scripts, scripts));
+            let before = std::mem::replace(&mut watch.categories, set.categories);
+            let replaced = std::mem::replace(&mut watch.scripts, scripts);
+            watch.before.push_back((replaced, before, set.categories));
             Judged::Forward(pb::SubscribeControl {
                 msg: Some(Msg::SetWatchSet(set)),
             })
@@ -634,6 +672,52 @@ pub fn judge(control: pb::SubscribeControl, watch: &mut WatchSet, caps: &Caps) -
         | Msg::RemoveDescriptor(_)
         | Msg::RemoveScriptPrefixes(_)
         | Msg::RemoveSilentPayments(_) => Judged::Ignore,
+    }
+}
+
+/// Whether the node charges a message to the gateway's token: a watch
+/// added, a watch-set, a cursor.
+pub fn priced(control: &pb::SubscribeControl) -> bool {
+    use pb::subscribe_control::Msg;
+    matches!(
+        control.msg,
+        Some(Msg::AddScripts(_) | Msg::SetWatchSet(_) | Msg::SetCursor(_))
+    )
+}
+
+/// The answer to a priced message when everyone's bucket is empty: in the
+/// stream where the protocol has a word for it, else the stream ends.
+pub fn busy_answer(
+    control: &pb::SubscribeControl,
+    wait: Duration,
+) -> Result<pb::NodeEvent, Status> {
+    use pb::subscribe_control::Msg;
+    let secs = u32::try_from(wait.as_secs_f64().ceil().max(1.0) as u64).unwrap_or(u32::MAX);
+    match &control.msg {
+        Some(Msg::AddScripts(add)) => Ok(answer(pb::node_event::Body::WatchAddRejected(
+            pb::WatchAddRejected {
+                kind: pb::watch_add_rejected::Kind::Scripts as i32,
+                reason: pb::watch_add_rejected::Reason::RateLimited as i32,
+                retry_after_secs: secs,
+                scripthashes: add.scripthashes.clone(),
+                ..Default::default()
+            },
+        ))),
+        Some(Msg::SetCursor(_)) => Ok(answer(pb::node_event::Body::SetCursorResult(
+            pb::SetCursorResult {
+                outcome: Some(pb::set_cursor_result::Outcome::Rejected(
+                    pb::CursorRejected {
+                        reason: pb::cursor_rejected::Reason::RateLimited as i32,
+                        current_head: None,
+                    },
+                )),
+            },
+        ))),
+        _ => Err(wait_status(
+            Code::ResourceExhausted,
+            "the site's event stream is at its limit for everyone: try again later".into(),
+            wait,
+        )),
     }
 }
 
@@ -1019,12 +1103,39 @@ impl NodeEventStream for Proxy {
                 {
                     caps.tip = tip;
                 }
+                // What the node prices is charged to everyone's bucket
+                // first: over it, the message is refused here, the site's
+                // doing and no strike.
+                let priced = priced(&control);
+                if priced
+                    && let Some(events) = mcp_state.events.as_ref()
+                    && let Err(wait) = events.take_control(&info.network, Instant::now())
+                {
+                    let busy = busy_answer(&control, wait);
+                    let sent = match busy {
+                        Ok(event) => to_client.send(Ok(event)).await.is_ok(),
+                        Err(status) => {
+                            let _ = to_client.send(Err(status)).await;
+                            false
+                        }
+                    };
+                    if !sent {
+                        return;
+                    }
+                    continue;
+                }
                 let judged = {
                     let mut set = set
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
                     judge(control, &mut set, &caps)
                 };
+                if priced
+                    && !matches!(judged, Judged::Forward(_))
+                    && let Some(events) = mcp_state.events.as_ref()
+                {
+                    events.give_control(&info.network);
+                }
                 let sent = match judged {
                     Judged::Forward(control) => to_node.send(control).await.is_ok(),
                     Judged::Answer(event) => to_client.send(Ok(event)).await.is_ok(),
@@ -1055,6 +1166,9 @@ impl NodeEventStream for Proxy {
 /// it held.
 struct Relay {
     upstream: Streaming<pb::NodeEvent>,
+    /// The token is checked on this tick as well as on each event, so a
+    /// quiet stream ends too.
+    tick: tokio::time::Interval,
     answers: Option<mpsc::Receiver<Result<pb::NodeEvent, Status>>>,
     watch: Option<Arc<Mutex<WatchSet>>>,
     task: Option<tokio::task::JoinHandle<()>>,
@@ -1072,8 +1186,16 @@ impl Relay {
         still: Still,
         held: Held,
     ) -> Self {
+        let every = still
+            .state
+            .events
+            .as_ref()
+            .map_or(Duration::from_secs(30), |e| e.check_every);
+        let mut tick = tokio::time::interval_at(tokio::time::Instant::now() + every, every);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         Self {
             upstream,
+            tick,
             answers,
             watch,
             task,
@@ -1103,6 +1225,11 @@ impl Stream for Relay {
     fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
         if self.done {
             return Poll::Ready(None);
+        }
+        while self.tick.poll_tick(cx).is_ready() {
+            if let Err(status) = self.still.check() {
+                return self.end(status);
+            }
         }
         // The site's own answers first: each follows the message it
         // answers.

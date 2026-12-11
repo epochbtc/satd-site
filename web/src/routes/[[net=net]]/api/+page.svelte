@@ -432,6 +432,11 @@
 						<td class="num">{limit('events_controls')}</td>
 						<td>Each watch added or removed, cursor or category change, per token</td>
 					</tr>
+					<tr class="if-events">
+						<th scope="row">Stream messages, everyone</th>
+						<td class="num">{limit('events_controls_global')}</td>
+						<td>Each watch added, watch-set or cursor sent to a network’s node, for all tokens together</td>
+					</tr>
 				</tbody>
 			</table>
 		</div>

@@ -457,3 +457,34 @@ fn the_nodes_refusals_are_told_without_its_details() {
     assert_eq!(s.code(), Code::Unavailable);
     assert!(!s.message().contains("rocksdb"));
 }
+
+#[test]
+fn a_set_the_node_refuses_keeps_the_categories_it_had() {
+    let mut w = WatchSet::default();
+    let cats = |c| control(Msg::SetCategories(pb::SetCategories { categories: c }));
+    assert!(matches!(judge(cats(2), &mut w, &CAPS), Judged::Forward(_)));
+    let set = |c| {
+        control(Msg::SetWatchSet(pb::SetWatchSet {
+            categories: c,
+            scripthashes: vec![hash(1)],
+            ..Default::default()
+        }))
+    };
+    assert!(matches!(judge(set(1), &mut w, &CAPS), Judged::Forward(_)));
+    w.settle(true);
+    // The node still streams the chain: a set asking only for what this
+    // site does not stream keeps that, not the refused set's mempool.
+    match judge(set(16), &mut w, &CAPS) {
+        Judged::Forward(pb::SubscribeControl {
+            msg: Some(Msg::SetWatchSet(s)),
+        }) => assert_eq!(s.categories, 2),
+        other => panic!("{other:?}"),
+    }
+    // Accepted, then a refused one after a change of categories: the
+    // change stands.
+    w.settle(false);
+    assert!(matches!(judge(set(1), &mut w, &CAPS), Judged::Forward(_)));
+    assert!(matches!(judge(cats(4), &mut w, &CAPS), Judged::Forward(_)));
+    w.settle(true);
+    assert_eq!(w.categories, 4);
+}

@@ -528,11 +528,16 @@ let mut events = client.subscribe(Default::default()).await?;
 - **Limits.** Per token: `[limits] events_opens` (2 a minute, 6 at once),
   `[events] token_streams` (2) open at once, and `events_controls` (60 a
   minute) for the messages on its watch streams. For every token together:
-  `events_opens_global` per network and `[events] max_streams` (64) open.
+  `events_opens_global` per network, `events_controls_global` (300 a
+  minute) per network for what the node charges to the gateway's one
+  token (watches added, watch-sets, cursors; refused in the stream with
+  `RATE_LIMITED` where the protocol has the word), and `[events]
+  max_streams` (64) open.
   Each listener has its own. Over a limit is `RESOURCE_EXHAUSTED` with a
   `retry-after` trailer, and a strike in the table the MCP and JSON-RPC
   endpoints share: a token that keeps going over is dropped for all three,
-  and its open streams end, as they do when the token expires.
+  and its open streams end, as they do when the token expires (checked on
+  each event and every `[events] check_secs`, 30).
 - **What is kept.** The token's counters, with its others. No token,
   script, cursor or client address is logged.
 
