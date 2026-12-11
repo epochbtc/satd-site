@@ -2395,7 +2395,7 @@ async fn the_overviews_json_is_what_the_page_draws_and_every_key_is_listed_apart
 // The onion listener: tor's PROXY line names the circuit, and the onion
 // side's buckets are its own.
 
-const ONION: &str = "abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrstuvwx.onion";
+const ONION: &str = "aaaqeayeaudaocajbifqydiob4ibceqtcqkrmfyydenbwha5dyp3kead.onion";
 
 fn with_onion(mut config: Config) -> Config {
     config.onion = Some(satd_site::config::OnionConfig {

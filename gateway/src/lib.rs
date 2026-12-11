@@ -24,6 +24,7 @@ pub mod page;
 pub mod rpc;
 pub mod status;
 
+use std::future::IntoFuture as _;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
@@ -232,8 +233,20 @@ pub async fn start(config: &Config) -> Result<Running, StartError> {
             onion_app.into_make_service_with_connect_info::<onion::CircuitAddr>(),
         )
         .with_graceful_shutdown(shutdown_signal());
-        let (a, b) = tokio::join!(clearnet, onion);
-        a.and(b)
+        // The first listener to fail ends the gateway, so a dead side is
+        // never left behind a live one.
+        let (clearnet, onion) = (clearnet.into_future(), onion.into_future());
+        tokio::pin!(clearnet, onion);
+        tokio::select! {
+            r = &mut clearnet => {
+                r?;
+                onion.await
+            }
+            r = &mut onion => {
+                r?;
+                clearnet.await
+            }
+        }
     });
     Ok(Running {
         addr,

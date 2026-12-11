@@ -112,14 +112,43 @@ pub struct OnionConfig {
 }
 
 /// A version 3 onion address: 56 characters of lowercase base32, then
-/// `.onion`.
+/// `.onion`, decoding to a public key, a checksum that matches it and the
+/// version byte 3 (tor's `rend-spec-v3`), so a mistyped address is refused.
 pub fn valid_onion_address(address: &str) -> bool {
-    address.strip_suffix(".onion").is_some_and(|name| {
-        name.len() == 56
-            && name
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || (b'2'..=b'7').contains(&b))
-    })
+    use sha3::Digest as _;
+    let Some(name) = address.strip_suffix(".onion") else {
+        return false;
+    };
+    if name.len() != 56 {
+        return false;
+    }
+    // Base32 (RFC 4648, lowercase, no padding): 56 characters, 35 bytes.
+    let mut bytes = Vec::with_capacity(35);
+    let (mut acc, mut bits) = (0u32, 0u32);
+    for b in name.bytes() {
+        let v = match b {
+            b'a'..=b'z' => b - b'a',
+            b'2'..=b'7' => b - b'2' + 26,
+            _ => return false,
+        };
+        acc = (acc << 5) | u32::from(v);
+        bits += 5;
+        if bits >= 8 {
+            bits -= 8;
+            bytes.push((acc >> bits) as u8);
+            acc &= (1 << bits) - 1;
+        }
+    }
+    let (pubkey, rest) = bytes.split_at(32);
+    let (checksum, version) = rest.split_at(2);
+    if version != [3] {
+        return false;
+    }
+    let mut hash = sha3::Sha3_256::new();
+    hash.update(b".onion checksum");
+    hash.update(pubkey);
+    hash.update(version);
+    hash.finalize()[..2] == *checksum
 }
 
 /// The longest `operator` or `contact` accepted.
@@ -1506,7 +1535,7 @@ mod tests {
         assert_eq!(json, serde_json::json!({"per_minute": 60, "burst": 30}));
     }
 
-    const ONION: &str = "abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrstuvwx.onion";
+    const ONION: &str = "aaaqeayeaudaocajbifqydiob4ibceqtcqkrmfyydenbwha5dyp3kead.onion";
 
     #[test]
     fn the_onion_listener_is_on_loopback_on_a_port_of_its_own() {
@@ -1536,6 +1565,12 @@ mod tests {
         assert!(valid_onion_address(ONION));
         assert!(!valid_onion_address(&ONION.to_uppercase()));
         assert!(!valid_onion_address(&ONION.replace('a', "1")));
+        // One character off: the checksum no longer matches.
+        assert!(!valid_onion_address(&ONION.replacen('q', "r", 1)));
+        // Right length and alphabet, but no key, checksum or version.
+        assert!(!valid_onion_address(
+            "abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrstuvwx.onion"
+        ));
         assert!(!valid_onion_address("abcdefghijklmnop.onion"));
         assert!(!valid_onion_address(ONION.trim_end_matches(".onion")));
     }
