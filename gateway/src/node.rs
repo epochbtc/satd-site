@@ -212,13 +212,17 @@ impl CheckClient {
         }))
     }
 
-    /// `checkcrawlnode address requester`.
+    /// `checkcrawlnode address [requester]`. With no requester (an onion
+    /// visitor, who has no address of its own) the node only dials.
     pub async fn check(
         &self,
         address: &str,
-        requester: std::net::IpAddr,
+        requester: Option<std::net::IpAddr>,
     ) -> Result<Value, NodeError> {
-        let params = json!([address, requester.to_canonical().to_string()]);
+        let params = match requester {
+            Some(r) => json!([address, r.to_canonical().to_string()]),
+            None => json!([address]),
+        };
         self.inner
             .call_raw_with(Method::CheckCrawlNode, params)
             .await?

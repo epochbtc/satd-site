@@ -148,6 +148,22 @@ max_clients = 100000
 # network = "main"
 # broadcast_token_file = "/etc/satd-site/main-broadcast.token"
 
+# The onion service's own listener. tor's HiddenServicePort points here,
+# with HiddenServiceExportCircuitID haproxy: each connection starts with a
+# PROXY line naming its circuit, and one without is closed. Onion visitors
+# are limited per circuit, by the [limits] above, in buckets and global
+# ceilings of their own: neither side can spend the other's, and together
+# they can reach the node up to twice each global ceiling. X-Forwarded-For
+# is never read here. NAP submission is not offered over the onion yet.
+# Without this section the gateway listens on `listen` only.
+# [onion]
+# On loopback, at a port of its own: the one tor's HiddenServicePort names
+# (deploy/torrc forwards to 127.0.0.1:8381).
+# listen = "127.0.0.1:8381"
+# The service's address. When given, clearnet pages carry an Onion-Location
+# header pointing at the same page on it.
+# address = "<56 characters>.onion"
+
 # One block per network served. `name` is main, signet, testnet4, testnet5 or
 # regtest.
 [[network]]

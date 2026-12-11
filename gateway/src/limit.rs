@@ -1,8 +1,10 @@
 //! Per-client rate limits: one token bucket per client key, in memory.
 //!
-//! Nothing here is written to disk or logged. A client key is an IPv4
-//! address or an IPv6 /64: one household or one host gets one bucket,
-//! whichever of its addresses it uses.
+//! Nothing here is written to disk or logged. A clearnet client key is an
+//! IPv4 address or an IPv6 /64: one household or one host gets one bucket,
+//! whichever of its addresses it uses. An onion client's key is its tor
+//! circuit ([`ClientKey::Circuit`]), and onion clients are counted in
+//! limiters of their own (see [`crate::onion`]).
 
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv6Addr};
@@ -16,6 +18,21 @@ pub enum ClientKey {
     V4([u8; 4]),
     /// The first 64 bits of an IPv6 address.
     V6Prefix([u8; 8]),
+    /// An onion client: the whole source address tor's PROXY header gives,
+    /// which carries the circuit's ID in its low 32 bits. Never cut to a
+    /// prefix: every circuit shares tor's one /64.
+    Circuit([u8; 16]),
+}
+
+impl ClientKey {
+    /// The key of an onion client whose PROXY header named `source`.
+    pub fn circuit(source: IpAddr) -> Self {
+        let v6 = match source {
+            IpAddr::V4(v4) => v4.to_ipv6_mapped(),
+            IpAddr::V6(v6) => v6,
+        };
+        ClientKey::Circuit(v6.octets())
+    }
 }
 
 impl From<IpAddr> for ClientKey {
@@ -341,5 +358,22 @@ mod tests {
         assert_ne!(ClientKey::from(a), ClientKey::from(c));
         let mapped: IpAddr = "::ffff:192.0.2.9".parse().unwrap();
         assert_eq!(ClientKey::from(mapped), ClientKey::V4([192, 0, 2, 9]));
+    }
+
+    #[test]
+    fn each_circuit_is_its_own_client_though_all_share_one_slash_64() {
+        let a: IpAddr = "fc00:dead:beef:4dad::1:2".parse().unwrap();
+        let b: IpAddr = "fc00:dead:beef:4dad::1:3".parse().unwrap();
+        assert_eq!(ClientKey::from(a), ClientKey::from(b));
+        assert_ne!(ClientKey::circuit(a), ClientKey::circuit(b));
+        assert_eq!(ClientKey::circuit(a), ClientKey::circuit(a));
+        let l = limiter(60, 1, 10);
+        let t0 = Instant::now();
+        assert_eq!(l.check_at(ClientKey::circuit(a), t0), Decision::Allowed);
+        assert!(matches!(
+            l.check_at(ClientKey::circuit(a), t0),
+            Decision::Limited { .. }
+        ));
+        assert_eq!(l.check_at(ClientKey::circuit(b), t0), Decision::Allowed);
     }
 }

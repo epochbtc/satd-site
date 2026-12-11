@@ -154,6 +154,7 @@ fn config(node: SocketAddr, dir: &std::path::Path, frontend: &std::path::Path) -
         static_dir: Some(frontend.to_owned()),
         data_dir: None,
         trusted_proxies: vec![],
+        onion: None,
         site: Default::default(),
         mcp: None,
         rpc: None,

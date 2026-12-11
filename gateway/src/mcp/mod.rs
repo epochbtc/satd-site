@@ -43,7 +43,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::config::Limits;
-use crate::http::{AppState, client_addr, limited, same_origin};
+use crate::http::{AppState, limited, same_origin};
 use crate::limit::{Charged, ClientKey, Decision, RateLimiter};
 
 pub use chain::{ChainWindow, OnChain};
@@ -281,7 +281,7 @@ pub async fn challenge(
             "the mint does not know the chain yet: try again shortly",
         );
     };
-    let key = ClientKey::from(client_addr(peer.ip(), &headers, &state.trusted_proxies));
+    let key = state.client_key(peer, &headers);
     // A client whose token for the hour is spent is told now, before its
     // work, not after.
     if let Some(minted) = minted(mcp.mints.peek(key)) {
@@ -350,7 +350,7 @@ pub async fn token(
             "a token is minted from this site's own pages or a client of its own, not another site's",
         );
     }
-    let key = ClientKey::from(client_addr(peer.ip(), &headers, &state.trusted_proxies));
+    let key = state.client_key(peer, &headers);
     let Ok(body) = axum::body::to_bytes(request.into_body(), BODY_MAX).await else {
         return refuse(
             StatusCode::PAYLOAD_TOO_LARGE,
