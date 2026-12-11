@@ -153,8 +153,9 @@ aggregator, is shown as such, and an empty report reads as an explanation.
 - **Nodes serving NAP** are counted from the crawl's latest kept export:
   the reachable nodes that set the NAP service flag (bit 30). Without the
   export there is no count. `/network/nodes?services=nap` lists them.
-- `/nap/attest` is a guide to attesting, and the form that publishes an
-  attestation through the site's node ([below](#nap-submission)).
+- `/nap/attest` is the form that publishes an attestation through the
+  site's node ([below](#nap-submission)), with a guide to building and
+  signing one.
 
 ### NAP submission
 
@@ -192,10 +193,11 @@ the page says the site takes none on that network.
   `POST`, so it works with script off; with script on it goes to the API
   and the answer is shown in place. One sent from another site's page is
   refused, as the node check's is, and the API takes JSON only.
-- **The site's own report** counts what its node collects from other
-  publishers, so an attestation published through the site is counted by
-  other aggregators, not by this site's report, unless it is also
-  published from another node.
+- **The site's own report** counts what the node publishes as well as
+  what it collects from other publishers, so an attestation published
+  through the site is in `/nap` by the next block. That needs satd 0.8.1
+  or later: an older node's report counts only what it collects from
+  other publishers.
 
 ### The node check
 

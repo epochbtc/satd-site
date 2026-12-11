@@ -90,7 +90,7 @@ The node flags the site uses, on each network it serves:
 | `-countryfile=<file>.mmdb` | Country totals for `/network/countries`. DB-IP's free IP-to-Country Lite file is CC BY 4.0: set `[site] country_credit` to credit it. |
 | `-crawlexportkeyfile` | Leave the default (`crawlexport.key` in the data directory). The key is created on the first export. It is what keeps node IDs from being turned back into addresses: keep it on the host, out of every backup that leaves it. |
 | `-authfile=<file>` and `-rpcauthbearer` | The gateway's tokens, below. |
-| `-nap=1`, `-napaggregator=1`, `-napmaxattestations=<n>` | NAP: publishing what visitors submit through `/nap/attest`, and the report. `-napmaxattestations` caps the publisher's store, the backstop under the gateway's hourly ceiling (`[limits] nap_submit_hourly`). |
+| `-nap=1`, `-napaggregator=1`, `-napmaxattestations=<n>` | NAP: publishing what visitors submit through `/nap/attest`, and the report. The report counts what the node itself publishes from satd 0.8.1 on. `-napmaxattestations` caps the publisher's store, the backstop under the gateway's hourly ceiling (`[limits] nap_submit_hourly`). |
 | `-mcp`, `-mcpport=<port>`, `-mcpauth` | The public MCP endpoint (`/mcp/`). Leave `-mcpbind` at its default, loopback: the gateway is the only client. `-mcpauth` makes the node check the gateway's token, so only `mcp:read`'s tools exist for it. |
 | `-rpcbind=127.0.0.1` | RPC on loopback only. |
 

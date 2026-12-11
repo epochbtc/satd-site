@@ -674,8 +674,8 @@ impl Satd {
 /// gateway's token holds `rpc:write`, as satd 0.8.0 needs; one that holds
 /// only `rpc:read` is refused, and the page says the site takes none.
 ///
-/// The node's own report does not count it: an aggregator collects from
-/// other publishers, so that needs a second node.
+/// Whether the node's own report counts it is not asserted: that takes
+/// satd 0.8.1 or later, where an aggregator counts its own store.
 #[tokio::test]
 async fn a_valid_attestation_is_published_end_to_end_on_regtest() {
     let Ok(bin) = std::env::var("SATD_BIN") else {

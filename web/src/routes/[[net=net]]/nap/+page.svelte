@@ -77,8 +77,7 @@
 		<h2 id="empty">Nothing to count yet</h2>
 		<p class="context">
 			No statement counts on this node at block {t('nap_height')}. Attesting is opt-in: a holder signs
-			with a coin’s key and publishes from a node of their own, and this node collects from the
-			publishers it can reach.
+			with a coin’s key and publishes it, here or from a node of their own.
 		</p>
 		<a class="btn primary" href="{prefix}/nap/attest">Attest with your coin</a>
 	</section>
