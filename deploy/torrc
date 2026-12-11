@@ -4,28 +4,34 @@
 #
 # Needs tor 0.4.8 or later for the proof-of-work defence.
 #
-# tor forwards to Caddy (deploy/Caddyfile's onion block), not straight to
-# the gateway, so the onion gets the same headers, compression and host
-# filtering as the clearnet site, and so the gateway keeps one trusted proxy.
+# tor forwards straight to the gateway's onion listener ([onion] listen in
+# satd-site.toml), not to Caddy: the gateway keys onion visitors by the
+# circuit they come on, which only tor knows. Keep the port below equal to
+# [onion] listen's.
 #
-# The service's keys are generated on first start in HiddenServiceDir. Back
-# up hs_ed25519_secret_key offline (it IS the onion address; whoever holds
-# it can serve the site's onion); never copy it to a host that publishes it.
+# The service's keys are generated on first start in HiddenServiceDir, on
+# this host (deploy/README.md, "The onion service"). Back up
+# hs_ed25519_secret_key offline: it IS the onion address, and whoever holds
+# it can serve the site's onion. Never copy it to another online host.
 
 HiddenServiceDir /var/lib/tor/satd-site/
 HiddenServicePort 80 127.0.0.1:8381
 
-# Denial-of-service defences (plan §7).
+# Start every connection to the gateway with a PROXY protocol line whose
+# source address carries the circuit's ID: the gateway's per-client key for
+# onion visitors (plan §7). The gateway closes a connection without one, so
+# this line and [onion] go together. It applies to every port of this
+# service: forward nothing here that does not read the PROXY line.
+HiddenServiceExportCircuitID haproxy
+
+# Denial-of-service defences. A circuit costs a client little to replace,
+# so these bound how fast new ones can arrive.
 # Rate-limit introductions at the introduction points.
 HiddenServiceEnableIntroDoSDefense 1
 # Clients solve a proof of work when the service is under load; tor raises
-# the difficulty on its own as the queue grows.
+# the difficulty on its own as the queue grows, and drops it when the load
+# passes.
 HiddenServicePoWDefensesEnabled 1
 # Bound streams per circuit, and close a circuit that asks for more.
 HiddenServiceMaxStreams 64
 HiddenServiceMaxStreamsCloseCircuit 1
-
-# Circuit-keyed limits (plan §7 item 3) are not on yet: they need
-# `HiddenServiceExportCircuitID haproxy`, a PROXY-protocol listener in
-# Caddy, and a gateway that keys onion clients by circuit. Until then every
-# onion visitor shares the gateway's one loopback client bucket.

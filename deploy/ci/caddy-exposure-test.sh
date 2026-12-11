@@ -85,7 +85,6 @@ cat >"$work/site.env" <<'EOF'
 SITE_HOSTS=site.test, www.site.test
 SITE_DOMAIN=site.test
 SITE_ONION=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.onion
-ONION_PORT=8381
 GATEWAY_ADDR=127.0.0.1:8380
 ACME_EMAIL=ci@site.test
 EOF
