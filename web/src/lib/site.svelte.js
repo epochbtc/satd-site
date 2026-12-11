@@ -45,6 +45,8 @@ import { keepEventsAnswer } from './events-page.js';
  * @property {import('./events-page.js').EventsInfo} [events]  the network's event stream for the SDKs: whether it is served from here, where, and its caps
  * @property {boolean} [nap_submit_offered]  whether the site takes NAP attestations on the network
  * @property {import('./nap-submit.js').SubmitView} [nap_submit]  the submission the visitor just sent, on the page answering their form
+ * @property {import('./nap-submit.js').StampOffer} [nap_stamp]  on the attest page: whether a submission needs a stamp, and a challenge for one
+ * @property {boolean} [nap_stamp_asked]  whether NAP submissions from this listener need a proof-of-work stamp (the onion's)
  * @property {import('./nap.js').Nap} [nap]  NAP's report, summarized, on its overview only
  * @property {import('./nap.js').NapPeers} [nap_peers]  the reachable nodes serving NAP, on the overview only
  * @property {import('./nap.js').KeyView} [nap_key]  one NAP key and the report's state, on its page only
@@ -149,6 +151,16 @@ export const site = $state({
 	 * @type {Record<string, boolean>}
 	 */
 	napSubmitOffered: embedded ? { [embedded.network]: embedded.nap_submit_offered ?? false } : {},
+	/**
+	 * Whether a NAP submission from this address needs a proof-of-work
+	 * stamp: the onion's do. The same on every network.
+	 */
+	napStampAsked: embedded?.nap_stamp_asked ?? false,
+	/**
+	 * The stamp challenge the attest page was served with, per network.
+	 * @type {Record<string, import('./nap-submit.js').StampOffer>}
+	 */
+	napStamp: embedded?.nap_stamp ? { [embedded.network]: embedded.nap_stamp } : {},
 	/**
 	 * The JSON-RPC endpoint, per network: seeded from the page the gateway
 	 * served, then asked for (`askRpc`). A network not seen yet is unknown.

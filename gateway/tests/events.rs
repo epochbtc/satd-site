@@ -761,6 +761,7 @@ async fn the_onion_listener_streams_with_budgets_of_its_own() {
         c.onion = Some(OnionConfig {
             listen: "127.0.0.1:0".parse().unwrap(),
             address: None,
+            nap_stamp_difficulty: satd_site::config::NAP_STAMP_DIFFICULTY,
         });
         c.events.as_mut().unwrap().token_streams = 1;
     })

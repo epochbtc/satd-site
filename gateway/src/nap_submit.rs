@@ -9,6 +9,11 @@
 //! signature, and stores and publishes what it takes. What it answers is
 //! projected field by field.
 //!
+//! Over the onion a submission also carries a proof-of-work stamp
+//! ([`crate::mcp::stamp`]): the form's `stamp` field, or the API's `stamp`.
+//! The page there carries a fresh challenge, and the command that solves it,
+//! for a visitor with script off.
+//!
 //! Nothing of a submission is logged at any level, kept or cached: the
 //! answer goes to the visitor who sent it, and the attestation itself is
 //! public from then on, served by the node to every peer that asks.
@@ -57,6 +62,15 @@ pub const SLOTS: &[&str] = &[
     "ns_anchor",
     // `yes` when it replaced one the node held for the same coin and key.
     "ns_replaced",
+    // Whether a submission here needs a proof-of-work stamp: `no`, `yes`
+    // (a challenge is on the page), or `wait` (none can be made now).
+    "ns_stamp",
+    // The challenge, its expected hashes, and the last tip it is good at.
+    "ns_stamp_challenge",
+    "ns_stamp_difficulty",
+    "ns_stamp_through",
+    // The stamp a refused form sent, shown back when it is still unspent.
+    "ns_stamp_value",
 ];
 
 /// Why a submission was not taken. Each is shown as a sentence on the page.
@@ -104,6 +118,13 @@ pub enum Refusal {
     Retry,
     /// The node could not be reached, or refused in a way not listed.
     Unavailable,
+    /// No proof-of-work stamp where one is needed, or one that is not this
+    /// site's or does not do its work.
+    Stamp,
+    /// The stamp's challenge is too old, or its block left the best chain.
+    StampStale,
+    /// The stamp has already served a submission.
+    StampSpent,
 }
 
 impl Refusal {
@@ -128,6 +149,9 @@ impl Refusal {
             Refusal::StoreFull => "store_full",
             Refusal::Retry => "retry",
             Refusal::Unavailable => "unavailable",
+            Refusal::Stamp => "stamp",
+            Refusal::StampStale => "stamp_stale",
+            Refusal::StampSpent => "stamp_spent",
         }
     }
 
@@ -164,6 +188,11 @@ impl Refusal {
             Refusal::StoreFull => "the node's attestation store is full",
             Refusal::Retry => "the chain moved during the submission; try again",
             Refusal::Unavailable => "the node did not answer",
+            Refusal::Stamp => {
+                "a proof-of-work stamp is needed: solve this site's challenge and send what the solver prints"
+            }
+            Refusal::StampStale => "the stamp's challenge is too old: solve a new one",
+            Refusal::StampSpent => "the stamp has already been used: solve a new challenge",
         }
     }
 }
@@ -195,6 +224,9 @@ pub struct SubmitView {
     pub message: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub signature: String,
+    /// The stamp the visitor sent, while it is unspent: on the page only.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub stamp: String,
 }
 
 impl SubmitView {
@@ -214,18 +246,38 @@ impl SubmitView {
     }
 }
 
-/// The message and signature fields of an urlencoded form body.
-pub fn form_fields(body: &[u8]) -> (String, String) {
-    let mut message = String::new();
-    let mut signature = String::new();
+/// The fields of the attest form, as sent.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FormFields {
+    pub message: String,
+    pub signature: String,
+    /// The stamp field: the solver's line, pasted. Empty when not sent.
+    pub stamp: String,
+}
+
+/// The message, signature and stamp fields of an urlencoded form body.
+pub fn form_fields(body: &[u8]) -> FormFields {
+    let mut f = FormFields::default();
     for (k, v) in form_urlencoded::parse(body) {
         match &*k {
-            "message" => message = v.into_owned(),
-            "signature" => signature = v.into_owned(),
+            "message" => f.message = v.into_owned(),
+            "signature" => f.signature = v.into_owned(),
+            "stamp" => f.stamp = v.into_owned(),
             _ => {}
         }
     }
-    (message, signature)
+    f
+}
+
+/// Whether a submission on this page needs a stamp, and the challenge the
+/// page offers for one.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct StampOffer {
+    /// Whether submissions here need a stamp.
+    pub asked: bool,
+    /// A fresh challenge, when one could be made.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub challenge: Option<crate::mcp::StampChallenge>,
 }
 
 fn printable(s: &str) -> bool {
@@ -417,9 +469,26 @@ fn yes_no(b: bool) -> String {
 pub fn values(
     offered: bool,
     view: Option<&SubmitView>,
+    stamp: Option<&StampOffer>,
     set: &mut impl FnMut(&'static str, String),
 ) {
     set("ns_offered", yes_no(offered));
+    match stamp {
+        Some(StampOffer {
+            asked: true,
+            challenge: Some(c),
+        }) => {
+            set("ns_stamp", "yes".into());
+            set("ns_stamp_challenge", c.challenge.clone());
+            set("ns_stamp_difficulty", count(c.difficulty));
+            set("ns_stamp_through", count(c.valid_through_height));
+        }
+        Some(StampOffer { asked: true, .. }) => set("ns_stamp", "wait".into()),
+        _ => set("ns_stamp", "no".into()),
+    }
+    if let Some(v) = view {
+        set("ns_stamp_value", v.stamp.clone());
+    }
     let Some(v) = view else {
         set("ns_state", "none".into());
         return;
@@ -504,8 +573,12 @@ mod tests {
             assert_eq!(signature(bad), None, "{bad:?}");
         }
         assert_eq!(
-            form_fields(b"x=1&signature=Ak%2B%3D&message=a%0D%0Ab"),
-            ("a\r\nb".into(), "Ak+=".into())
+            form_fields(b"x=1&signature=Ak%2B%3D&message=a%0D%0Ab&stamp=%7B%7D"),
+            FormFields {
+                message: "a\r\nb".into(),
+                signature: "Ak+=".into(),
+                stamp: "{}".into(),
+            }
         );
     }
 
@@ -685,10 +758,13 @@ mod tests {
         for case in vectors["cases"].as_array().unwrap() {
             let name = case["name"].as_str().unwrap();
             let view: Option<SubmitView> = serde_json::from_value(case["view"].clone()).unwrap();
+            let stamp: Option<StampOffer> =
+                serde_json::from_value(case.get("stamp").cloned().unwrap_or(Value::Null)).unwrap();
             let mut text = HashMap::new();
             values(
                 case["offered"].as_bool().unwrap(),
                 view.as_ref(),
+                stamp.as_ref(),
                 &mut |k, v| {
                     text.insert(k, v);
                 },

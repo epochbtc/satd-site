@@ -53,6 +53,7 @@ the built pages once, at startup: restart it after every frontend build.
 | `GET /api/v1/{network}/network/nodes/{id}` | one node by its ID (an onion by its address), and its history across the kept exports |
 | `GET /api/v1/{network}/mcp/challenge` | a proof-of-work challenge for an MCP token ([below](#mcp-tokens)) |
 | `POST /api/v1/{network}/mcp/token` | an MCP token, for a challenge and a counter that solves it |
+| `GET /api/v1/{network}/nap/stamp` | over the onion: a proof-of-work challenge for a NAP submission's stamp ([below](#nap-submission)) |
 | `GET /api/v1/{network}/mcp/tools` | whether the network's MCP endpoint is served, its path, and the tools the node offers it |
 | `GET /api/v1/{network}/rpc` | whether the network's JSON-RPC endpoint is served, its path, its methods and its size limits ([below](#the-json-rpc-endpoint)) |
 | `GET /api/v1/{network}/events` | whether the network's event stream is served from this listener, its address, and its caps ([below](#the-event-stream)) |
@@ -194,6 +195,28 @@ the page says the site takes none on that network.
   `coin_missing`, `stale`, `store_full`, ...) and shown as a sentence;
   what it took is projected field by field. Attestations are public, and
   the page says so above the form.
+- **A stamp over the onion.** A circuit costs nothing to replace, so on
+  the onion listener each submission also carries a proof-of-work stamp
+  (plan D22): the mint's challenge format and Argon2id work ([MCP
+  tokens](#mcp-tokens)), at the mint's memory and iterations, to `[onion]
+  nap_stamp_difficulty` expected hashes (800 by default: about 23 seconds
+  of one core natively, at 29 ms a hash). The challenge is under a MAC
+  prefix of its own, so it never mints a token, nor a token's challenge
+  stamps a submission. It is bound to the tip, good for 144 blocks, and
+  spent in the mint's spent table once its work checks, just before the
+  node is asked: one submission per stamp. `GET
+  /api/v1/{network}/nap/stamp` answers a challenge; the stamp is what
+  `satd-mcp-solve` prints for it, `{"challenge": "...", "counter": N}`,
+  sent as the API's `stamp` (that object, or the line as a string) or the
+  form's `stamp` field. With script on the page earns it in web workers
+  and shows progress. With script off (Tor Browser at Safest) the page
+  carries a fresh challenge and the one-line command that solves it, and
+  the visitor pastes the printed line into the form. A stamp's free checks
+  (the MAC, the network, the block, unspent) come before any limit is
+  charged; its hash, after the visitor's bucket and `nap_submit_global`
+  are charged, at most `[mcp] verifiers` at once. Without `[mcp]` the
+  onion side takes no submissions. Clearnet needs no stamp. The difficulty
+  must be measured in Tor Browser before launch.
 - **Nothing kept.** The gateway logs nothing of a submission at any level.
   The answer is sent `Cache-Control: private, no-store`; a refused form
   comes back filled so the visitor can mend it. The form is a plain
@@ -565,8 +588,8 @@ gateway keys onion clients by that circuit: one circuit, one bucket.
   stay the backstop. An MCP or RPC token is charged on the side it is
   used on, and each side has its own RPC in-flight caps.
 - **What differs.** The node check names no requester for an onion visitor,
-  so it is always a live dial. NAP submission is not offered over the
-  onion until it carries its own proof-of-work stamp. The onion side
+  so it is always a live dial. A NAP submission over the onion carries a
+  proof-of-work stamp ([above](#nap-submission)). The onion side
   compresses its answers itself (on clearnet the TLS proxy does), and both
   sides send the `Permissions-Policy` and `Cross-Origin-Opener-Policy` the
   proxy would.

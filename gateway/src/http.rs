@@ -23,6 +23,7 @@
 //! | `GET /api/v1/{network}/nap/keys` | every key kept of the report, with its weights and how many values it has |
 //! | `GET /api/v1/{network}/nap/keys/{key}` | one key of the report, with each value's breakdowns |
 //! | `POST /api/v1/{network}/nap/submit` | hand the network's node a NAP attestation, as JSON ([`crate::nap_submit`]) |
+//! | `GET /api/v1/{network}/nap/stamp` | a proof-of-work challenge for a submission's stamp, where one is needed (the onion's) ([`crate::mcp::stamp`]) |
 //! | `GET /`, `/about`, `/signet`, `/signet/about`, ... | a page of the built frontend, filled in from the cache ([`crate::page`]) |
 //! | `GET /network/nodes/{id}`, `/signet/network/nodes/{id}`, ... | one node's page: the built page for nodes, filled in for that node |
 //! | `GET /nap/{key}`, `/signet/nap/{key}`, ... | one NAP key's page: the built page for keys, filled in for that key |
@@ -852,6 +853,12 @@ fn render_asked(
     embedded.rpc = Some(crate::rpc::RpcInfo::of(state, network));
     embedded.events = Some(crate::events::EventsInfo::of(state, network));
     embedded.nap_submit = ask.nap_submit;
+    // Over the onion, the attest page carries a fresh stamp challenge, for
+    // a visitor with script off to solve on the command line.
+    embedded.nap_stamp_asked = state.mcp.as_ref().is_some_and(|m| m.stamps_asked());
+    if template.uses("ns_stamp") {
+        embedded.nap_stamp = Some(stamp_offer(state, network));
+    }
     // Only the archive lists the kept exports.
     if template.uses(page::ARCHIVE_ROWS) {
         embedded.archive = Some(
@@ -890,6 +897,18 @@ fn render_asked(
         });
     }
     html_response(status, template.render(&Values::new(&embedded)))
+}
+
+/// Whether NAP submissions on this listener need a stamp, and a fresh
+/// challenge for one on `network` when they do and it is offered there.
+fn stamp_offer(state: &AppState, network: &str) -> crate::nap_submit::StampOffer {
+    let mcp = state.mcp.as_ref().filter(|m| m.stamps_asked());
+    crate::nap_submit::StampOffer {
+        asked: mcp.is_some(),
+        challenge: mcp
+            .filter(|_| state.submit(network).is_some())
+            .and_then(|m| m.stamp_challenge(network)),
+    }
 }
 
 fn not_found_page(state: &AppState, frontend: &Frontend, path: &str) -> Response {
@@ -1291,38 +1310,82 @@ fn retry_secs(retry_after: std::time::Duration) -> u64 {
 /// gateway refuses unasked costs nothing; one a later limit refuses gives
 /// back what the earlier ones charged. The ceiling counts new attestations
 /// only: it is given back when the node refuses one or replaces one it
-/// held, but not when the answer is lost, since the node may have taken it. Nothing here logs the submission, its visitor or the answer.
+/// held, but not when the answer is lost, since the node may have taken it.
+/// Nothing here logs the submission, its visitor or the answer.
+///
+/// Where this listener asks a stamp (the onion's), `stamp` must be one: its
+/// free checks come before any bucket is charged, its work is checked once
+/// the visitor's bucket and everyone's are charged (a hash costs the
+/// gateway what a submission does), and it is spent just before the node is
+/// asked. The answer's second part says whether the stamp is still unspent,
+/// so a refused form can show it back.
 async fn submit_attestation(
     state: &AppState,
     network: &str,
     client: ClientKey,
     message: &str,
     signature: &str,
-) -> SubmitView {
+    stamp: Option<&crate::mcp::Stamp>,
+) -> (SubmitView, bool) {
+    let refused = |r: SubmitRefusal, retry: Option<u64>| (SubmitView::refused(r, retry), true);
     let (Some(message), Some(signature)) = (
         crate::nap_submit::message(message),
         crate::nap_submit::signature(signature),
     ) else {
-        return SubmitView::refused(SubmitRefusal::Invalid, None);
+        return refused(SubmitRefusal::Invalid, None);
     };
     let Some(submit) = state.submit(network) else {
-        return SubmitView::refused(SubmitRefusal::NotOffered, None);
+        return refused(SubmitRefusal::NotOffered, None);
+    };
+    let stamps = state.mcp.as_ref().filter(|m| m.stamps_asked());
+    let opened = match stamps {
+        None => None,
+        Some(mcp) => {
+            let Some(stamp) = stamp else {
+                return refused(SubmitRefusal::Stamp, None);
+            };
+            match mcp.open_stamp(network, stamp) {
+                Ok(opened) => Some((mcp, opened, stamp.counter)),
+                Err((r, retry)) => return refused(r, retry),
+            }
+        }
     };
     if let Decision::Limited { retry_after } = state.submit_limiter.check(client) {
-        return SubmitView::refused(SubmitRefusal::Limited, Some(retry_secs(retry_after)));
+        return refused(SubmitRefusal::Limited, Some(retry_secs(retry_after)));
     }
     if let Decision::Limited { retry_after } = submit.global.check(EVERYONE) {
         state.submit_limiter.refund(client);
-        return SubmitView::refused(SubmitRefusal::Busy, Some(retry_secs(retry_after)));
+        return refused(SubmitRefusal::Busy, Some(retry_secs(retry_after)));
     }
+    let checked = match opened {
+        None => None,
+        Some((mcp, opened, counter)) => match mcp.verify_stamp(opened, counter).await {
+            Ok(checked) => Some((mcp, checked)),
+            Err((r, retry)) => {
+                // Nothing was hashed when the checker was busy: the visitor
+                // may send it again at no cost.
+                if r == SubmitRefusal::Busy {
+                    state.submit_limiter.refund(client);
+                    submit.global.refund(EVERYONE);
+                }
+                return refused(r, retry);
+            }
+        },
+    };
     if let Decision::Limited { retry_after } = submit.hourly.check(EVERYONE) {
         state.submit_limiter.refund(client);
         submit.global.refund(EVERYONE);
-        return SubmitView::refused(SubmitRefusal::Ceiling, Some(retry_secs(retry_after)));
+        return refused(SubmitRefusal::Ceiling, Some(retry_secs(retry_after)));
+    }
+    if let Some((mcp, checked)) = checked
+        && let Err((r, retry)) = mcp.spend_stamp(checked).await
+    {
+        submit.hourly.refund(EVERYONE);
+        return (SubmitView::refused(r, retry), false);
     }
     // From here every bucket stays charged, even if the visitor goes away
     // before the node answers: the node may have taken the attestation.
-    match submit.client.submit(&message, &signature).await {
+    let view = match submit.client.submit(&message, &signature).await {
         Ok(answer) => match crate::nap_submit::Accepted::project(&answer) {
             Ok(accepted) => {
                 if accepted.replaced {
@@ -1341,6 +1404,55 @@ async fn submit_attestation(
             let (refusal, retry) = crate::nap_submit::refusal(&e);
             SubmitView::refused(refusal, retry)
         }
+    };
+    (view, stamps.is_none())
+}
+
+/// `GET /api/v1/{network}/nap/stamp`: a new stamp challenge at the tip,
+/// where this listener's NAP submissions need one (the onion's).
+async fn nap_stamp(
+    State(state): State<Arc<AppState>>,
+    Path(network): Path<String>,
+    uri: Uri,
+    headers: HeaderMap,
+) -> Response {
+    if state.network(&network).is_none() {
+        return api_error(StatusCode::NOT_FOUND, "no such network");
+    }
+    let refuse = |status: StatusCode, reason: &str, error: &str| {
+        private_answer(
+            (status, Json(json!({"error": error, "reason": reason}))).into_response(),
+            None,
+        )
+    };
+    let Some(mcp) = state.mcp.as_ref().filter(|m| m.stamps_asked()) else {
+        return refuse(
+            StatusCode::NOT_FOUND,
+            "not_needed",
+            "a NAP submission at this address needs no stamp",
+        );
+    };
+    if state.submit(&network).is_none() {
+        return refuse(
+            StatusCode::NOT_FOUND,
+            "not_offered",
+            "this site takes no attestations on this network",
+        );
+    }
+    if !same_origin(&headers, uri.authority().map(|a| a.as_str())) {
+        return refuse(
+            StatusCode::FORBIDDEN,
+            "cross_site",
+            "a stamp is asked for from this site's own pages or a client of its own",
+        );
+    }
+    match mcp.stamp_challenge(&network) {
+        Some(c) => private_answer(Json(c).into_response(), None),
+        None => refuse(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "unavailable",
+            "the site does not know the chain yet: try again shortly",
+        ),
     }
 }
 
@@ -1412,16 +1524,33 @@ async fn nap_submit_post(state: Arc<AppState>, peer: SocketAddr, request: Reques
             Some(StatusCode::PAYLOAD_TOO_LARGE),
         );
     };
-    let (message, signature) = crate::nap_submit::form_fields(&body);
-    let mut view = if !same_origin(&headers, authority.as_deref()) {
-        SubmitView::refused(SubmitRefusal::CrossSite, None)
+    let fields = crate::nap_submit::form_fields(&body);
+    let (mut view, stamp_unspent) = if !same_origin(&headers, authority.as_deref()) {
+        (SubmitView::refused(SubmitRefusal::CrossSite, None), true)
     } else {
         let client = state.client_key(peer, &headers);
-        submit_attestation(&state, &network, client, &message, &signature).await
+        let stamp = crate::mcp::Stamp::parse(&fields.stamp);
+        submit_attestation(
+            &state,
+            &network,
+            client,
+            &fields.message,
+            &fields.signature,
+            stamp.as_ref(),
+        )
+        .await
     };
     if view.refusal.is_some() {
-        view.message = message;
-        view.signature = signature;
+        view.message = fields.message;
+        view.signature = fields.signature;
+        // A stamp refused for itself, or spent, is no use sent again.
+        let stamp_refused = matches!(
+            view.refusal,
+            Some(SubmitRefusal::Stamp | SubmitRefusal::StampStale | SubmitRefusal::StampSpent)
+        );
+        if stamp_unspent && !stamp_refused && state.mcp.as_ref().is_some_and(|m| m.stamps_asked()) {
+            view.stamp = fields.stamp;
+        }
     }
     answer(view, None)
 }
@@ -1461,18 +1590,34 @@ async fn nap_submit_api(
         else {
             return api_error(StatusCode::PAYLOAD_TOO_LARGE, "the request is too large");
         };
-        let fields: Option<(String, String)> = serde_json::from_slice::<serde_json::Value>(&body)
-            .ok()
-            .and_then(|v| {
-                Some((
-                    v.get("message")?.as_str()?.to_owned(),
-                    v.get("signature")?.as_str()?.to_owned(),
-                ))
+        let value = serde_json::from_slice::<serde_json::Value>(&body).ok();
+        let fields: Option<(String, String)> = value.as_ref().and_then(|v| {
+            Some((
+                v.get("message")?.as_str()?.to_owned(),
+                v.get("signature")?.as_str()?.to_owned(),
+            ))
+        });
+        // The stamp as an object, or as the solver's line in a string.
+        let stamp = value
+            .as_ref()
+            .and_then(|v| v.get("stamp"))
+            .and_then(|s| match s {
+                serde_json::Value::String(text) => crate::mcp::Stamp::parse(text),
+                other => serde_json::from_value(other.clone()).ok(),
             });
         match fields {
             Some((message, signature)) => {
                 let client = state.client_key(peer, &headers);
-                submit_attestation(&state, &network, client, &message, &signature).await
+                submit_attestation(
+                    &state,
+                    &network,
+                    client,
+                    &message,
+                    &signature,
+                    stamp.as_ref(),
+                )
+                .await
+                .0
             }
             None => SubmitView::refused(SubmitRefusal::Invalid, None),
         }
@@ -1510,6 +1655,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/{network}/nap/keys", get(nap_keys))
         .route("/{network}/nap/keys/{key}", get(nap_key))
         .route("/{network}/nap/submit", post(nap_submit_api))
+        .route("/{network}/nap/stamp", get(nap_stamp))
         .fallback(api_not_found)
         .layer(middleware::from_fn_with_state(state.clone(), rate_limit));
 

@@ -7,6 +7,9 @@
 //! | `GET /api/v1/{network}/mcp/tools` | whether the network's endpoint is served, and its tools ([`endpoint`]) |
 //! | `/mcp/`, `/signet/mcp/`, ... | the public MCP endpoint, for a token ([`endpoint`]) |
 //!
+//! The same machinery, at a lower price and under a MAC of its own, stamps a
+//! NAP submission over the onion ([`stamp`]).
+//!
 //! The challenge carries a random nonce, the tip's height and hash, and the
 //! work asked for, under the gateway's HMAC key ([`mint`]): nothing is
 //! stored per challenge. A solution is accepted when the challenge was made
@@ -29,6 +32,7 @@ pub mod chain;
 pub mod endpoint;
 pub mod mint;
 pub mod spent;
+pub mod stamp;
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -52,6 +56,9 @@ pub use mint::{
     TokenRefusal,
 };
 pub use spent::{Spend, Spent};
+pub use stamp::{Stamp, StampChallenge};
+
+use satd_site_pow::Work;
 
 /// The largest token request read: a challenge and a counter in JSON.
 const BODY_MAX: usize = 2048;
@@ -79,6 +86,9 @@ pub struct McpState {
     verifiers: Arc<tokio::sync::Semaphore>,
     /// The public endpoint, when any network serves one.
     pub endpoint: Option<Arc<endpoint::Endpoint>>,
+    /// The work a NAP submission's stamp asks, on a listener that asks one
+    /// (the onion's: [`stamp`]).
+    stamp_work: Option<Work>,
 }
 
 impl McpState {
@@ -89,6 +99,20 @@ impl McpState {
         limits: &Limits,
         verifiers: usize,
         endpoint: Option<Arc<endpoint::Endpoint>>,
+    ) -> Self {
+        Self::with_stamps(mint, windows, spent, limits, verifiers, endpoint, None)
+    }
+
+    /// As [`McpState::new`], asking NAP submissions for a stamp of
+    /// `stamp_work` when it is given.
+    pub fn with_stamps(
+        mint: Mint,
+        windows: Vec<Arc<ChainWindow>>,
+        spent: Arc<Spent>,
+        limits: &Limits,
+        verifiers: usize,
+        endpoint: Option<Arc<endpoint::Endpoint>>,
+        stamp_work: Option<Work>,
     ) -> Self {
         let per_client = |b| RateLimiter::new(b, limits.idle_for(b), limits.max_clients);
         // One bucket for everyone: never swept.
@@ -104,6 +128,7 @@ impl McpState {
             mints: per_client(limits.mcp_mint),
             verifiers: Arc::new(tokio::sync::Semaphore::new(verifiers.max(1))),
             endpoint,
+            stamp_work,
         }
     }
 

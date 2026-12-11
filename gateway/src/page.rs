@@ -558,6 +558,13 @@ pub struct Embedded<'a> {
     /// form only, and only to them.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub nap_submit: Option<crate::nap_submit::SubmitView>,
+    /// Whether a submission needs a proof-of-work stamp here, and a fresh
+    /// challenge for one: on the attest page only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub nap_stamp: Option<crate::nap_submit::StampOffer>,
+    /// Whether NAP submissions from this page's listener need a stamp (the
+    /// onion's), so the attest page knows when it is reached in place.
+    pub nap_stamp_asked: bool,
 }
 
 impl<'a> Embedded<'a> {
@@ -587,6 +594,8 @@ impl<'a> Embedded<'a> {
             events: None,
             nap_submit_offered: false,
             nap_submit: None,
+            nap_stamp: None,
+            nap_stamp_asked: false,
             nap: None,
             nap_peers: None,
             nap_key: None,
@@ -742,6 +751,7 @@ impl Values {
         crate::nap_submit::values(
             embedded.nap_submit_offered,
             embedded.nap_submit.as_ref(),
+            embedded.nap_stamp.as_ref(),
             &mut set,
         );
         explorer::list_slots(embedded.history, embedded.nodes.as_ref(), &mut set);

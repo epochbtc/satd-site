@@ -117,8 +117,13 @@
 				{
 					method: 'POST',
 					path: '/nap/submit',
-					gives: 'Publish an attestation through this site’s node: JSON with the message and the signature in, the attestation the node took out, or a refusal naming the rule. Attestations are public',
+					gives: 'Publish an attestation through this site’s node: JSON with the message and the signature in, the attestation the node took out, or a refusal naming the rule. Attestations are public. Over the onion it also takes a proof-of-work stamp',
 					node: ['submitnapattestation']
+				},
+				{
+					path: '/nap/stamp',
+					gives: 'Over the onion only: a proof-of-work challenge for a submission’s stamp, bound to the chain’s latest block. satd-mcp-solve prints the stamp',
+					node: []
 				}
 			]
 		},

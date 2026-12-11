@@ -113,6 +113,23 @@ pub struct OnionConfig {
     /// the same page on it.
     #[serde(default)]
     pub address: Option<String>,
+    /// The expected number of hashes a NAP submission's proof-of-work
+    /// stamp takes over the onion, at `[mcp]`'s memory and iterations
+    /// (plan D22). A stamp needs `[mcp]`: without it the onion side takes
+    /// no attestations. The default is meant to be about 20 to 30 seconds
+    /// of one core; measure the browser's solver in Tor Browser before
+    /// relying on it.
+    #[serde(default = "default_nap_stamp_difficulty")]
+    pub nap_stamp_difficulty: u64,
+}
+
+/// The default stamp difficulty: about 23 seconds of one desktop core
+/// natively at the mint's default memory and iterations (29 ms a hash), and
+/// about twice that for one browser worker.
+pub const NAP_STAMP_DIFFICULTY: u64 = 800;
+
+fn default_nap_stamp_difficulty() -> u64 {
+    NAP_STAMP_DIFFICULTY
 }
 
 /// A version 3 onion address: 56 characters of lowercase base32, then
@@ -1306,6 +1323,12 @@ impl Config {
             {
                 return invalid("onion.listen must differ from listen".into());
             }
+            if !(1..=satd_site_pow::DIFFICULTY_MAX).contains(&onion.nap_stamp_difficulty) {
+                return invalid(format!(
+                    "onion.nap_stamp_difficulty: 1 to {}",
+                    satd_site_pow::DIFFICULTY_MAX
+                ));
+            }
             if let Some(address) = &onion.address
                 && !valid_onion_address(address)
             {
@@ -1767,7 +1790,13 @@ mod tests {
         let onion = c.onion.unwrap();
         assert_eq!(onion.listen, "127.0.0.1:8081".parse().unwrap());
         assert_eq!(onion.address.as_deref(), Some(ONION));
+        assert_eq!(onion.nap_stamp_difficulty, NAP_STAMP_DIFFICULTY);
         assert!(parse(&format!("[onion]\nlisten=\"[::1]:8081\"\n{net}")).is_ok());
+        let c = parse(&format!(
+            "[onion]\nlisten=\"127.0.0.1:8081\"\nnap_stamp_difficulty=50\n{net}"
+        ))
+        .unwrap();
+        assert_eq!(c.onion.unwrap().nap_stamp_difficulty, 50);
         for bad in [
             "[onion]\nlisten=\"0.0.0.0:8081\"\n",
             "[onion]\nlisten=\"192.0.2.1:8081\"\n",
@@ -1775,6 +1804,8 @@ mod tests {
             "listen=\"0.0.0.0:8081\"\n[onion]\nlisten=\"127.0.0.1:8081\"\n",
             "[onion]\nlisten=\"127.0.0.1:8081\"\naddress=\"example.org\"\n",
             "[onion]\nlisten=\"127.0.0.1:8081\"\ntrusted_proxies=[\"127.0.0.1\"]\n",
+            "[onion]\nlisten=\"127.0.0.1:8081\"\nnap_stamp_difficulty=0\n",
+            "[onion]\nlisten=\"127.0.0.1:8081\"\nnap_stamp_difficulty=1099511627777\n",
         ] {
             assert!(parse(&format!("{bad}{net}")).is_err(), "{bad}");
         }

@@ -16,9 +16,10 @@
 //! | 8 | the difficulty of the work it was minted with (a tier, later) |
 //! | 32 | HMAC-SHA256 under the gateway's key |
 //!
-//! Challenge and token MACs are made under the same key with a different
-//! prefix each, so neither can be passed off as the other. Rotating the key
-//! ends every challenge and every token at once.
+//! Challenge, stamp challenge and token MACs are made under the same key
+//! with a different prefix each, so none can be passed off as another: a
+//! stamp's cheap challenge (a NAP submission's over the onion) never mints
+//! a token. Rotating the key ends every challenge and every token at once.
 
 use std::fmt;
 use std::path::Path;
@@ -47,6 +48,7 @@ const TOKEN_TEXT_MAX: usize = 256;
 
 const CHALLENGE_DOMAIN: &[u8] = b"satd-site mcp challenge\0";
 const TOKEN_DOMAIN: &[u8] = b"satd-site mcp token\0";
+const STAMP_DOMAIN: &[u8] = b"satd-site nap stamp challenge\0";
 
 /// The shortest key accepted, in bytes.
 pub const KEY_MIN: usize = 32;
@@ -231,26 +233,64 @@ impl Mint {
         block_hash: [u8; 32],
         nonce: [u8; NONCE_LEN],
     ) -> String {
+        self.make(
+            CHALLENGE_DOMAIN,
+            network,
+            height,
+            block_hash,
+            nonce,
+            self.work,
+        )
+    }
+
+    /// A new stamp challenge for `network` at its tip, asking `work`: the
+    /// same format and work as a token's challenge, under a MAC of its own,
+    /// so it is good for a stamp and never for a token.
+    pub fn stamp_challenge(
+        &self,
+        network: &str,
+        height: u64,
+        block_hash: [u8; 32],
+        work: Work,
+    ) -> String {
+        self.make(STAMP_DOMAIN, network, height, block_hash, random(), work)
+    }
+
+    fn make(
+        &self,
+        domain: &[u8],
+        network: &str,
+        height: u64,
+        block_hash: [u8; 32],
+        nonce: [u8; NONCE_LEN],
+        work: Work,
+    ) -> String {
         let c = Challenge {
             network: network.to_owned(),
             height,
             block_hash,
             nonce,
-            work: self.work,
+            work,
         };
-        c.encode(&self.key.sign(CHALLENGE_DOMAIN, &c.body()))
+        c.encode(&self.key.sign(domain, &c.body()))
     }
 
     /// Read a challenge sent back to `network`'s mint and check it was made
     /// here, for that network. Its height, its block and its work are the
     /// caller's to check.
     pub fn open_challenge(&self, network: &str, text: &str) -> Result<Signed, ChallengeRefusal> {
+        self.open(CHALLENGE_DOMAIN, network, text)
+    }
+
+    /// Read a stamp's challenge, as [`Mint::open_challenge`] does a token's.
+    pub fn open_stamp(&self, network: &str, text: &str) -> Result<Signed, ChallengeRefusal> {
+        self.open(STAMP_DOMAIN, network, text)
+    }
+
+    fn open(&self, domain: &[u8], network: &str, text: &str) -> Result<Signed, ChallengeRefusal> {
         let signed =
             Signed::decode(text).map_err(|e| ChallengeRefusal::Malformed(e.to_string()))?;
-        if !self
-            .key
-            .verify(CHALLENGE_DOMAIN, signed.body(), &signed.mac)
-        {
+        if !self.key.verify(domain, signed.body(), &signed.mac) {
             return Err(ChallengeRefusal::Unknown);
         }
         if signed.challenge.network != network {
@@ -415,6 +455,38 @@ mod tests {
         ));
         // Two challenges at the same tip differ by their nonce.
         assert_ne!(text, m.challenge("main", 900_000, [0xcd; 32]));
+    }
+
+    #[test]
+    fn a_stamp_challenge_is_never_a_tokens_and_a_tokens_never_a_stamps() {
+        let m = mint(1);
+        let cheap = Work {
+            difficulty: 2,
+            ..m.work()
+        };
+        let stamp = m.stamp_challenge("main", 10, [1; 32], cheap);
+        let signed = m.open_stamp("main", &stamp).unwrap();
+        assert_eq!(signed.challenge.work, cheap);
+        assert_eq!(signed.challenge.height, 10);
+        // A stamp's cheap challenge mints no token, and a token's challenge
+        // is no stamp.
+        assert_eq!(
+            m.open_challenge("main", &stamp),
+            Err(ChallengeRefusal::Unknown)
+        );
+        let token_challenge = m.challenge("main", 10, [1; 32]);
+        assert_eq!(
+            m.open_stamp("main", &token_challenge),
+            Err(ChallengeRefusal::Unknown)
+        );
+        assert_eq!(
+            mint(2).open_stamp("main", &stamp),
+            Err(ChallengeRefusal::Unknown)
+        );
+        assert!(matches!(
+            m.open_stamp("signet", &stamp),
+            Err(ChallengeRefusal::OtherNetwork { .. })
+        ));
     }
 
     #[test]

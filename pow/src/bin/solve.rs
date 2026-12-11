@@ -11,6 +11,9 @@
 //! finds a counter that solves it, and prints the token endpoint's request
 //! body: `{"challenge": "...", "counter": N}`. Progress goes to standard
 //! error. It makes no network request of its own.
+//!
+//! It solves a NAP submission's stamp challenge the same way: the line it
+//! prints is the stamp the attest page's form takes.
 
 use std::io::{IsTerminal as _, Read as _};
 use std::process::ExitCode;
