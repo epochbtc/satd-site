@@ -66,19 +66,9 @@
 	import gateway
 }
 
-# The onion service. tor forwards the onion's port 80 here (deploy/torrc).
-# No TLS, no HSTS, no Onion-Location: the onion address is its own
-# authentication. Every onion visitor reaches the gateway from loopback, so
-# they share one client bucket until circuit-keyed limits exist.
-http://{$SITE_ONION}:{$ONION_PORT} {
-	bind 127.0.0.1
-	header {
-		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
-		Cross-Origin-Opener-Policy "same-origin"
-		-Server
-	}
-	import gateway
-}
+# The onion service does not pass through Caddy: tor forwards it straight
+# to the gateway's onion listener (deploy/torrc), which keys visitors by
+# circuit and sends the onion's headers itself.
 
 # The explorer (plan D12), off until it is deployed: a subdomain with its own
 # certificate, proxied to the explorer's own loopback port.
@@ -92,11 +82,5 @@ http://{$SITE_ONION}:{$ONION_PORT} {
 # HTTP challenges for them are still answered: Caddy places both ahead of
 # this block.
 :80 {
-	abort
-}
-
-# Anything else on the onion listener.
-http://:{$ONION_PORT} {
-	bind 127.0.0.1
 	abort
 }

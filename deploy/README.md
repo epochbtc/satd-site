@@ -6,10 +6,10 @@ an example to adapt. Host-specific values (names, the onion address, ports)
 go in files you write on the host from the examples and keep there.
 
 ```text
- clearnet 80/443 ── Caddy ──┐
-                            ├── gateway (loopback) ── satd JSON-RPC (loopback)
- onion 80 ── tor ── Caddy ──┘
-                 (loopback)
+ clearnet 80/443 ── Caddy ── gateway `listen` ─────┐
+                                                   ├── satd JSON-RPC (loopback)
+ onion 80 ── tor ── gateway `[onion] listen` ──────┘
+             (PROXY line: the circuit's ID)
  P2P ports ────────────────────────────────────────── satd
 ```
 
@@ -201,7 +201,12 @@ In `satd-site.toml` (start from `satd-site.example.toml`):
   `data_dir = "/var/lib/satd-site"` (the unit's state directory, the only
   place it can write).
 - `trusted_proxies = ["127.0.0.1", "::1"]`: Caddy, on loopback, is the only
-  proxy. Nothing else may reach the gateway's port.
+  proxy. Nothing else may reach the gateway's port. tor must never point
+  at `listen`: there, a loopback peer is believed about `X-Forwarded-For`,
+  so an onion visitor could name any address.
+- `[onion] listen = "127.0.0.1:8381"`, the port tor's `HiddenServicePort`
+  forwards to ([below](#4-the-onion-service)). Leave `[onion] address`
+  out: behind this Caddyfile, Caddy sends `Onion-Location` (`SITE_ONION`).
 - Each network's `rpc_token_file`, `crawl_export_token_file`,
   `crawl_check_token_file` and `nap_submit_token_file` under
   `/etc/satd-site/`.
@@ -340,19 +345,91 @@ curl -s https://example.org/rpc -H "Authorization: Bearer $TOKEN" \
 
 ## 4. The onion service
 
-Install `torrc` as `/etc/tor/torrc.d/satd-site.conf`, add
-`%include /etc/tor/torrc.d/satd-site.conf` to `/etc/tor/torrc`, and restart
-tor. tor creates the service's keys and writes its address to
-`/var/lib/tor/satd-site/hostname`.
+tor forwards the onion straight to the gateway's onion listener, with
+`HiddenServiceExportCircuitID haproxy`: each connection starts with a PROXY
+line naming the circuit it came on, and the gateway limits onion visitors
+per circuit, in buckets and ceilings apart from clearnet's (the top-level
+README, "The onion listener"). The gateway closes a connection that has no
+PROXY line, so `torrc` and `[onion]` go together.
 
-- **Back up `hs_ed25519_secret_key` offline.** It is the onion address:
-  losing it loses the address, and whoever holds it can serve it.
-- The service forwards to Caddy on `127.0.0.1:8381`; keep that port equal
-  to `ONION_PORT` in `satd-site.env`.
-- It turns on tor's introduction-point rate limits and its proof-of-work
-  defence (tor 0.4.8 or later). Circuit-keyed limits are not on yet: until
-  they are, every onion visitor shares one client bucket at the gateway,
-  and the node check cannot recognise an onion visitor's own node.
+### Make the service's key, on the host
+
+The onion address is the service's ed25519 public key; the secret key is
+the only thing that can serve it. Let tor make it on the host, before the
+gateway has `[onion]`:
+
+```sh
+sudo install -D -m 0644 deploy/torrc /etc/tor/torrc.d/satd-site.conf
+grep -q 'torrc.d/satd-site.conf' /etc/tor/torrc ||
+  echo '%include /etc/tor/torrc.d/satd-site.conf' | sudo tee -a /etc/tor/torrc
+sudo -u debian-tor tor --verify-config -f /etc/tor/torrc   # tor's user: debian-tor, tor or _tor
+sudo systemctl reload tor
+sudo cat /var/lib/tor/satd-site/hostname   # the address: <56 characters>.onion
+```
+
+tor writes `hs_ed25519_secret_key`, `hs_ed25519_public_key` and `hostname`
+to `/var/lib/tor/satd-site/` (mode `0700`, owned by tor's user). Until the
+gateway listens on `[onion] listen`, the onion answers nothing; that is
+fine.
+
+To choose an address with a prefix instead, make the key offline with a
+vanity generator (`mkp224o`, for one), copy its three files into
+`/var/lib/tor/satd-site/` with tor's user as owner and mode `0600`, and
+reload tor.
+
+### Back the key up offline
+
+Whoever holds `hs_ed25519_secret_key` can serve the site's onion address,
+and losing it loses the address for good: visitors' bookmarks and every
+place it was published point at nothing. So:
+
+- Copy it once, from the host, to offline storage: an encrypted USB drive
+  kept apart from the host, or paper (`base64` of the file, 96 bytes).
+  For example, on a machine that is not the host:
+
+  ```sh
+  ssh <host> 'sudo cat /var/lib/tor/satd-site/hs_ed25519_secret_key' |
+    age -p > satd-site-onion.key.age   # then move it offline; keep the passphrase apart
+  ```
+
+- Never put it in a backup that leaves the host online, a repository or a
+  configuration manager, and never on a second online host: two hosts
+  serving one onion split its visitors between them unpredictably.
+- To restore, put the file back in `HiddenServiceDir` (owned by tor's user,
+  mode `0600`, directory `0700`) and reload tor; tor derives the public key
+  and `hostname` from it.
+- If the key may have leaked, make a new one (stop tor, move the directory
+  aside, start tor), publish the new address, and destroy the old key.
+
+### Then the gateway
+
+Set `[onion] listen` to the address `HiddenServicePort` names
+(`127.0.0.1:8381` in `torrc`) and restart the gateway. Set `SITE_ONION` in
+`satd-site.env` to the `hostname`, so Caddy's clearnet pages carry
+`Onion-Location`, and restart Caddy. (`[onion] address` makes the gateway
+send that header itself, for a deployment with no proxy that does; here
+Caddy is the one place it is set.)
+
+Check it over tor, from another machine:
+
+```sh
+curl -s --socks5-hostname 127.0.0.1:9050 http://<address>.onion/api/v1/networks
+curl -sI https://example.org/ | grep -i onion-location
+```
+
+### Defences
+
+`torrc` turns on tor's introduction-point rate limits, its proof-of-work
+defence (tor 0.4.8 or later; clients solve a puzzle only while the service
+is under load, and tor sets the difficulty) and a cap of 64 streams per
+circuit. A circuit costs a client little to replace, so these, not the
+per-circuit buckets alone, bound how fast an onion client can come back.
+NAP submission is not offered over the onion until it carries a
+proof-of-work stamp of its own.
+
+Electrum and Esplora for wallets are not on this service: the PROXY line
+`HiddenServiceExportCircuitID` adds goes to every port of a service, and
+the node's Electrum and Esplora servers do not read it.
 
 ## 5. Caddy
 
