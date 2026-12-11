@@ -70,6 +70,17 @@
 # to the gateway's onion listener (deploy/torrc), which keys visitors by
 # circuit and sends the onion's headers itself.
 
+# The event stream for satd's SDKs (gRPC), off until [events] is set: a name
+# of its own (EVENTS_HOST in satd-site.env), with its own certificate. Caddy
+# speaks HTTP/2 to clients and passes the stream to the gateway as HTTP/2
+# without TLS (h2c), unbuffered, so no event is held back.
+# {$EVENTS_HOST} {
+# 	header -Server
+# 	reverse_proxy h2c://{$GATEWAY_ADDR} {
+# 		flush_interval -1
+# 	}
+# }
+
 # The explorer (plan D12), off until it is deployed: a subdomain with its own
 # certificate, proxied to the explorer's own loopback port.
 # space.{$SITE_DOMAIN} {

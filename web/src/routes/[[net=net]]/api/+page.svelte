@@ -2,9 +2,10 @@
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
 	import { slot } from '#lib/slot.js';
-	import { site, askRpc } from '#lib/site.svelte.js';
+	import { site, askRpc, askEvents } from '#lib/site.svelte.js';
 	import { count, networkName, rate } from '#lib/format.js';
 	import { curlCall, rpcPath, yesNo } from '#lib/rpc-page.js';
+	import { GO_SDK, RUST_SDK, goSnippet, offered, rustSnippet } from '#lib/events-page.js';
 	import Endpoint from '#lib/Endpoint.svelte';
 
 	const net = $derived(page.params.net ?? 'main');
@@ -24,6 +25,11 @@
 	const rpc = $derived(site.rpc[net]);
 	$effect(() => askRpc(net));
 	const rpcUrl = $derived(origin + rpcPath(net));
+
+	// The event stream for the SDKs, where this listener serves it.
+	const events = $derived(site.events[net]);
+	$effect(() => askEvents(net));
+	const eventsUrl = $derived(slot('events_url', events?.url));
 
 	/** @typedef {keyof import('#lib/site.svelte.js').Limits} LimitName */
 	/** @param {LimitName} k */
@@ -165,6 +171,7 @@
 <article
 	data-rpc={slot('rpc_offered', yesNo(rpc, 'offered'))}
 	data-broadcast={slot('rpc_broadcast', yesNo(rpc, 'broadcast'))}
+	data-events={slot('events_offered', offered(events))}
 >
 	<header class="pagehead">
 		<div>
@@ -260,6 +267,51 @@
 			<h3 id="rpc-methods">Methods</h3>
 			<p class="methods"><code>{slot('rpc_methods', rpc?.methods.join(', '))}</code></p>
 			<noscript><p class="note">SITE stands for this site’s address.</p></noscript>
+		</section>
+
+		<section class="card if-events" id="events" aria-labelledby="events-h">
+			<h2 id="events-h">Event stream <em>for satd’s SDKs, over gRPC, for a token</em></h2>
+			<Endpoint label="Rust" text={rustSnippet(eventsUrl)} />
+			<ul class="points">
+				<li>
+					At <code>{eventsUrl}</code>, the service <code>satd.events.v1.NodeEventStream</code>:
+					<code>Subscribe</code> and <code>Watch</code>. Use the
+					<a href={RUST_SDK} rel="external">Rust SDK</a> or the
+					<a href={GO_SDK} rel="external">Go SDK</a>.
+				</li>
+				<li>
+					The token is the <a href="{prefix}/mcp">MCP token</a>, sent as
+					<code>authorization: Bearer</code>. It names its network; its streams are that network’s.
+				</li>
+				<li>
+					Streamed: <code>{slot('events_categories', events?.categories.join(', '))}</code>. That is
+					new blocks and reorgs, each transaction entering or leaving the mempool, and heartbeats.
+				</li>
+				<li>
+					Watches: scripts only, by scripthash, up to
+					<span class="num">{slot('events_max_watches', events ? count(events.max_watches) : undefined)}</span>
+					a stream. A watch past that, or of another kind, is refused in the stream.
+				</li>
+				<li>
+					A resume cursor may be up to
+					<span class="num">{slot('events_max_replay', events ? count(events.max_replay_blocks) : undefined)}</span>
+					blocks below the tip.
+				</li>
+				<li>
+					Streams: <span class="num">{slot('events_token_streams', events ? count(events.token_streams) : undefined)}</span>
+					open per token, <span class="num">{slot('events_max_streams', events ? count(events.max_streams) : undefined)}</span>
+					for everyone.
+				</li>
+				<li>
+					Not served: silent-payment tweaks and scan keys, outpoint, transaction, descriptor and
+					prefix watches, historical rescans, and the node’s health events.
+				</li>
+				<li>
+					Over the onion, the address is <code>http://</code> and tor encrypts it. Go dials it through
+					tor with <code>WithGRPCDialOption</code>; for Rust, forward a local port to it through tor.
+				</li>
+			</ul>
+			<Endpoint label="Go" text={goSnippet(eventsUrl)} />
 		</section>
 
 		<section class="card" aria-labelledby="limits">
@@ -365,6 +417,21 @@
 						<td class="num">{limit('rpc_broadcast_global')}</td>
 						<td>Each <code>sendrawtransaction</code> on a network, for all tokens together</td>
 					</tr>
+					<tr class="if-events">
+						<th scope="row">Streams opened</th>
+						<td class="num">{limit('events_opens')}</td>
+						<td>Each <a href="#events">event stream</a> opened, per token</td>
+					</tr>
+					<tr class="if-events">
+						<th scope="row">Streams opened, everyone</th>
+						<td class="num">{limit('events_opens_global')}</td>
+						<td>Each stream opened to a network’s node, for all tokens together</td>
+					</tr>
+					<tr class="if-events">
+						<th scope="row">Stream messages</th>
+						<td class="num">{limit('events_controls')}</td>
+						<td>Each watch added or removed, cursor or category change, per token</td>
+					</tr>
 				</tbody>
 			</table>
 		</div>
@@ -397,6 +464,11 @@
 					<li>The token endpoints add a <code>reason</code>, one word a program can act on.</li>
 					<li>The attestation endpoint adds a <code>refusal</code>, one word for the rule it was refused by (<code>signature</code>, <code>coin_missing</code>, <code>limited</code>, …).</li>
 					<li>The MCP endpoint answers with a JSON-RPC error whose <code>data.reason</code> is that word.</li>
+					<li class="if-events">
+						The event stream answers with a gRPC status: <code>UNAUTHENTICATED</code> without a valid
+						token, <code>RESOURCE_EXHAUSTED</code> over a limit (with <code>retry-after</code>),
+						<code>INVALID_ARGUMENT</code> for what it does not stream.
+					</li>
 					<li class="if-rpc">
 						So does JSON-RPC when the site refuses: <code>401</code> without a token,
 						<code>429</code> over a limit, and inside a <code>200</code> for one call
@@ -426,6 +498,7 @@
 	/* The gateway says whether the network serves JSON-RPC, and whether it
 	   broadcasts; these pick the lines that are true. */
 	[data-rpc]:not([data-rpc='yes']) .if-rpc,
+	[data-events]:not([data-events='yes']) .if-events,
 	[data-broadcast]:not([data-broadcast='yes']) .if-broadcast,
 	[data-broadcast='yes'] .if-no-broadcast {
 		display: none;

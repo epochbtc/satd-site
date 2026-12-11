@@ -70,7 +70,7 @@ use axum::response::{IntoResponse, Response};
 use futures_core::Stream;
 use serde_json::{Value, json};
 
-use crate::config::{Bucket, Limits, McpConfig, McpEndpointConfig, RpcConfig};
+use crate::config::{Bucket, EventsConfig, Limits, McpConfig, McpEndpointConfig, RpcConfig};
 use crate::http::AppState;
 
 use super::mint::{TokenInfo, TokenRefusal};
@@ -171,11 +171,24 @@ pub struct Settings {
     rpc_calls: Rate,
     rpc_broadcast: Rate,
     pub rpc_in_flight: u32,
+    /// The event stream's buckets per token, and its streams one token may
+    /// have open at once.
+    events_opens: Rate,
+    events_controls: Rate,
+    pub events_token_streams: u32,
 }
 
 impl Settings {
-    pub fn new(mcp: &McpConfig, rpc: Option<&RpcConfig>, limits: &Limits) -> Self {
+    pub fn new(
+        mcp: &McpConfig,
+        rpc: Option<&RpcConfig>,
+        events: Option<&EventsConfig>,
+        limits: &Limits,
+    ) -> Self {
         Settings {
+            events_opens: limits.events_opens.into(),
+            events_controls: limits.events_controls.into(),
+            events_token_streams: events.map_or(1, |e| e.token_streams),
             rpc_calls: limits.rpc_calls.into(),
             rpc_broadcast: limits.rpc_broadcast.into(),
             rpc_in_flight: rpc.map_or(1, |r| r.in_flight),
@@ -223,6 +236,11 @@ struct Entry {
     rpc: Tb,
     rpc_broadcast: Tb,
     rpc_in_flight: u32,
+    /// The event stream's opens, its control messages, and its streams
+    /// open now.
+    events_opens: Tb,
+    events_controls: Tb,
+    events_streams: u32,
     session: Option<Slot>,
     in_flight: u32,
     last_seen: Instant,
@@ -231,6 +249,16 @@ struct Entry {
 }
 
 impl Entry {
+    /// Whether the table keeps the entry at `now`: something of it is at
+    /// the node, or it was used within the hour.
+    fn kept_at(&self, now: Instant) -> bool {
+        self.in_flight > 0
+            || self.rpc_in_flight > 0
+            || self.events_streams > 0
+            || self.session.is_some()
+            || now.duration_since(self.last_seen) < ENTRY_IDLE
+    }
+
     fn new(s: &Settings, network: &str, now: Instant) -> Self {
         Entry {
             network: network.to_owned(),
@@ -240,6 +268,9 @@ impl Entry {
             rpc: Tb::full(s.rpc_calls, now),
             rpc_broadcast: Tb::full(s.rpc_broadcast, now),
             rpc_in_flight: 0,
+            events_opens: Tb::full(s.events_opens, now),
+            events_controls: Tb::full(s.events_controls, now),
+            events_streams: 0,
             session: None,
             in_flight: 0,
             last_seen: now,
@@ -651,6 +682,36 @@ impl Drop for RpcHold {
     }
 }
 
+/// Why the token table refuses an event stream, or a message on one.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum EventsDenied {
+    /// The token is dropped: `before` this request, or by it.
+    Dropped { before: bool },
+    /// The table tracks as many tokens as it may.
+    TableFull,
+    /// Over the token's opens, or its control messages.
+    Limited { wait: Duration },
+    /// The token has as many streams open as it may.
+    Streams,
+}
+
+/// One of a token's open event streams: given back when dropped.
+#[derive(Debug)]
+pub(crate) struct EventsHold {
+    endpoint: Arc<Endpoint>,
+    token: [u8; 16],
+}
+
+impl Drop for EventsHold {
+    fn drop(&mut self) {
+        let now = Instant::now();
+        if let Some(entry) = self.endpoint.lock().tokens.get_mut(&self.token) {
+            entry.events_streams = entry.events_streams.saturating_sub(1);
+            entry.last_seen = now;
+        }
+    }
+}
+
 /// The node's answer, passed on as it comes, up to `left` bytes (`None`:
 /// no cap). The hold goes with it.
 struct Metered {
@@ -839,12 +900,7 @@ impl Endpoint {
         if !table.tokens.contains_key(&info.id) && table.tokens.len() >= s.max_tokens {
             // An entry with a session is kept: the sweep ends the session
             // at the node, and forgets the entry after.
-            table.tokens.retain(|_, e| {
-                e.in_flight > 0
-                    || e.rpc_in_flight > 0
-                    || e.session.is_some()
-                    || now.duration_since(e.last_seen) < ENTRY_IDLE
-            });
+            table.tokens.retain(|_, e| e.kept_at(now));
             if table.tokens.len() >= s.max_tokens {
                 return Err(Refusal::new(
                     StatusCode::SERVICE_UNAVAILABLE,
@@ -1107,12 +1163,7 @@ impl Endpoint {
             return Err(RpcDenied::Dropped { before: true });
         }
         if !table.tokens.contains_key(&info.id) && table.tokens.len() >= s.max_tokens {
-            table.tokens.retain(|_, e| {
-                e.in_flight > 0
-                    || e.rpc_in_flight > 0
-                    || e.session.is_some()
-                    || now.duration_since(e.last_seen) < ENTRY_IDLE
-            });
+            table.tokens.retain(|_, e| e.kept_at(now));
             if table.tokens.len() >= s.max_tokens {
                 return Err(RpcDenied::TableFull);
             }
@@ -1172,6 +1223,111 @@ impl Endpoint {
                 .rpc_broadcast
                 .give(s.rpc_broadcast, f64::from(broadcasts));
         }
+    }
+
+    /// Charge a new event stream to its token's entry, or refuse it: one of
+    /// the token's opens, and one of the streams it may have open. On
+    /// success the stream holds its place until the hold is dropped. A
+    /// stream over the opens bucket spends nothing and is a strike, the same
+    /// strikes as the MCP and RPC endpoints'.
+    pub(crate) fn admit_events(
+        self: &Arc<Self>,
+        info: &TokenInfo,
+        now: Instant,
+    ) -> Result<EventsHold, EventsDenied> {
+        let s = &self.settings;
+        let mut table = self.lock();
+        if table.dropped.contains_key(&info.id) {
+            return Err(EventsDenied::Dropped { before: true });
+        }
+        if !table.tokens.contains_key(&info.id) && table.tokens.len() >= s.max_tokens {
+            table.tokens.retain(|_, e| e.kept_at(now));
+            if table.tokens.len() >= s.max_tokens {
+                return Err(EventsDenied::TableFull);
+            }
+        }
+        let entry = table
+            .tokens
+            .entry(info.id)
+            .or_insert_with(|| Entry::new(s, &info.network, now));
+        entry.last_seen = now;
+        if let Err(wait) = entry.events_opens.take(s.events_opens, 1.0, now) {
+            return Err(self.strike(&mut table, info, now, wait));
+        }
+        // Charged all the same, as for RPC requests at the node.
+        if entry.events_streams >= s.events_token_streams {
+            return Err(EventsDenied::Streams);
+        }
+        entry.events_streams += 1;
+        Ok(EventsHold {
+            endpoint: self.clone(),
+            token: info.id,
+        })
+    }
+
+    /// Give back the open a stream was charged when the site, not the
+    /// token, is why it did not open.
+    pub(crate) fn refund_events_open(&self, token: &[u8; 16]) {
+        let s = &self.settings;
+        if let Some(entry) = self.lock().tokens.get_mut(token) {
+            entry.events_opens.give(s.events_opens, 1.0);
+        }
+    }
+
+    /// Charge one message a token sent on a watch stream. Over the bucket
+    /// it is a strike.
+    pub(crate) fn charge_events_control(
+        &self,
+        info: &TokenInfo,
+        now: Instant,
+    ) -> Result<(), EventsDenied> {
+        let s = &self.settings;
+        let mut table = self.lock();
+        if table.dropped.contains_key(&info.id) {
+            return Err(EventsDenied::Dropped { before: true });
+        }
+        // An entry with a stream open is never forgotten; one that is gone
+        // was dropped, and is in `dropped`.
+        let Some(entry) = table.tokens.get_mut(&info.id) else {
+            return Ok(());
+        };
+        entry.last_seen = now;
+        match entry.events_controls.take(s.events_controls, 1.0, now) {
+            Ok(()) => Ok(()),
+            Err(wait) => Err(self.strike(&mut table, info, now, wait)),
+        }
+    }
+
+    /// Whether the token has been dropped, so its open streams end too.
+    pub(crate) fn is_dropped(&self, token: &[u8; 16]) -> bool {
+        self.lock().dropped.contains_key(token)
+    }
+
+    /// A token over one of its event stream buckets: a strike, and the
+    /// token dropped when it has no strikes left.
+    fn strike(
+        &self,
+        table: &mut Table,
+        info: &TokenInfo,
+        now: Instant,
+        wait: Duration,
+    ) -> EventsDenied {
+        let s = &self.settings;
+        let Some(entry) = table.tokens.get_mut(&info.id) else {
+            return EventsDenied::Limited { wait };
+        };
+        if entry.strikes.take(s.strikes, 1.0, now).is_ok() {
+            return EventsDenied::Limited { wait };
+        }
+        // Its MCP session goes with it, at the node too.
+        if let Some(Slot::Open { id, .. }) = entry.session.take() {
+            self.end_later(&info.network, id);
+        }
+        table.tokens.remove(&info.id);
+        table
+            .dropped
+            .insert(info.id, (info.network.clone(), info.expiry_height));
+        EventsDenied::Dropped { before: false }
     }
 
     /// End a session at the node, in the background.
@@ -1257,12 +1413,7 @@ impl Endpoint {
                 close.push((entry.network.clone(), id));
             }
         }
-        table.tokens.retain(|_, e| {
-            e.in_flight > 0
-                || e.rpc_in_flight > 0
-                || e.session.is_some()
-                || now.duration_since(e.last_seen) < ENTRY_IDLE
-        });
+        table.tokens.retain(|_, e| e.kept_at(now));
         table
             .dropped
             .retain(|_, (network, expiry)| tip(network).is_none_or(|t| t <= *expiry));

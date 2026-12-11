@@ -56,6 +56,10 @@ pub struct Config {
     /// The public JSON-RPC endpoint. Without it the site serves none.
     #[serde(default)]
     pub rpc: Option<RpcConfig>,
+    /// The public event stream for the SDKs (gRPC). Without it the site
+    /// serves none.
+    #[serde(default)]
+    pub events: Option<EventsConfig>,
     /// The onion service's listener. Without it the gateway has one
     /// listener, `listen`.
     #[serde(default)]
@@ -364,6 +368,141 @@ impl RpcConfig {
     }
 }
 
+/// The public event stream (`crate::events`): satd's `satd.events.v1` gRPC
+/// service, which the Rust and Go SDKs speak, for a token the mint issued.
+/// It needs `[mcp]`, whose tokens open it. gRPC lives at fixed paths, so it
+/// is served at the root of a name of its own (`address`), over HTTP/2.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EventsConfig {
+    /// One per network that serves it (`[[events.endpoint]]`). A visitor's
+    /// token names its network, and its streams go to that network's node.
+    #[serde(default, rename = "endpoint")]
+    pub endpoints: Vec<EventsEndpointConfig>,
+    /// The name (and port, if not 443) clients reach the stream at over
+    /// clearnet: `events.example.org`. The pages show `https://` and it.
+    /// Without it the clearnet pages do not show the stream, though it is
+    /// served.
+    #[serde(default)]
+    pub address: Option<String>,
+    /// Streams open for every token together, on each listener (clearnet
+    /// and onion each have this many). Each holds a stream at the node.
+    #[serde(default = "default_events_max_streams")]
+    pub max_streams: usize,
+    /// Streams one token may have open at once, on each listener.
+    #[serde(default = "default_events_token_streams")]
+    pub token_streams: u32,
+    /// Scripts one stream may watch.
+    #[serde(default = "default_events_max_watches")]
+    pub max_watches: usize,
+    /// How far below the tip a resume cursor may be, in blocks.
+    #[serde(default = "default_events_max_replay_blocks")]
+    pub max_replay_blocks: u32,
+    /// The largest message read from a client, in bytes.
+    #[serde(default = "default_events_max_message_bytes")]
+    pub max_message_bytes: usize,
+}
+
+/// One network's event stream: where the node's events gRPC server is, and
+/// the gateway's own token for it.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EventsEndpointConfig {
+    /// A `[[network]]`'s name.
+    pub network: String,
+    /// The node's events gRPC server (`-eventsgrpcbind`), as
+    /// `http://127.0.0.1:<port>`.
+    pub url: String,
+    /// A bearer token for it, read at startup. It must hold
+    /// `stream:subscribe` and `stream:watch` and nothing more (no `rpc:read`,
+    /// which would open the node's health events): every visitor's stream
+    /// goes out under it.
+    pub token_file: PathBuf,
+}
+
+impl EventsConfig {
+    /// The endpoint for `network`, if it serves one.
+    pub fn endpoint(&self, network: &str) -> Option<&EventsEndpointConfig> {
+        self.endpoints.iter().find(|e| e.network == network)
+    }
+
+    fn validate(&self, networks: &[NetworkConfig]) -> Result<(), ConfigError> {
+        let invalid = |m: String| Err(ConfigError::Invalid(m));
+        let mut seen = BTreeSet::new();
+        for e in &self.endpoints {
+            if !networks.iter().any(|n| n.name == e.network) {
+                return invalid(format!(
+                    "events.endpoint: network {:?} is not a [[network]] served",
+                    e.network
+                ));
+            }
+            if !seen.insert(e.network.as_str()) {
+                return invalid(format!(
+                    "events.endpoint: network {:?} is given twice",
+                    e.network
+                ));
+            }
+            // As for rpc_url: no TLS client, the node is on loopback.
+            match reqwest::Url::parse(&e.url) {
+                Ok(url) if url.scheme() == "http" && url.has_host() => {}
+                _ => {
+                    return invalid(format!(
+                        "events.endpoint {:?}: url must be an http:// URL with a host (the \
+                         node's events gRPC server on loopback; https is not supported)",
+                        e.network
+                    ));
+                }
+            }
+        }
+        if let Some(a) = &self.address
+            && (a.is_empty()
+                || a.len() > 253
+                || a.contains("://")
+                || a.contains('/')
+                || !a
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':')))
+        {
+            return invalid(
+                "events.address: a name and an optional port (events.example.org), no scheme \
+                 or path"
+                    .into(),
+            );
+        }
+        if self.max_streams == 0 || self.token_streams == 0 || self.max_watches == 0 {
+            return invalid(
+                "events.max_streams, events.token_streams and events.max_watches must be at \
+                 least 1"
+                    .into(),
+            );
+        }
+        if self.max_watches > EVENTS_MAX_WATCHES_MAX {
+            return invalid(format!(
+                "events.max_watches: at most {EVENTS_MAX_WATCHES_MAX}"
+            ));
+        }
+        if self.max_replay_blocks > EVENTS_MAX_REPLAY_MAX {
+            return invalid(format!(
+                "events.max_replay_blocks: at most {EVENTS_MAX_REPLAY_MAX} (the node's own \
+                 replay window)"
+            ));
+        }
+        if !(1024..=EVENTS_MAX_MESSAGE_MAX).contains(&self.max_message_bytes) {
+            return invalid(format!(
+                "events.max_message_bytes: 1024 to {EVENTS_MAX_MESSAGE_MAX}"
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// The most `[events] max_watches`.
+pub const EVENTS_MAX_WATCHES_MAX: usize = 10_000;
+/// The most `[events] max_replay_blocks`: satd replays at most this many.
+pub const EVENTS_MAX_REPLAY_MAX: u32 = 10_000;
+/// The most `[events] max_message_bytes`.
+pub const EVENTS_MAX_MESSAGE_MAX: usize = 4 * 1024 * 1024;
+
 /// The most `[rpc] max_batch`.
 pub const RPC_MAX_BATCH_MAX: usize = 100;
 
@@ -520,6 +659,17 @@ pub struct Limits {
     /// every token together: one bucket per network.
     #[serde(default = "default_rpc_broadcast_global")]
     pub rpc_broadcast_global: Bucket,
+    /// Event streams opened, per token.
+    #[serde(default = "default_events_opens")]
+    pub events_opens: Bucket,
+    /// Event streams opened to a network's node, for every token together:
+    /// one bucket per network.
+    #[serde(default = "default_events_opens_global")]
+    pub events_opens_global: Bucket,
+    /// Messages a token sends on its watch streams (a watch added or
+    /// removed, a cursor, a change of categories), all its streams together.
+    #[serde(default = "default_events_controls")]
+    pub events_controls: Bucket,
     /// NAP submissions, per client, on every network together, charged as
     /// well as `page`. A submission the gateway refuses unasked (malformed,
     /// or over another limit) costs none.
@@ -644,6 +794,9 @@ impl Default for Limits {
             rpc_global: default_rpc_global(),
             rpc_broadcast: default_rpc_broadcast(),
             rpc_broadcast_global: default_rpc_broadcast_global(),
+            events_opens: default_events_opens(),
+            events_opens_global: default_events_opens_global(),
+            events_controls: default_events_controls(),
             nap_submit: default_nap_submit(),
             nap_submit_global: default_nap_submit_global(),
             nap_submit_hourly: default_nap_submit_hourly(),
@@ -731,6 +884,34 @@ fn default_rpc_broadcast() -> Bucket {
 /// on average.
 fn default_rpc_broadcast_global() -> Bucket {
     Bucket::per_minute(10, 20)
+}
+/// A client that reconnects after a drop, with room for a few at once.
+fn default_events_opens() -> Bucket {
+    Bucket::per_minute(2, 6)
+}
+/// Two a second for every token together on a network, on average.
+fn default_events_opens_global() -> Bucket {
+    Bucket::per_minute(120, 60)
+}
+/// One a second, on average, for a wallet adding addresses as it goes.
+fn default_events_controls() -> Bucket {
+    Bucket::per_minute(60, 60)
+}
+fn default_events_max_streams() -> usize {
+    64
+}
+fn default_events_token_streams() -> u32 {
+    2
+}
+fn default_events_max_watches() -> usize {
+    100
+}
+/// A week of blocks.
+fn default_events_max_replay_blocks() -> u32 {
+    1008
+}
+fn default_events_max_message_bytes() -> usize {
+    64 * 1024
 }
 fn default_rpc_max_batch() -> usize {
     10
@@ -889,6 +1070,13 @@ impl Config {
                 expand(&mut endpoint.broadcast_token_file)?;
             }
         }
+        if let Some(events) = &mut self.events {
+            for endpoint in &mut events.endpoints {
+                let mut token = Some(endpoint.token_file.clone());
+                expand(&mut token)?;
+                endpoint.token_file = token.unwrap_or_default();
+            }
+        }
         for net in &mut self.networks {
             expand(&mut net.rpc_cookie_file)?;
             expand(&mut net.rpc_token_file)?;
@@ -1004,6 +1192,9 @@ impl Config {
             ("rpc_global", l.rpc_global),
             ("rpc_broadcast", l.rpc_broadcast),
             ("rpc_broadcast_global", l.rpc_broadcast_global),
+            ("events_opens", l.events_opens),
+            ("events_opens_global", l.events_opens_global),
+            ("events_controls", l.events_controls),
             ("nap_submit", l.nap_submit),
             ("nap_submit_global", l.nap_submit_global),
             ("nap_submit_hourly", l.nap_submit_hourly),
@@ -1068,6 +1259,12 @@ impl Config {
                         .into(),
                 );
             }
+        }
+        if let Some(events) = &self.events {
+            if self.mcp.is_none() {
+                return invalid("events needs [mcp]: the mint's tokens open the stream".into());
+            }
+            events.validate(&self.networks)?;
         }
         if self.limits.max_clients == 0 {
             return invalid("limits.max_clients must be at least 1".into());

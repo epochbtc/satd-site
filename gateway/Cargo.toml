@@ -8,22 +8,27 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio", "query"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "http2", "json", "tokio", "query"] }
 base64 = "0.22"
 clap = { version = "4", features = ["derive", "env"] }
 flate2 = "1"
 form_urlencoded = "1"
 futures-core = { version = "0.3", default-features = false }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
 getrandom = "0.4"
 hmac = "0.13"
+prost = "0.13"
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
+satd-events-proto = "0.8"
 satd-site-pow = { path = "../pow", version = "0.1.0", default-features = false }
 sha2 = "0.11"
 sha3 = "0.11"
 thiserror = "2"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal", "time", "sync", "fs"] }
+tokio-stream = { version = "0.1", default-features = false }
+tonic = { version = "0.12", default-features = false, features = ["transport", "codegen", "prost"] }
 toml = "0.8"
 tower = { version = "0.5", default-features = false, features = ["util"] }
 tower-http = { version = "0.6", features = ["fs", "compression-gzip"] }
@@ -31,5 +36,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "ansi", "env-filter"] }
 
 [dev-dependencies]
+hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }
+satd-events-client = { version = "0.8", default-features = false }
 tempfile = "3"
 tokio = { version = "1", features = ["test-util"] }
