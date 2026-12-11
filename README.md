@@ -474,6 +474,40 @@ curl -s https://SITE/signet/rpc -H "Authorization: Bearer $TOKEN" \
 `SATD_SITE_SATD=/path/to/satd` (0.8.0 or later) it also runs it through a
 real regtest node.
 
+## The onion listener
+
+With `[onion]` set, the gateway opens a second listener for tor's onion
+service, and tor forwards to it directly. Every onion visitor arrives from
+tor on loopback, so the socket's address names nobody. tor's
+`HiddenServiceExportCircuitID haproxy` starts each connection with a PROXY
+protocol line whose source address carries the circuit's ID, and the
+gateway keys onion clients by that circuit: one circuit, one bucket.
+
+- **No trusted proxy.** The onion listener reads no `X-Forwarded-For`, and
+  closes a connection that does not start with a PROXY line. It must be on
+  loopback: whoever can reach it names their own circuit.
+- **Budgets apart.** The onion side has its own state: the same `[limits]`
+  as clearnet, in buckets, client tables and global ceilings of its own. A
+  flood of new circuits fills the onion side's table, not clearnet's, and
+  spends the onion side's ceilings only. Together the two sides can reach
+  the node up to twice each global ceiling; the node's own token limits
+  stay the backstop. An MCP or RPC token is charged on the side it is
+  used on, and each side has its own RPC in-flight caps.
+- **What differs.** The node check names no requester for an onion visitor,
+  so it is always a live dial. NAP submission is not offered over the
+  onion until it carries its own proof-of-work stamp. The onion side
+  compresses its answers itself (on clearnet the TLS proxy does), and both
+  sides send the `Permissions-Policy` and `Cross-Origin-Opener-Policy` the
+  proxy would.
+- **`Onion-Location`.** With `[onion] address` set, every clearnet page
+  carries `Onion-Location: http://<address><path>`, so Tor Browser offers
+  the onion.
+
+A circuit costs a client little to replace: the per-circuit buckets slow a
+casual client, and tor's own defences (proof of work at the introduction
+points, intro rate limits, streams per circuit) bound how fast circuits
+come. [`deploy/torrc`](deploy/torrc) sets those.
+
 ## How a page is served
 
 The frontend (`web/`, SvelteKit) is built ahead of time into one HTML file

@@ -58,7 +58,6 @@ use serde_json::{Value, json};
 
 use crate::config::{Config, Limits, RpcConfig};
 use crate::http::AppState;
-use crate::limit::ClientKey;
 use crate::mcp::endpoint::{Rate, RpcDenied, Tb};
 use crate::mcp::{TokenInfo, TokenRefusal};
 
@@ -1167,11 +1166,7 @@ pub async fn serve(
     // A request with no usable token, or one no token's buckets pay for,
     // costs its client's page bucket, so refusals cannot be had for free.
     let cheap_refusal = |refusal: Refusal| {
-        let key = ClientKey::from(crate::http::client_addr(
-            peer.ip(),
-            &headers,
-            &state.trusted_proxies,
-        ));
+        let key = state.client_key(peer, &headers);
         if let Some(limited) = crate::http::limited(state.limiter.check(key)) {
             return limited;
         }

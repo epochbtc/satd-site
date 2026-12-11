@@ -56,6 +56,10 @@ pub struct Config {
     /// The public JSON-RPC endpoint. Without it the site serves none.
     #[serde(default)]
     pub rpc: Option<RpcConfig>,
+    /// The onion service's listener. Without it the gateway has one
+    /// listener, `listen`.
+    #[serde(default)]
+    pub onion: Option<OnionConfig>,
     /// The networks served, in the order given. At least one.
     #[serde(rename = "network")]
     pub networks: Vec<NetworkConfig>,
@@ -83,6 +87,39 @@ pub struct SiteConfig {
     /// counts to name it ("IP to Country Lite by DB-IP").
     #[serde(default)]
     pub country_credit: Option<String>,
+}
+
+/// The onion service's own listener ([`crate::onion`]).
+///
+/// tor's onion service forwards to `listen` with
+/// `HiddenServiceExportCircuitID haproxy`, so each connection starts with a
+/// PROXY line naming the circuit it came on; a connection without one is
+/// closed. Onion clients are limited per circuit, with the same `[limits]`
+/// as clearnet clients but in buckets and ceilings of their own, so neither
+/// side can spend the other's. No peer of this listener is a trusted proxy.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OnionConfig {
+    /// Where tor's `HiddenServicePort` points. Loopback only: tor runs on
+    /// this host, and anyone who can reach this port names their own
+    /// circuit.
+    pub listen: SocketAddr,
+    /// The service's address (`<56 characters>.onion`). When given, the
+    /// site's clearnet pages carry an `Onion-Location` header pointing at
+    /// the same page on it.
+    #[serde(default)]
+    pub address: Option<String>,
+}
+
+/// A version 3 onion address: 56 characters of lowercase base32, then
+/// `.onion`.
+pub fn valid_onion_address(address: &str) -> bool {
+    address.strip_suffix(".onion").is_some_and(|name| {
+        name.len() == 56
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || (b'2'..=b'7').contains(&b))
+    })
 }
 
 /// The longest `operator` or `contact` accepted.
@@ -1006,6 +1043,29 @@ impl Config {
         if self.limits.max_clients == 0 {
             return invalid("limits.max_clients must be at least 1".into());
         }
+        if let Some(onion) = &self.onion {
+            if !onion.listen.ip().is_loopback() {
+                return invalid(
+                    "onion.listen must be a loopback address: tor forwards to it on this host, \
+                     and whoever reaches it names their own circuit"
+                        .into(),
+                );
+            }
+            if onion.listen == self.listen
+                || (onion.listen.port() == self.listen.port()
+                    && (self.listen.ip().is_unspecified() || onion.listen.ip().is_unspecified()))
+            {
+                return invalid("onion.listen must differ from listen".into());
+            }
+            if let Some(address) = &onion.address
+                && !valid_onion_address(address)
+            {
+                return invalid(format!(
+                    "onion.address: {address:?} is not a version 3 onion address \
+                     (56 lowercase base32 characters, then .onion)"
+                ));
+            }
+        }
         Ok(())
     }
 }
@@ -1444,5 +1504,39 @@ mod tests {
         assert_eq!(json, serde_json::json!({"per_hour": 1, "burst": 1}));
         let json = serde_json::to_value(Bucket::per_minute(60, 30)).unwrap();
         assert_eq!(json, serde_json::json!({"per_minute": 60, "burst": 30}));
+    }
+
+    const ONION: &str = "abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrstuvwx.onion";
+
+    #[test]
+    fn the_onion_listener_is_on_loopback_on_a_port_of_its_own() {
+        let net = "[[network]]\nname=\"main\"\nrpc_url=\"http://a\"\n";
+        let c = parse(&format!(
+            "[onion]\nlisten=\"127.0.0.1:8081\"\naddress=\"{ONION}\"\n{net}"
+        ))
+        .unwrap();
+        let onion = c.onion.unwrap();
+        assert_eq!(onion.listen, "127.0.0.1:8081".parse().unwrap());
+        assert_eq!(onion.address.as_deref(), Some(ONION));
+        assert!(parse(&format!("[onion]\nlisten=\"[::1]:8081\"\n{net}")).is_ok());
+        for bad in [
+            "[onion]\nlisten=\"0.0.0.0:8081\"\n",
+            "[onion]\nlisten=\"192.0.2.1:8081\"\n",
+            "[onion]\nlisten=\"127.0.0.1:8080\"\n",
+            "listen=\"0.0.0.0:8081\"\n[onion]\nlisten=\"127.0.0.1:8081\"\n",
+            "[onion]\nlisten=\"127.0.0.1:8081\"\naddress=\"example.org\"\n",
+            "[onion]\nlisten=\"127.0.0.1:8081\"\ntrusted_proxies=[\"127.0.0.1\"]\n",
+        ] {
+            assert!(parse(&format!("{bad}{net}")).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn an_onion_address_is_version_3() {
+        assert!(valid_onion_address(ONION));
+        assert!(!valid_onion_address(&ONION.to_uppercase()));
+        assert!(!valid_onion_address(&ONION.replace('a', "1")));
+        assert!(!valid_onion_address("abcdefghijklmnop.onion"));
+        assert!(!valid_onion_address(ONION.trim_end_matches(".onion")));
     }
 }

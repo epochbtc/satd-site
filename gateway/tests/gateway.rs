@@ -352,6 +352,7 @@ fn config(node: SocketAddr) -> Config {
         static_dir: None,
         data_dir: None,
         trusted_proxies: vec![],
+        onion: None,
         site: Default::default(),
         mcp: None,
         rpc: None,
@@ -2389,4 +2390,249 @@ async fn the_overviews_json_is_what_the_page_draws_and_every_key_is_listed_apart
         one["view"]["key"]["values"].as_array().unwrap().len(),
         MANY_VALUES
     );
+}
+
+// The onion listener: tor's PROXY line names the circuit, and the onion
+// side's buckets are its own.
+
+const ONION: &str = "abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrstuvwx.onion";
+
+fn with_onion(mut config: Config) -> Config {
+    config.onion = Some(satd_site::config::OnionConfig {
+        listen: "127.0.0.1:0".parse().unwrap(),
+        address: Some(ONION.into()),
+    });
+    config
+}
+
+/// One HTTP/1.1 request to the onion listener, as tor sends it: the PROXY
+/// line for `circuit` first. The status, the headers (names lowercased)
+/// and the body.
+async fn onion_request(
+    addr: SocketAddr,
+    circuit: u32,
+    request: &str,
+) -> (u16, Vec<(String, String)>, Vec<u8>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let line = format!(
+        "PROXY TCP6 fc00:dead:beef:4dad::{:x}:{:x} ::1 {} 80\r\n",
+        circuit >> 16,
+        circuit & 0xffff,
+        circuit & 0xffff
+    );
+    stream.write_all(line.as_bytes()).await.unwrap();
+    stream.write_all(request.as_bytes()).await.unwrap();
+    let mut answer = Vec::new();
+    stream.read_to_end(&mut answer).await.unwrap();
+    let split = answer
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .expect("an HTTP answer");
+    let head = String::from_utf8(answer[..split].to_vec()).unwrap();
+    let mut lines = head.split("\r\n");
+    let status = lines
+        .next()
+        .unwrap()
+        .split(' ')
+        .nth(1)
+        .unwrap()
+        .parse()
+        .unwrap();
+    let headers: Vec<(String, String)> = lines
+        .filter_map(|l| l.split_once(':'))
+        .map(|(k, v)| (k.to_ascii_lowercase(), v.trim().to_owned()))
+        .collect();
+    let mut body = answer[split + 4..].to_vec();
+    if header(&headers, "transfer-encoding") == Some("chunked") {
+        let (mut raw, mut rest) = (Vec::new(), &body[..]);
+        while let Some(end) = rest.windows(2).position(|w| w == b"\r\n") {
+            let size = std::str::from_utf8(&rest[..end]).unwrap();
+            let len = usize::from_str_radix(size, 16).unwrap();
+            if len == 0 {
+                break;
+            }
+            raw.extend_from_slice(&rest[end + 2..end + 2 + len]);
+            rest = &rest[end + 4 + len..];
+        }
+        body = raw;
+    }
+    (status, headers, body)
+}
+
+async fn onion_get(
+    addr: SocketAddr,
+    circuit: u32,
+    path: &str,
+    extra: &str,
+) -> (u16, Vec<(String, String)>, Vec<u8>) {
+    onion_request(
+        addr,
+        circuit,
+        &format!("GET {path} HTTP/1.1\r\nHost: {ONION}\r\n{extra}Connection: close\r\n\r\n"),
+    )
+    .await
+}
+
+fn header<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {
+    headers
+        .iter()
+        .find(|(k, _)| k == name)
+        .map(|(_, v)| v.as_str())
+}
+
+/// Each circuit has its own bucket; a header it sends names nobody; and
+/// the onion side's buckets are not the clearnet side's, though every
+/// onion request comes from loopback as the clearnet proxy's do.
+#[tokio::test]
+async fn an_onion_client_is_its_circuit_and_never_a_header() {
+    let (_node, node_addr) = fake_node().await;
+    let mut config = with_onion(config(node_addr));
+    config.limits.page = Bucket::per_minute(1, 2);
+    config.trusted_proxies = vec!["127.0.0.1".parse().unwrap()];
+    let gw = satd_site::start(&config).await.unwrap();
+    let onion = gw.onion_addr.unwrap();
+
+    // The clearnet side's loopback client spends its bucket.
+    let mut statuses = Vec::new();
+    for _ in 0..3 {
+        statuses.push(get(gw.addr, "/api/v1/networks").await.0);
+    }
+    assert_eq!(statuses, [200, 200, 429]);
+
+    // Circuit 7 has a bucket of its own, and a forwarded-for header does
+    // not move it to another.
+    let mut statuses = Vec::new();
+    for n in 0..3 {
+        let extra = format!("X-Forwarded-For: 192.0.2.{n}\r\n");
+        statuses.push(onion_get(onion, 7, "/api/v1/networks", &extra).await.0);
+    }
+    assert_eq!(statuses, [200, 200, 429]);
+    let (status, headers, body) = onion_get(onion, 7, "/api/v1/networks", "").await;
+    assert_eq!(status, 429, "{}", String::from_utf8_lossy(&body));
+    assert!(header(&headers, "retry-after").is_some());
+    // Another circuit, in the same /64 as every circuit, is another client.
+    assert_eq!(
+        onion_get(onion, 0x1_0007, "/api/v1/networks", "").await.0,
+        200
+    );
+}
+
+/// A flood of new circuits fills the onion side's table, not the clearnet
+/// side's: a clearnet visitor still gets in.
+#[tokio::test]
+async fn new_circuits_cannot_crowd_out_clearnet_clients() {
+    let (_node, node_addr) = fake_node().await;
+    let mut config = with_onion(config(node_addr));
+    config.limits.max_clients = 2;
+    let gw = satd_site::start(&config).await.unwrap();
+    let onion = gw.onion_addr.unwrap();
+    assert_eq!(onion_get(onion, 1, "/api/v1/networks", "").await.0, 200);
+    assert_eq!(onion_get(onion, 2, "/api/v1/networks", "").await.0, 200);
+    assert_eq!(onion_get(onion, 3, "/api/v1/networks", "").await.0, 429);
+    assert_eq!(get(gw.addr, "/api/v1/networks").await.0, 200);
+    assert_eq!(gw.state.limiter.tracked(), 1);
+    assert_eq!(gw.onion_state.as_ref().unwrap().limiter.tracked(), 2);
+}
+
+/// Without tor's PROXY line there is no circuit to charge: the connection
+/// is closed unanswered.
+#[tokio::test]
+async fn an_onion_connection_without_a_proxy_line_is_closed() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let (_node, node_addr) = fake_node().await;
+    let gw = satd_site::start(&with_onion(config(node_addr)))
+        .await
+        .unwrap();
+    let mut stream = tokio::net::TcpStream::connect(gw.onion_addr.unwrap())
+        .await
+        .unwrap();
+    stream
+        .write_all(b"GET /api/v1/networks HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+        .await
+        .unwrap();
+    // Closed, or reset since what was sent was left unread: no answer.
+    let mut answer = Vec::new();
+    if let Err(e) = stream.read_to_end(&mut answer).await {
+        assert_eq!(e.kind(), std::io::ErrorKind::ConnectionReset);
+    }
+    assert!(answer.is_empty(), "{}", String::from_utf8_lossy(&answer));
+}
+
+/// Clearnet pages say where they are on the onion; the onion's do not, and
+/// neither do JSON answers. Both sides send the browser-feature policy the
+/// TLS proxy would, and the onion side compresses what is asked compressed.
+#[tokio::test]
+async fn onion_location_is_on_clearnet_pages_only() {
+    let (_node, node_addr) = fake_node().await;
+    let dir = fixture_frontend();
+    let mut config = with_onion(config(node_addr));
+    config.static_dir = Some(dir.path().to_owned());
+    let gw = satd_site::start(&config).await.unwrap();
+    wait_for(gw.addr, "/api/v1/regtest/status", |s, _| s == 200).await;
+    let onion = gw.onion_addr.unwrap();
+
+    let (status, headers, _) = get(gw.addr, "/regtest/about?x=1").await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        headers["onion-location"],
+        format!("http://{ONION}/regtest/about?x=1").as_str()
+    );
+    assert_eq!(headers["cross-origin-opener-policy"], "same-origin");
+    assert!(headers.contains_key("permissions-policy"));
+    let (_, headers, _) = get(gw.addr, "/api/v1/networks").await;
+    assert!(!headers.contains_key("onion-location"));
+
+    let (status, headers, body) = onion_get(onion, 9, "/regtest/about", "").await;
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    assert!(header(&headers, "onion-location").is_none());
+    assert_eq!(
+        header(&headers, "cross-origin-opener-policy"),
+        Some("same-origin")
+    );
+    assert!(header(&headers, "permissions-policy").is_some());
+    assert!(String::from_utf8_lossy(&body).contains("<title>regtest about</title>"));
+
+    let (status, headers, body) =
+        onion_get(onion, 9, "/regtest/about", "Accept-Encoding: gzip\r\n").await;
+    assert_eq!(status, 200);
+    assert_eq!(header(&headers, "content-encoding"), Some("gzip"));
+    let mut page = String::new();
+    std::io::Read::read_to_string(&mut flate2::read::GzDecoder::new(&body[..]), &mut page).unwrap();
+    assert!(page.contains("<title>regtest about</title>"), "{page}");
+}
+
+/// An onion visitor has no address of its own: the check names no
+/// requester, so the node only dials, and the onion side takes no NAP
+/// submission until its proof-of-work stamp exists.
+#[tokio::test]
+async fn an_onion_check_names_no_requester_and_onion_takes_no_submission() {
+    let (node, node_addr) = fake_node().await;
+    let dir = tempfile::tempdir().unwrap();
+    let frontend = check_frontend();
+    let token = dir.path().join("nap.token");
+    std::fs::write(&token, "nap-secret\n").unwrap();
+    let mut config = with_onion(with_check(node_addr, dir.path(), frontend.path()));
+    config.networks[0].nap_submit_token_file = Some(token);
+    let gw = satd_site::start(&config).await.unwrap();
+    wait_for(gw.addr, "/api/v1/regtest/status", |s, _| s == 200).await;
+
+    let form = "address=127.0.0.1%3A8333";
+    let request = format!(
+        "POST /regtest/network/check HTTP/1.1\r\nHost: {ONION}\r\n\
+         Content-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\n\
+         Connection: close\r\n\r\n{form}",
+        form.len()
+    );
+    let (status, _, body) = onion_request(gw.onion_addr.unwrap(), 5, &request).await;
+    let page = String::from_utf8_lossy(&body);
+    assert_eq!(status, 200, "{page}");
+    assert!(page.contains(r#"data-record="none""#), "{page}");
+    assert_eq!(
+        node.checks.lock().unwrap().clone()[0].0,
+        json!(["127.0.0.1:8333"])
+    );
+
+    assert_eq!(gw.state.submits.len(), 1);
+    assert!(gw.onion_state.as_ref().unwrap().submits.is_empty());
 }

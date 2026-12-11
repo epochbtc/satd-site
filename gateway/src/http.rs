@@ -38,6 +38,10 @@
 //! handlers read the snapshot cache and the kept exports only.
 //! A check or a submission is charged to buckets of its own as well, and
 //! neither it nor its answer is ever cached or logged.
+//!
+//! The same router serves the onion listener ([`crate::onion`]) with a
+//! state of its own ([`Side::Onion`]): its clients are tor circuits, and
+//! its buckets and ceilings are apart from the clearnet side's.
 
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
@@ -68,8 +72,21 @@ use crate::nodes::{Filters, valid_id};
 use crate::page::{self, Embedded, Pages, Values};
 use crate::status::StatusCache;
 
+/// Which listener a state serves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Side {
+    /// The site's own listener, behind the TLS proxy.
+    Clearnet,
+    /// The onion service's listener ([`crate::onion`]): clients are keyed
+    /// by circuit, and no peer is a trusted proxy.
+    Onion,
+}
+
 #[derive(Debug)]
 pub struct AppState {
+    /// The listener this state serves. Each has its own buckets and
+    /// ceilings.
+    pub side: Side,
     pub networks: Vec<Arc<StatusCache>>,
     /// The networks whose crawl history is kept.
     pub histories: Vec<Arc<History>>,
@@ -83,6 +100,9 @@ pub struct AppState {
     /// Snapshot downloads by every client together, under one key.
     pub downloads_global: RateLimiter,
     pub trusted_proxies: Vec<IpAddr>,
+    /// The onion address, for `Onion-Location` on this side's pages: the
+    /// clearnet side's, when one is configured.
+    pub onion_location: Option<String>,
     /// The networks this site offers the node check for.
     pub checks: Vec<(String, crate::node::CheckClient)>,
     /// Node checks, per client: charged as well as `limiter`.
@@ -94,7 +114,7 @@ pub struct AppState {
     pub submit_limiter: RateLimiter,
     pub site: SiteConfig,
     /// The built frontend, when one is configured.
-    pub frontend: Option<Frontend>,
+    pub frontend: Option<Arc<Frontend>>,
     /// The MCP token mint, when one is configured.
     pub mcp: Option<crate::mcp::McpState>,
     /// The public JSON-RPC endpoint, when any network serves one.
@@ -166,6 +186,39 @@ impl AppState {
     fn submit(&self, name: &str) -> Option<&NapSubmit> {
         self.submits.iter().find(|s| s.network == name)
     }
+
+    /// The bucket key of a request from `peer`. On the clearnet side, the
+    /// address [`client_addr`] finds; on the onion side, the circuit the
+    /// PROXY line named, which the onion listener gives as `peer`.
+    pub fn client_key(&self, peer: SocketAddr, headers: &HeaderMap) -> ClientKey {
+        match self.side {
+            Side::Clearnet => {
+                ClientKey::from(client_addr(peer.ip(), headers, &self.trusted_proxies))
+            }
+            Side::Onion => ClientKey::circuit(peer.ip()),
+        }
+    }
+
+    /// The visitor's own address, for the node check to name: none on the
+    /// onion side, where a visitor has no address and every check is a
+    /// live dial (plan D19).
+    pub fn visitor_addr(&self, peer: SocketAddr, headers: &HeaderMap) -> Option<IpAddr> {
+        match self.side {
+            Side::Clearnet => Some(client_addr(peer.ip(), headers, &self.trusted_proxies)),
+            Side::Onion => None,
+        }
+    }
+
+    /// Drop the buckets idle past their limit. Called on a timer.
+    pub fn sweep_at(&self, now: std::time::Instant) {
+        self.limiter.sweep_at(now);
+        self.downloads.sweep_at(now);
+        self.check_limiter.sweep_at(now);
+        self.submit_limiter.sweep_at(now);
+        if let Some(mcp) = &self.mcp {
+            mcp.sweep_at(now);
+        }
+    }
 }
 
 /// The address a request is limited by.
@@ -203,8 +256,7 @@ pub fn client_addr(peer: IpAddr, headers: &HeaderMap, trusted: &[IpAddr]) -> IpA
 
 /// Charge one request to its client: `Some` is the 429 to send instead.
 fn over_limit(state: &AppState, peer: SocketAddr, headers: &HeaderMap) -> Option<Response> {
-    let addr = client_addr(peer.ip(), headers, &state.trusted_proxies);
-    limited(state.limiter.check(ClientKey::from(addr)))
+    limited(state.limiter.check(state.client_key(peer, headers)))
 }
 
 /// The key every client's snapshot downloads share.
@@ -219,7 +271,7 @@ fn over_download_limit(
     peer: SocketAddr,
     headers: &HeaderMap,
 ) -> Option<Response> {
-    let client = ClientKey::from(client_addr(peer.ip(), headers, &state.trusted_proxies));
+    let client = state.client_key(peer, headers);
     if let Some(refused) = limited(state.downloads.check(client)) {
         return Some(refused);
     }
@@ -260,13 +312,45 @@ async fn rate_limit(
     }
 }
 
-async fn common_headers(request: Request, next: Next) -> Response {
+async fn common_headers(
+    State(state): State<Arc<AppState>>,
+    request: Request,
+    next: Next,
+) -> Response {
+    // Where the same page is on the onion: the path and query, never the
+    // host the request named.
+    let onion_location = state.onion_location.as_deref().and_then(|onion| {
+        let path = request.uri().path_and_query().map_or("/", |p| p.as_str());
+        HeaderValue::from_str(&format!("http://{onion}{path}")).ok()
+    });
     let mut response = next.run(request).await;
-    response
-        .headers_mut()
-        .insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    let html = response
+        .headers()
+        .get(CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.starts_with("text/html"));
+    let h = response.headers_mut();
+    h.insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    // What the TLS proxy adds on clearnet, set here too so the onion
+    // listener, which tor reaches with no proxy between, sends them as
+    // well.
+    h.insert(
+        "permissions-policy",
+        HeaderValue::from_static(PERMISSIONS_POLICY),
+    );
+    h.insert(
+        "cross-origin-opener-policy",
+        HeaderValue::from_static("same-origin"),
+    );
+    // Tor Browser offers the onion for a page, so only pages carry it.
+    if let (Some(location), true) = (onion_location, html) {
+        h.insert("onion-location", location);
+    }
     response
 }
+
+/// The browser features no page of the site uses.
+pub const PERMISSIONS_POLICY: &str = "camera=(), microphone=(), geolocation=(), payment=(), usb=()";
 
 fn api_error(status: StatusCode, message: &str) -> Response {
     (status, Json(json!({"error": message}))).into_response()
@@ -1160,8 +1244,10 @@ async fn check_post(state: Arc<AppState>, peer: SocketAddr, request: Request) ->
             CheckView::refused(&address, Refusal::NotOffered, None),
         );
     };
-    let visitor = client_addr(peer.ip(), &headers, &state.trusted_proxies);
-    if let Decision::Limited { retry_after } = state.check_limiter.check(ClientKey::from(visitor)) {
+    let visitor = state.visitor_addr(peer, &headers);
+    if let Decision::Limited { retry_after } =
+        state.check_limiter.check(state.client_key(peer, &headers))
+    {
         let secs = retry_after.as_secs_f64().ceil().max(1.0) as u64;
         let mut response = answer(
             StatusCode::TOO_MANY_REQUESTS,
@@ -1206,7 +1292,7 @@ fn retry_secs(retry_after: std::time::Duration) -> u64 {
 async fn submit_attestation(
     state: &AppState,
     network: &str,
-    visitor: IpAddr,
+    client: ClientKey,
     message: &str,
     signature: &str,
 ) -> SubmitView {
@@ -1219,7 +1305,6 @@ async fn submit_attestation(
     let Some(submit) = state.submit(network) else {
         return SubmitView::refused(SubmitRefusal::NotOffered, None);
     };
-    let client = ClientKey::from(visitor);
     if let Decision::Limited { retry_after } = state.submit_limiter.check(client) {
         return SubmitView::refused(SubmitRefusal::Limited, Some(retry_secs(retry_after)));
     }
@@ -1328,8 +1413,8 @@ async fn nap_submit_post(state: Arc<AppState>, peer: SocketAddr, request: Reques
     let mut view = if !same_origin(&headers, authority.as_deref()) {
         SubmitView::refused(SubmitRefusal::CrossSite, None)
     } else {
-        let visitor = client_addr(peer.ip(), &headers, &state.trusted_proxies);
-        submit_attestation(&state, &network, visitor, &message, &signature).await
+        let client = state.client_key(peer, &headers);
+        submit_attestation(&state, &network, client, &message, &signature).await
     };
     if view.refusal.is_some() {
         view.message = message;
@@ -1383,8 +1468,8 @@ async fn nap_submit_api(
             });
         match fields {
             Some((message, signature)) => {
-                let visitor = client_addr(peer.ip(), &headers, &state.trusted_proxies);
-                submit_attestation(&state, &network, visitor, &message, &signature).await
+                let client = state.client_key(peer, &headers);
+                submit_attestation(&state, &network, client, &message, &signature).await
             }
             None => SubmitView::refused(SubmitRefusal::Invalid, None),
         }
@@ -1424,13 +1509,23 @@ pub fn router(state: Arc<AppState>) -> Router {
         .fallback(api_not_found)
         .layer(middleware::from_fn_with_state(state.clone(), rate_limit));
 
-    Router::new()
+    let router = Router::new()
         .route("/healthz", get(healthz))
         .route("/readyz", get(readyz))
         .nest("/api/v1", api)
         .fallback(frontend)
-        .layer(middleware::from_fn(common_headers))
-        .with_state(state)
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            common_headers,
+        ));
+    let router = match state.side {
+        Side::Clearnet => router,
+        // The clearnet proxy compresses; tor does not, and onion circuits
+        // are slow. Streams of server-sent events, and what is already
+        // encoded, are left as they are.
+        Side::Onion => router.layer(tower_http::compression::CompressionLayer::new()),
+    };
+    router.with_state(state)
 }
 
 #[cfg(test)]

@@ -48,6 +48,9 @@ async fn main() -> ExitCode {
     };
     let networks: Vec<_> = config.networks.iter().map(|n| n.name.as_str()).collect();
     tracing::info!(addr = %running.addr, ?networks, "listening");
+    if let Some(addr) = running.onion_addr {
+        tracing::info!(%addr, "listening for the onion service");
+    }
     match running.server.await {
         Ok(Ok(())) => ExitCode::SUCCESS,
         Ok(Err(e)) => {

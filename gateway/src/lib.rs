@@ -19,6 +19,7 @@ pub mod nap;
 pub mod nap_submit;
 pub mod node;
 pub mod nodes;
+pub mod onion;
 pub mod page;
 pub mod rpc;
 pub mod status;
@@ -46,20 +47,24 @@ pub enum StartError {
     },
 }
 
-/// A started gateway: its bound address and the task serving it.
+/// A started gateway: its bound addresses and the task serving them.
 pub struct Running {
     pub addr: SocketAddr,
+    /// The onion listener's address, when `[onion]` is configured.
+    pub onion_addr: Option<SocketAddr>,
     pub state: Arc<http::AppState>,
+    /// The onion listener's state: its own buckets and ceilings.
+    pub onion_state: Option<Arc<http::AppState>>,
     pub server: tokio::task::JoinHandle<std::io::Result<()>>,
 }
 
 /// Bind, start one poller per network and the bucket sweeper, and serve.
 pub async fn start(config: &Config) -> Result<Running, StartError> {
     let frontend = match &config.static_dir {
-        Some(dir) => Some(http::Frontend {
+        Some(dir) => Some(Arc::new(http::Frontend {
             dir: dir.clone(),
             pages: page::Pages::load(dir)?,
-        }),
+        })),
         None => None,
     };
     let mut networks = Vec::new();
@@ -110,11 +115,7 @@ pub async fn start(config: &Config) -> Result<Running, StartError> {
             checks.push((net.name.clone(), check));
         }
         if let Some(client) = node::NapSubmitClient::new(net)? {
-            submits.push(http::NapSubmit::new(
-                net.name.clone(),
-                client,
-                &config.limits,
-            ));
+            submits.push((net.name.clone(), client));
         }
         let client = node::NodeClient::new(net)?;
         let cache = Arc::new(status::StatusCache::with_crawl_every(
@@ -144,115 +145,205 @@ pub async fn start(config: &Config) -> Result<Running, StartError> {
         }
         networks.push(cache);
     }
-    let idle = Duration::from_secs(config.limits.idle_secs);
-    let mcp = match (&config.mcp, spent) {
-        (Some(mcp), Some(spent)) => {
-            let key = mcp::Key::load(&mcp.key_file).map_err(StartError::Mcp)?;
-            // The token table is the RPC endpoint's too: it is kept when
-            // either endpoint is served.
-            let rpc_served = config.rpc.as_ref().is_some_and(|r| !r.endpoints.is_empty());
-            let endpoint = if mcp.endpoints.is_empty() && !rpc_served {
-                None
-            } else {
-                let mut nodes = Vec::new();
-                for e in &mcp.endpoints {
-                    let node = Arc::new(
-                        mcp::endpoint::NodeMcp::new(e)
-                            .map_err(|err| StartError::Mcp(format!("endpoint: {err}")))?,
-                    );
-                    tokio::spawn(node.clone().run());
-                    nodes.push(node);
-                }
-                let endpoint = Arc::new(mcp::endpoint::Endpoint::new(
-                    nodes,
-                    mcp::endpoint::Settings::new(mcp, config.rpc.as_ref(), &config.limits),
-                ));
-                tokio::spawn(endpoint.clone().run_sweeper(windows.clone()));
-                Some(endpoint)
-            };
-            Some(mcp::McpState::new(
-                mcp::Mint::new(key, mcp.work()),
-                windows,
-                spent,
-                &config.limits,
-                mcp.verifiers,
-                endpoint,
-            ))
-        }
-        _ => None,
+    let key = match &config.mcp {
+        Some(mcp) => Some(mcp::Key::load(&mcp.key_file).map_err(StartError::Mcp)?),
+        None => None,
     };
-    let state = Arc::new(http::AppState {
+    let mut mcp_nodes = Vec::new();
+    if let Some(mcp) = &config.mcp {
+        for e in &mcp.endpoints {
+            let node = Arc::new(
+                mcp::endpoint::NodeMcp::new(e)
+                    .map_err(|err| StartError::Mcp(format!("endpoint: {err}")))?,
+            );
+            tokio::spawn(node.clone().run());
+            mcp_nodes.push(node);
+        }
+    }
+    // What both listeners share: the caches, the node clients and the
+    // mint's key and spent nonces. What each has of its own: every bucket
+    // and ceiling, so neither side can spend the other's.
+    let shared = Shared {
+        config,
         networks,
         histories,
         naps,
-        limiter: limit::RateLimiter::new(config.limits.page, idle, config.limits.max_clients),
-        limits: config.limits,
-        downloads: limit::RateLimiter::new(
-            config.limits.download,
-            config.limits.download_idle(),
-            config.limits.max_clients,
-        ),
-        // One bucket for everyone: never idle long enough to be dropped,
-        // since it is never swept.
-        downloads_global: limit::RateLimiter::new(config.limits.download_global, idle, 1),
-        trusted_proxies: config.trusted_proxies.clone(),
         checks,
-        check_limiter: limit::RateLimiter::new(
-            config.limits.check,
-            config.limits.check_idle(),
-            config.limits.max_clients,
-        ),
         submits,
-        submit_limiter: limit::RateLimiter::new(
-            config.limits.nap_submit,
-            config.limits.nap_submit_idle(),
-            config.limits.max_clients,
-        ),
-        site: config.site.clone(),
         frontend,
-        mcp,
-        rpc: rpc::RpcState::new(config).map_err(StartError::Rpc)?,
-    });
-    let sweeper = state.clone();
-    tokio::spawn(async move {
-        let mut ticker = tokio::time::interval(Duration::from_secs(60));
-        loop {
-            ticker.tick().await;
-            let now = std::time::Instant::now();
-            sweeper.limiter.sweep_at(now);
-            sweeper.downloads.sweep_at(now);
-            sweeper.check_limiter.sweep_at(now);
-            sweeper.submit_limiter.sweep_at(now);
-            if let Some(mcp) = &sweeper.mcp {
-                mcp.sweep_at(now);
+        key,
+        windows,
+        spent,
+        mcp_nodes,
+    };
+    let state = Arc::new(shared.state(http::Side::Clearnet)?);
+    let onion_state = match &config.onion {
+        Some(_) => Some(Arc::new(shared.state(http::Side::Onion)?)),
+        None => None,
+    };
+    for s in std::iter::once(&state).chain(onion_state.as_ref()) {
+        let sweeper = s.clone();
+        tokio::spawn(async move {
+            let mut ticker = tokio::time::interval(Duration::from_secs(60));
+            loop {
+                ticker.tick().await;
+                sweeper.sweep_at(std::time::Instant::now());
             }
-        }
-    });
+        });
+    }
 
-    let listener = tokio::net::TcpListener::bind(config.listen)
-        .await
-        .map_err(|source| StartError::Listen {
-            addr: config.listen,
-            source,
-        })?;
-    let addr = listener.local_addr().map_err(|source| StartError::Listen {
-        addr: config.listen,
-        source,
-    })?;
+    let bind = |addr: SocketAddr| async move {
+        let listener = tokio::net::TcpListener::bind(addr)
+            .await
+            .map_err(|source| StartError::Listen { addr, source })?;
+        let local = listener
+            .local_addr()
+            .map_err(|source| StartError::Listen { addr, source })?;
+        Ok::<_, StartError>((listener, local))
+    };
+    let (listener, addr) = bind(config.listen).await?;
+    let onion = match (&config.onion, &onion_state) {
+        (Some(onion), Some(onion_state)) => {
+            let (listener, local) = bind(onion.listen).await?;
+            let listener =
+                onion::OnionListener::new(listener).map_err(|source| StartError::Listen {
+                    addr: onion.listen,
+                    source,
+                })?;
+            Some((listener, local, onion_state.clone()))
+        }
+        _ => None,
+    };
+    let onion_addr = onion.as_ref().map(|(_, local, _)| *local);
     let app = http::router(state.clone());
     let server = tokio::spawn(async move {
-        axum::serve(
+        let clearnet = axum::serve(
             listener,
             app.into_make_service_with_connect_info::<SocketAddr>(),
         )
-        .with_graceful_shutdown(shutdown_signal())
-        .await
+        .with_graceful_shutdown(shutdown_signal());
+        let Some((listener, _, onion_state)) = onion else {
+            return clearnet.await;
+        };
+        let onion_app =
+            http::router(onion_state).layer(axum::middleware::from_fn(onion::circuit_as_peer));
+        let onion = axum::serve(
+            listener,
+            onion_app.into_make_service_with_connect_info::<onion::CircuitAddr>(),
+        )
+        .with_graceful_shutdown(shutdown_signal());
+        let (a, b) = tokio::join!(clearnet, onion);
+        a.and(b)
     });
     Ok(Running {
         addr,
+        onion_addr,
         state,
+        onion_state,
         server,
     })
+}
+
+/// What the clearnet and onion listeners' states are built from.
+struct Shared<'a> {
+    config: &'a Config,
+    networks: Vec<Arc<status::StatusCache>>,
+    histories: Vec<Arc<history::History>>,
+    naps: Vec<Arc<nap::NapCache>>,
+    checks: Vec<(String, node::CheckClient)>,
+    submits: Vec<(String, node::NapSubmitClient)>,
+    frontend: Option<Arc<http::Frontend>>,
+    key: Option<mcp::Key>,
+    windows: Vec<Arc<mcp::ChainWindow>>,
+    spent: Option<Arc<mcp::Spent>>,
+    mcp_nodes: Vec<Arc<mcp::endpoint::NodeMcp>>,
+}
+
+impl Shared<'_> {
+    /// One listener's state: the shared parts, and buckets and ceilings of
+    /// its own, at the configured sizes.
+    fn state(&self, side: http::Side) -> Result<http::AppState, StartError> {
+        let config = self.config;
+        let limits = &config.limits;
+        let idle = Duration::from_secs(limits.idle_secs);
+        let mcp = match (&config.mcp, &self.key, &self.spent) {
+            (Some(mcp), Some(key), Some(spent)) => {
+                // The token table is the RPC endpoint's too: it is kept when
+                // either endpoint is served.
+                let rpc_served = config.rpc.as_ref().is_some_and(|r| !r.endpoints.is_empty());
+                let endpoint = (!self.mcp_nodes.is_empty() || rpc_served).then(|| {
+                    let endpoint = Arc::new(mcp::endpoint::Endpoint::new(
+                        self.mcp_nodes.clone(),
+                        mcp::endpoint::Settings::new(mcp, config.rpc.as_ref(), limits),
+                    ));
+                    tokio::spawn(endpoint.clone().run_sweeper(self.windows.clone()));
+                    endpoint
+                });
+                Some(mcp::McpState::new(
+                    mcp::Mint::new(key.clone(), mcp.work()),
+                    self.windows.clone(),
+                    spent.clone(),
+                    limits,
+                    mcp.verifiers,
+                    endpoint,
+                ))
+            }
+            _ => None,
+        };
+        // NAP submissions over the onion wait for the proof-of-work stamp
+        // a circuit's bucket needs beside it (plan D22): until then the
+        // onion side offers none.
+        let submits = match side {
+            http::Side::Clearnet => self
+                .submits
+                .iter()
+                .map(|(name, client)| http::NapSubmit::new(name.clone(), client.clone(), limits))
+                .collect(),
+            http::Side::Onion => Vec::new(),
+        };
+        let (trusted_proxies, onion_location) = match side {
+            http::Side::Clearnet => (
+                config.trusted_proxies.clone(),
+                config.onion.as_ref().and_then(|o| o.address.clone()),
+            ),
+            // No peer of the onion listener is believed about anyone else.
+            http::Side::Onion => (Vec::new(), None),
+        };
+        Ok(http::AppState {
+            side,
+            networks: self.networks.clone(),
+            histories: self.histories.clone(),
+            naps: self.naps.clone(),
+            limiter: limit::RateLimiter::new(limits.page, idle, limits.max_clients),
+            limits: *limits,
+            downloads: limit::RateLimiter::new(
+                limits.download,
+                limits.download_idle(),
+                limits.max_clients,
+            ),
+            // One bucket for everyone: never idle long enough to be
+            // dropped, since it is never swept.
+            downloads_global: limit::RateLimiter::new(limits.download_global, idle, 1),
+            trusted_proxies,
+            onion_location,
+            checks: self.checks.clone(),
+            check_limiter: limit::RateLimiter::new(
+                limits.check,
+                limits.check_idle(),
+                limits.max_clients,
+            ),
+            submits,
+            submit_limiter: limit::RateLimiter::new(
+                limits.nap_submit,
+                limits.nap_submit_idle(),
+                limits.max_clients,
+            ),
+            site: config.site.clone(),
+            frontend: self.frontend.clone(),
+            mcp,
+            rpc: rpc::RpcState::new(config).map_err(StartError::Rpc)?,
+        })
+    }
 }
 
 /// Resolves on SIGINT or SIGTERM, so a service manager's stop lets
