@@ -245,17 +245,38 @@ const FILE_ENDINGS: [&str; 12] = [
     ".tmp",
 ];
 
-/// Whether text looks like it names a file or a URL: a backslash, any `/`
-/// outside a fee rate's unit (`sat/vB`, `BTC/kvB`), or a word that ends as
-/// a file's name does.
+/// The endings of a host's name that is nobody's business.
+const HOST_ENDINGS: [&str; 6] = [
+    ".onion",
+    ".i2p",
+    ".local",
+    ".internal",
+    ".lan",
+    ".localdomain",
+];
+
+/// Whether text looks like it names a file, a URL or a host: a backslash,
+/// any `/` outside a fee rate's unit (`sat/vB`, `BTC/kvB`), a word that
+/// ends as a file's name or a private host's does, `localhost`, or an IP
+/// address (four numbers with dots, or a word with two colons or more).
 fn names_a_file(text: &str) -> bool {
-    if text.contains('\\') {
+    if text.contains('\\')
+        || text
+            .split_whitespace()
+            .any(|word| word.matches(':').count() >= 2)
+    {
         return true;
     }
+    let host = |word: &str| {
+        let lower = word.to_ascii_lowercase();
+        lower == "localhost"
+            || HOST_ENDINGS.iter().any(|end| lower.ends_with(end))
+            || word.parse::<std::net::Ipv4Addr>().is_ok()
+    };
     text.split(|c: char| !(c.is_alphanumeric() || matches!(c, '/' | '.' | '_' | '-' | '~')))
         .map(|word| word.trim_end_matches('.'))
         .any(|word| {
-            (word.contains('/') && !UNITS.contains(&word)) || {
+            host(word) || (word.contains('/') && !UNITS.contains(&word)) || {
                 let lower = word.to_ascii_lowercase();
                 FILE_ENDINGS.iter().any(|end| lower.ends_with(end))
             }
@@ -1726,6 +1747,11 @@ mod tests {
             (-8, "bad entry [settings.json]"),
             (-8, "bad entry {blk00012.dat}|<peers.dat>"),
             (-8, "wrote=debug.log: retry"),
+            (-8, "cannot connect to 10.0.0.1:8333"),
+            (-8, "cannot connect to [fd00::1]:8333"),
+            (-8, "peer abcdefghij.onion refused"),
+            (-8, "resolve node.internal failed"),
+            (-8, "no answer from localhost"),
             (-8, "two\nlines"),
         ] {
             let out = safe_message(code, message);

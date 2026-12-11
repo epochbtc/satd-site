@@ -251,7 +251,10 @@ async fn start(
     edit(&mut c);
     // A test with a small budget: a batch no larger than it.
     let rpc = c.rpc.as_mut().unwrap();
-    rpc.max_batch = rpc.max_batch.min(c.limits.rpc_calls.burst as usize);
+    rpc.max_batch = rpc
+        .max_batch
+        .min(c.limits.rpc_calls.burst as usize)
+        .min(c.limits.rpc_global.burst as usize);
     c.validate().unwrap();
     satd_site::start(&c).await.unwrap()
 }

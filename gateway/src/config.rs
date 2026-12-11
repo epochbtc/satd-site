@@ -995,6 +995,13 @@ impl Config {
                         .into(),
                 );
             }
+            if rpc.max_batch > self.limits.rpc_global.burst as usize {
+                return invalid(
+                    "rpc.max_batch must be at most limits.rpc_global.burst, or a full batch could \
+                     never be sent"
+                        .into(),
+                );
+            }
         }
         if self.limits.max_clients == 0 {
             return invalid("limits.max_clients must be at least 1".into());
@@ -1369,6 +1376,12 @@ mod tests {
                 "data_dir = \"/d\"\n[limits]\nrpc_calls = {{ per_minute = 60, burst = 5 }}\n[mcp]\nkey_file = \"~/mcp.key\"\n[rpc]\nmax_batch = 6\n{token}"
             ),
             "rpc_calls.burst",
+        );
+        refused(
+            format!(
+                "data_dir = \"/d\"\n[limits]\nrpc_global = {{ per_minute = 60, burst = 5 }}\n[mcp]\nkey_file = \"~/mcp.key\"\n[rpc]\nmax_batch = 6\n{token}"
+            ),
+            "rpc_global.burst",
         );
         refused(format!("{mint}[rpc]\nin_flight = 0\n{token}"), "in_flight");
         refused(
