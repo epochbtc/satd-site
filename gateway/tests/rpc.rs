@@ -845,6 +845,39 @@ async fn everyones_bucket_refuses_every_token_and_costs_the_token_nothing() {
     );
 }
 
+/// A token the full table has no room for is refused at the cost of its
+/// client's page bucket, like the other refusals no token pays for.
+#[tokio::test]
+async fn a_full_table_refuses_a_new_token_at_its_clients_cost() {
+    let (_node, addr) = stand_in().await;
+    let dir = tempfile::tempdir().unwrap();
+    let gw = start(addr, dir.path(), |c| {
+        c.limits.max_clients = 1;
+        c.limits.page = Bucket::per_minute(300, 300);
+    })
+    .await;
+    let a = token(gw.addr, "regtest").await;
+    let b = token(gw.addr, "regtest").await;
+    let r = call(gw.addr, "regtest", &a, "getblockcount", json!([])).await;
+    assert_eq!(r.status, 200, "{}", r.text);
+    let r = call(gw.addr, "regtest", &b, "getblockcount", json!([])).await;
+    assert_eq!((r.status, r.reason().as_str()), (503, "busy"), "{}", r.text);
+    // Each refusal is taken from the client's page bucket, until it is empty.
+    let mut refused = 1;
+    let limited = loop {
+        let r = call(gw.addr, "regtest", &b, "getblockcount", json!([])).await;
+        if r.status != 503 {
+            break r;
+        }
+        refused += 1;
+        assert!(refused <= 300, "refusals of a full table cost nothing");
+    };
+    assert_eq!(limited.status, 429, "{}", limited.text);
+    // The token with a place is served all the same.
+    let r = call(gw.addr, "regtest", &a, "getblockcount", json!([])).await;
+    assert_eq!(r.status, 200, "{}", r.text);
+}
+
 /// `null` is an answer (`gettxout` of a spent coin): passed on as one and
 /// charged like any other, not taken for a node that did not answer.
 #[tokio::test]

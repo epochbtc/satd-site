@@ -240,9 +240,19 @@ const UNITS: [&str; 6] = [
 ];
 
 /// The endings of a file's name, as a node's errors could quote one.
-const FILE_ENDINGS: [&str; 12] = [
+const FILE_ENDINGS: [&str; 20] = [
     ".dat", ".json", ".conf", ".toml", ".log", ".lock", ".cookie", ".sst", ".ldb", ".db", ".pid",
-    ".tmp",
+    ".tmp", ".key", ".pem", ".crt", ".bak", ".old", ".sqlite", ".sqlite3", ".wal",
+];
+
+/// A database's own files, named whole or by their start.
+const FILE_NAMES: [&str; 6] = [
+    "manifest-",
+    "options-",
+    "lock",
+    "current",
+    "identity",
+    "log",
 ];
 
 /// The endings of a host's name that is nobody's business.
@@ -279,6 +289,16 @@ fn names_a_file(text: &str) -> bool {
             host(word) || (word.contains('/') && !UNITS.contains(&word)) || {
                 let lower = word.to_ascii_lowercase();
                 FILE_ENDINGS.iter().any(|end| lower.ends_with(end))
+                    // Written in capitals, as the database writes them.
+                    || (word.len() > 2
+                        && !word.chars().any(|c| c.is_ascii_lowercase())
+                        && FILE_NAMES.iter().any(|name| {
+                            if name.ends_with('-') {
+                                lower.starts_with(name)
+                            } else {
+                                lower == *name
+                            }
+                        }))
             }
         })
 }
@@ -1235,14 +1255,16 @@ pub async fn serve(
         Ok(hold) => hold,
         Err(RpcDenied::Dropped { before: true }) => return cheap_refusal(dropped()),
         Err(RpcDenied::Dropped { before: false }) => return dropped().respond(),
+        // No bucket of the token's pays for this one either.
         Err(RpcDenied::TableFull) => {
-            return Refusal::new(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "busy",
-                "The site is tracking as many tokens as it can: try again later.",
-            )
-            .retry(Duration::from_secs(60))
-            .respond();
+            return cheap_refusal(
+                Refusal::new(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "busy",
+                    "The site is tracking as many tokens as it can: try again later.",
+                )
+                .retry(Duration::from_secs(60)),
+            );
         }
         Err(RpcDenied::Limited { wait, broadcast }) => {
             let message = if broadcast {
@@ -1748,6 +1770,10 @@ mod tests {
             (-8, "bad entry {blk00012.dat}|<peers.dat>"),
             (-8, "wrote=debug.log: retry"),
             (-8, "cannot connect to 10.0.0.1:8333"),
+            (-8, "corruption in MANIFEST-000012"),
+            (-8, "cannot take LOCK"),
+            (-8, "bad tls.key or cert.pem"),
+            (-8, "store chain.sqlite3 busy"),
             (-8, "cannot connect to [fd00::1]:8333"),
             (-8, "peer abcdefghij.onion refused"),
             (-8, "resolve node.internal failed"),
