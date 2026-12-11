@@ -147,7 +147,13 @@ async fn accept_loop(listener: TcpListener, tx: mpsc::Sender<(TcpStream, Circuit
         let Ok(permit) = pending.clone().acquire_owned().await else {
             return;
         };
-        let mut stream = match listener.accept().await {
+        // The listener goes when the server does, not at the next
+        // connection after it.
+        let accepted = tokio::select! {
+            accepted = listener.accept() => accepted,
+            () = tx.closed() => return,
+        };
+        let mut stream = match accepted {
             Ok((stream, _)) => stream,
             Err(e) => {
                 // As axum's own accept loop: a full descriptor table clears
@@ -166,9 +172,6 @@ async fn accept_loop(listener: TcpListener, tx: mpsc::Sender<(TcpStream, Circuit
                 let _ = conn_tx.send((stream, CircuitAddr(addr))).await;
             }
         });
-        if tx.is_closed() {
-            return;
-        }
     }
 }
 
@@ -252,6 +255,20 @@ mod tests {
             );
         }
         assert_eq!(parse_v1(b"PROXY UNKNOWN\r\n"), Err(ProxyError::Unknown));
+    }
+
+    #[tokio::test]
+    async fn the_port_is_let_go_when_the_listener_is_dropped() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        drop(OnionListener::new(listener).unwrap());
+        for _ in 0..100 {
+            if TcpListener::bind(addr).await.is_ok() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("{addr} still bound after the listener was dropped");
     }
 
     #[tokio::test]
