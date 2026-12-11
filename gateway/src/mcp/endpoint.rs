@@ -41,6 +41,13 @@
 //! refused, and it must be minted again. The table is in memory: a restart
 //! forgets it.
 //!
+//! **The token table is the RPC endpoint's too** ([`crate::rpc`]). One
+//! token opens both endpoints, so both charge the one entry here: the RPC
+//! endpoint its own buckets (`[limits] rpc_calls`, `rpc_broadcast`) and its
+//! own count of requests at the node, never the MCP ones. The strikes and
+//! the drop are shared: a token dropped for either endpoint is refused by
+//! both.
+//!
 //! Nothing here logs a token, a session ID, a message or a client address.
 
 use std::collections::HashMap;
@@ -63,7 +70,7 @@ use axum::response::{IntoResponse, Response};
 use futures_core::Stream;
 use serde_json::{Value, json};
 
-use crate::config::{Bucket, Limits, McpConfig, McpEndpointConfig};
+use crate::config::{Bucket, Limits, McpConfig, McpEndpointConfig, RpcConfig};
 use crate::http::AppState;
 use crate::limit::ClientKey;
 
@@ -96,13 +103,13 @@ const TOOLS_MAX_BYTES: usize = 1024 * 1024;
 
 /// A token bucket's state: `burst` at most, refilled at `rate` a second.
 #[derive(Debug, Clone, Copy)]
-struct Tb {
+pub(crate) struct Tb {
     tokens: f64,
     updated: Instant,
 }
 
 #[derive(Debug, Clone, Copy)]
-struct Rate {
+pub(crate) struct Rate {
     burst: f64,
     per_sec: f64,
 }
@@ -117,7 +124,7 @@ impl From<Bucket> for Rate {
 }
 
 impl Tb {
-    fn full(rate: Rate, now: Instant) -> Self {
+    pub(crate) fn full(rate: Rate, now: Instant) -> Self {
         Tb {
             tokens: rate.burst,
             updated: now,
@@ -125,7 +132,7 @@ impl Tb {
     }
 
     /// Take `n`, or say how long until there are `n`.
-    fn take(&mut self, rate: Rate, n: f64, now: Instant) -> Result<(), Duration> {
+    pub(crate) fn take(&mut self, rate: Rate, n: f64, now: Instant) -> Result<(), Duration> {
         let elapsed = now.saturating_duration_since(self.updated).as_secs_f64();
         self.tokens = (self.tokens + elapsed * rate.per_sec).min(rate.burst);
         self.updated = now;
@@ -141,7 +148,7 @@ impl Tb {
         }
     }
 
-    fn give(&mut self, rate: Rate, n: f64) {
+    pub(crate) fn give(&mut self, rate: Rate, n: f64) {
         self.tokens = (self.tokens + n).min(rate.burst);
     }
 }
@@ -160,11 +167,19 @@ pub struct Settings {
     pub in_flight: u32,
     pub max_streams: usize,
     pub max_tokens: usize,
+    /// The RPC endpoint's buckets per token, and its requests one token
+    /// may have at the node at once.
+    rpc_calls: Rate,
+    rpc_broadcast: Rate,
+    pub rpc_in_flight: u32,
 }
 
 impl Settings {
-    pub fn new(mcp: &McpConfig, limits: &Limits) -> Self {
+    pub fn new(mcp: &McpConfig, rpc: Option<&RpcConfig>, limits: &Limits) -> Self {
         Settings {
+            rpc_calls: limits.rpc_calls.into(),
+            rpc_broadcast: limits.rpc_broadcast.into(),
+            rpc_in_flight: rpc.map_or(1, |r| r.in_flight),
             calls: limits.mcp_calls.into(),
             requests: limits.mcp_requests.into(),
             global: limits.mcp_global.into(),
@@ -204,11 +219,34 @@ struct Entry {
     calls: Tb,
     requests: Tb,
     strikes: Tb,
+    /// The RPC endpoint's calls, its broadcasts, and its requests at the
+    /// node now.
+    rpc: Tb,
+    rpc_broadcast: Tb,
+    rpc_in_flight: u32,
     session: Option<Slot>,
     in_flight: u32,
     last_seen: Instant,
     /// The last `initialize`'s ticket.
     tickets: u64,
+}
+
+impl Entry {
+    fn new(s: &Settings, network: &str, now: Instant) -> Self {
+        Entry {
+            network: network.to_owned(),
+            calls: Tb::full(s.calls, now),
+            requests: Tb::full(s.requests, now),
+            strikes: Tb::full(s.strikes, now),
+            rpc: Tb::full(s.rpc_calls, now),
+            rpc_broadcast: Tb::full(s.rpc_broadcast, now),
+            rpc_in_flight: 0,
+            session: None,
+            in_flight: 0,
+            last_seen: now,
+            tickets: 0,
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -585,6 +623,35 @@ impl Drop for Hold {
     }
 }
 
+/// Why the token table refuses a request to the RPC endpoint.
+#[derive(Debug)]
+pub(crate) enum RpcDenied {
+    /// The token is dropped: `before` this request, or by it.
+    Dropped { before: bool },
+    /// The table tracks as many tokens as it may.
+    TableFull,
+    /// Over the token's RPC calls, or (`broadcast`) its broadcasts.
+    Limited { wait: Duration, broadcast: bool },
+    /// The token has as many RPC requests at the node as it may.
+    InFlight,
+}
+
+/// One of a token's RPC requests at the node: given back when dropped.
+pub(crate) struct RpcHold {
+    endpoint: Arc<Endpoint>,
+    token: [u8; 16],
+}
+
+impl Drop for RpcHold {
+    fn drop(&mut self) {
+        let now = Instant::now();
+        if let Some(entry) = self.endpoint.lock().tokens.get_mut(&self.token) {
+            entry.rpc_in_flight = entry.rpc_in_flight.saturating_sub(1);
+            entry.last_seen = now;
+        }
+    }
+}
+
 /// The node's answer, passed on as it comes, up to `left` bytes (`None`:
 /// no cap). The hold goes with it.
 struct Metered {
@@ -775,6 +842,7 @@ impl Endpoint {
             // at the node, and forgets the entry after.
             table.tokens.retain(|_, e| {
                 e.in_flight > 0
+                    || e.rpc_in_flight > 0
                     || e.session.is_some()
                     || now.duration_since(e.last_seen) < ENTRY_IDLE
             });
@@ -787,16 +855,10 @@ impl Endpoint {
                 .retry(Duration::from_secs(60)));
             }
         }
-        let entry = table.tokens.entry(info.id).or_insert_with(|| Entry {
-            network: info.network.clone(),
-            calls: Tb::full(s.calls, now),
-            requests: Tb::full(s.requests, now),
-            strikes: Tb::full(s.strikes, now),
-            session: None,
-            in_flight: 0,
-            last_seen: now,
-            tickets: 0,
-        });
+        let entry = table
+            .tokens
+            .entry(info.id)
+            .or_insert_with(|| Entry::new(s, &info.network, now));
         entry.last_seen = now;
 
         // The token's own buckets: a tool call costs one of its calls, any
@@ -1027,6 +1089,92 @@ impl Endpoint {
         }
     }
 
+    /// Charge a request to the RPC endpoint to its token's entry, or refuse
+    /// it: `calls` of the token's RPC calls (a request is at least one) and
+    /// `broadcasts` of its broadcasts. On success the request holds one of
+    /// the token's RPC requests at the node until the hold is dropped. A
+    /// request over a bucket spends nothing and is a strike, as on the MCP
+    /// endpoint, and the strikes are the same ones.
+    pub(crate) fn admit_rpc(
+        self: &Arc<Self>,
+        info: &TokenInfo,
+        calls: u32,
+        broadcasts: u32,
+        now: Instant,
+    ) -> Result<RpcHold, RpcDenied> {
+        let s = &self.settings;
+        let mut table = self.lock();
+        if table.dropped.contains_key(&info.id) {
+            return Err(RpcDenied::Dropped { before: true });
+        }
+        if !table.tokens.contains_key(&info.id) && table.tokens.len() >= s.max_tokens {
+            table.tokens.retain(|_, e| {
+                e.in_flight > 0
+                    || e.rpc_in_flight > 0
+                    || e.session.is_some()
+                    || now.duration_since(e.last_seen) < ENTRY_IDLE
+            });
+            if table.tokens.len() >= s.max_tokens {
+                return Err(RpcDenied::TableFull);
+            }
+        }
+        let entry = table
+            .tokens
+            .entry(info.id)
+            .or_insert_with(|| Entry::new(s, &info.network, now));
+        entry.last_seen = now;
+
+        let calls = f64::from(calls.max(1));
+        let broadcasts = f64::from(broadcasts);
+        let mut limited = entry
+            .rpc
+            .take(s.rpc_calls, calls, now)
+            .err()
+            .map(|wait| (wait, false));
+        if limited.is_none()
+            && broadcasts > 0.0
+            && let Err(wait) = entry.rpc_broadcast.take(s.rpc_broadcast, broadcasts, now)
+        {
+            entry.rpc.give(s.rpc_calls, calls);
+            limited = Some((wait, true));
+        }
+        if let Some((wait, broadcast)) = limited {
+            if entry.strikes.take(s.strikes, 1.0, now).is_err() {
+                // Its MCP session goes with it, at the node too.
+                if let Some(Slot::Open { id, .. }) = entry.session.take() {
+                    self.end_later(&info.network, id);
+                }
+                table.tokens.remove(&info.id);
+                table
+                    .dropped
+                    .insert(info.id, (info.network.clone(), info.expiry_height));
+                return Err(RpcDenied::Dropped { before: false });
+            }
+            return Err(RpcDenied::Limited { wait, broadcast });
+        }
+        // Charged all the same, as on the MCP endpoint: the token's doing.
+        if entry.rpc_in_flight >= s.rpc_in_flight {
+            return Err(RpcDenied::InFlight);
+        }
+        entry.rpc_in_flight += 1;
+        Ok(RpcHold {
+            endpoint: self.clone(),
+            token: info.id,
+        })
+    }
+
+    /// Give back what the RPC endpoint charged a token for calls the site
+    /// did not answer: its doing, not the token's.
+    pub(crate) fn refund_rpc(&self, token: &[u8; 16], calls: u32, broadcasts: u32) {
+        let s = &self.settings;
+        if let Some(entry) = self.lock().tokens.get_mut(token) {
+            entry.rpc.give(s.rpc_calls, f64::from(calls));
+            entry
+                .rpc_broadcast
+                .give(s.rpc_broadcast, f64::from(broadcasts));
+        }
+    }
+
     /// End a session at the node, in the background.
     fn end_later(&self, network: &str, id: String) {
         if let Some(node) = self.node(network).cloned() {
@@ -1111,7 +1259,10 @@ impl Endpoint {
             }
         }
         table.tokens.retain(|_, e| {
-            e.in_flight > 0 || e.session.is_some() || now.duration_since(e.last_seen) < ENTRY_IDLE
+            e.in_flight > 0
+                || e.rpc_in_flight > 0
+                || e.session.is_some()
+                || now.duration_since(e.last_seen) < ENTRY_IDLE
         });
         table
             .dropped
@@ -1190,7 +1341,7 @@ fn forwarded_answer_header(name: &HeaderName) -> bool {
     n == "content-type" || n == "cache-control" || n == "allow" || n.starts_with("mcp-")
 }
 
-fn bearer(headers: &HeaderMap) -> Option<&str> {
+pub(crate) fn bearer(headers: &HeaderMap) -> Option<&str> {
     let value = headers.get(AUTHORIZATION)?.to_str().ok()?.trim();
     let (scheme, token) = value.split_once(' ')?;
     scheme

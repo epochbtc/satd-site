@@ -141,6 +141,7 @@ fn config(node: SocketAddr, dir: &std::path::Path) -> Config {
             verifiers: 2,
             ..McpConfig::new(Default::default())
         }),
+        rpc: None,
         limits: Limits {
             page: Bucket::per_minute(6000, 1000),
             mcp_challenge: Bucket::per_minute(6000, 1000),

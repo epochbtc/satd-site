@@ -1,7 +1,8 @@
 <script>
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
-	import { site } from '#lib/site.svelte.js';
+	import { slot } from '#lib/slot.js';
+	import { site, askRpc } from '#lib/site.svelte.js';
 	import { count, networkName, rate } from '#lib/format.js';
 	import { defaultWorkers, estimate, mint, WORKERS_MAX } from '#lib/mcp.js';
 	import {
@@ -17,6 +18,7 @@
 		mcpJson,
 		solverPipe
 	} from '#lib/mcp-page.js';
+	import { curlCall, rpcPath, yesNo } from '#lib/rpc-page.js';
 	import Endpoint from '#lib/Endpoint.svelte';
 
 	const net = $derived(page.params.net ?? 'main');
@@ -46,6 +48,11 @@
 	});
 	const url = $derived(origin + path);
 	const offered = $derived(live?.offered !== false);
+	// The JSON-RPC endpoint takes the same token: where the site serves it,
+	// the mint is here whether or not the MCP endpoint is.
+	const rpc = $derived(site.rpc[net]);
+	$effect(() => askRpc(net));
+	const mintable = $derived(offered || rpc?.offered === true);
 
 	const calls = $derived(site.limits?.mcp_calls);
 	const callsText = $derived(calls ? rate(calls) : '30 a minute');
@@ -139,7 +146,7 @@
 			</dl>
 		</div>
 
-		<aside class="card get" id="get" aria-labelledby="get-h" hidden={!offered}>
+		<aside class="card get" id="get" aria-labelledby="get-h" hidden={!mintable}>
 			<h2 id="get-h">Get a token</h2>
 			{#if mounted}
 				<div class="mint">
@@ -204,6 +211,25 @@
 				</p>
 			</section>
 		{/if}
+
+		<section
+			class="card rpc"
+			id="rpc"
+			aria-labelledby="rpc-h"
+			data-rpc={slot('rpc_offered', yesNo(rpc, 'offered'))}
+		>
+			<h2 id="rpc-h">The same token opens JSON-RPC <em>for your own code</em></h2>
+			<Endpoint
+				label="curl"
+				text={curlCall(origin + rpcPath(net), 'getblockcount', [], token || undefined)}
+				wrap={!!token}
+			/>
+			<p class="note">
+				One token, two budgets: calls here do not spend its MCP tool calls.
+				<a href="{net === 'main' ? '' : `/${net}`}/api#rpc">Methods and limits</a>.
+			</p>
+			<noscript><p class="note">SITE stands for this site’s address.</p></noscript>
+		</section>
 
 		<section class="card" aria-labelledby="connect">
 			<h2 id="connect">
@@ -306,7 +332,7 @@
 			</section>
 		</div>
 
-		<section class="card" id="cli" aria-labelledby="cli-h" hidden={!offered}>
+		<section class="card" id="cli" aria-labelledby="cli-h" hidden={!mintable}>
 			<h2 id="cli-h">Mint on the command line <em>no browser, about twice as fast</em></h2>
 			<Endpoint label="Install the solver, then mint" text={`${SOLVER_INSTALL}\n${solverPipe(origin, net)}`} />
 			<p class="note">
@@ -321,6 +347,10 @@
 <style>
 	.net {
 		text-transform: capitalize;
+	}
+	/* The gateway says whether the network serves JSON-RPC. */
+	.rpc:not([data-rpc='yes']) {
+		display: none;
 	}
 	.hero {
 		display: grid;

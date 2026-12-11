@@ -2,10 +2,11 @@
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
 	import { slot } from '#lib/slot.js';
-	import { site, statusSlots, follow, followCrawl } from '#lib/site.svelte.js';
+	import { site, statusSlots, follow, followCrawl, askRpc } from '#lib/site.svelte.js';
 	import { crawlSlots } from '#lib/crawl.js';
 	import { networkName } from '#lib/format.js';
 	import { claudeCommand, endpointPath } from '#lib/mcp-page.js';
+	import { curlCall, rpcPath, yesNo } from '#lib/rpc-page.js';
 	import Connect from '#lib/Connect.svelte';
 
 	const net = $derived(page.params.net ?? 'main');
@@ -35,9 +36,18 @@
 	// The site's own address, once the page runs: an onion visitor sees the
 	// onion's. Before that, and with script off, the addresses say SITE.
 	let origin = $state('https://SITE');
+	let mounted = $state(false);
 	onMount(() => {
 		origin = location.origin;
+		mounted = true;
 	});
+
+	// Whether this site serves the JSON-RPC endpoint for the network: the
+	// gateway says so in the page, and hides the entry where it does not.
+	// Once the page runs the entry is in the list only where it is served.
+	const rpc = $derived(site.rpc[net]);
+	$effect(() => askRpc(net));
+	const showRpc = $derived(mounted ? rpc?.offered === true : true);
 
 	// Whether this site serves the MCP endpoint for the network: asked once
 	// the page runs. Until it says no, the entry is shown.
@@ -54,7 +64,7 @@
 
 	/**
 	 * The ways in that are live. Another (a wallet's server, an onion
-	 * address, JSON-RPC) is another entry here.
+	 * address) is another entry here.
 	 * @type {import('#lib/Connect.svelte').Method[]}
 	 */
 	const methods = $derived([
@@ -75,6 +85,26 @@
 						actions: [{ label: 'Get a token', href: `${prefix}/mcp`, primary: true }]
 					}
 				]),
+		...(showRpc
+			? [
+					{
+						id: 'rpc',
+						tab: 'Your code',
+						hint: 'JSON-RPC',
+						title: 'Call the node from your code',
+						pitch:
+							'Bitcoin’s JSON-RPC, read-only: blocks, transactions, the mempool and fees. The token you get for MCP opens it too.',
+						endpoints: [
+							{ label: 'Endpoint', text: origin + rpcPath(net) },
+							{ label: 'curl', text: curlCall(origin + rpcPath(net)) }
+						],
+						actions: [
+							{ label: 'Get a token', href: `${prefix}/mcp#get-h`, primary: true },
+							{ label: 'Methods and limits', href: `${prefix}/api#rpc` }
+						]
+					}
+				]
+			: []),
 		{
 			id: 'api',
 			tab: 'Site API',
@@ -148,7 +178,12 @@
 		</aside>
 	</section>
 
-	<section class="band" id="connect" aria-labelledby="connect-h">
+	<section
+		class="band"
+		id="connect"
+		aria-labelledby="connect-h"
+		data-rpc={slot('rpc_offered', yesNo(rpc, 'offered'))}
+	>
 		<h2 id="connect-h">Connect to the node</h2>
 		<p class="h2sub">Every address below is copy and paste.</p>
 		<Connect {methods} />
@@ -284,7 +319,8 @@
 	[data-sync='synced'] .if-syncing,
 	[data-sync='syncing'] .if-synced,
 	[data-crawl]:not([data-crawl='counting']) .if-counting,
-	[data-crawl='counting'] .if-not-counting {
+	[data-crawl='counting'] .if-not-counting,
+	[data-rpc='no'] :global(#connect-rpc) {
 		display: none;
 	}
 	[data-fresh='stale'] .tip-line,

@@ -326,6 +326,7 @@ fn config(s: &Stand, dir: &std::path::Path) -> Config {
         trusted_proxies: vec![],
         site: Default::default(),
         mcp: Some(mcp),
+        rpc: None,
         limits: Limits {
             page: wide(),
             mcp_challenge: wide(),
@@ -1502,6 +1503,7 @@ async fn a_real_node_answers_through_the_endpoint() {
         trusted_proxies: vec![],
         site: Default::default(),
         mcp: Some(mcp),
+        rpc: None,
         limits: Limits {
             page: wide(),
             mcp_challenge: wide(),

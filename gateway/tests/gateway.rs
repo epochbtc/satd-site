@@ -354,6 +354,7 @@ fn config(node: SocketAddr) -> Config {
         trusted_proxies: vec![],
         site: Default::default(),
         mcp: None,
+        rpc: None,
         limits: Limits {
             page: Bucket::per_minute(6000, 1000),
             ..Limits::default()

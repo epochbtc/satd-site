@@ -20,6 +20,7 @@ pub mod nap_submit;
 pub mod node;
 pub mod nodes;
 pub mod page;
+pub mod rpc;
 pub mod status;
 
 use std::net::SocketAddr;
@@ -36,6 +37,8 @@ pub enum StartError {
     Page(#[from] page::PageError),
     #[error("mcp: {0}")]
     Mcp(String),
+    #[error("rpc: {0}")]
+    Rpc(String),
     #[error("cannot listen on {addr}: {source}")]
     Listen {
         addr: SocketAddr,
@@ -145,7 +148,10 @@ pub async fn start(config: &Config) -> Result<Running, StartError> {
     let mcp = match (&config.mcp, spent) {
         (Some(mcp), Some(spent)) => {
             let key = mcp::Key::load(&mcp.key_file).map_err(StartError::Mcp)?;
-            let endpoint = if mcp.endpoints.is_empty() {
+            // The token table is the RPC endpoint's too: it is kept when
+            // either endpoint is served.
+            let rpc_served = config.rpc.as_ref().is_some_and(|r| !r.endpoints.is_empty());
+            let endpoint = if mcp.endpoints.is_empty() && !rpc_served {
                 None
             } else {
                 let mut nodes = Vec::new();
@@ -159,7 +165,7 @@ pub async fn start(config: &Config) -> Result<Running, StartError> {
                 }
                 let endpoint = Arc::new(mcp::endpoint::Endpoint::new(
                     nodes,
-                    mcp::endpoint::Settings::new(mcp, &config.limits),
+                    mcp::endpoint::Settings::new(mcp, config.rpc.as_ref(), &config.limits),
                 ));
                 tokio::spawn(endpoint.clone().run_sweeper(windows.clone()));
                 Some(endpoint)
@@ -205,6 +211,7 @@ pub async fn start(config: &Config) -> Result<Running, StartError> {
         site: config.site.clone(),
         frontend,
         mcp,
+        rpc: rpc::RpcState::new(config).map_err(StartError::Rpc)?,
     });
     let sweeper = state.clone();
     tokio::spawn(async move {

@@ -10,6 +10,8 @@ the node's own public surfaces.
 - **Node attestation (NAP)**: what coin holders have signed, weighted by the
   coins behind each statement.
 - **MCP**: a read-only MCP endpoint for agents.
+- **JSON-RPC**: a fixed list of the node's read-only methods, for the same
+  token.
 
 It runs beside a stock satd and talks to it over JSON-RPC and Esplora. The
 gateway holds the node's credentials, calls a fixed allowlist of methods,
@@ -50,6 +52,7 @@ the built pages once, at startup: restart it after every frontend build.
 | `GET /api/v1/{network}/mcp/challenge` | a proof-of-work challenge for an MCP token ([below](#mcp-tokens)) |
 | `POST /api/v1/{network}/mcp/token` | an MCP token, for a challenge and a counter that solves it |
 | `GET /api/v1/{network}/mcp/tools` | whether the network's MCP endpoint is served, its path, and the tools the node offers it |
+| `GET /api/v1/{network}/rpc` | whether the network's JSON-RPC endpoint is served, its path, its methods and its size limits ([below](#the-json-rpc-endpoint)) |
 | `/mcp/`, `/signet/mcp/`, ... (`POST`, `GET`, `DELETE`) | the public MCP endpoint, for a token ([below](#the-mcp-endpoint)) |
 | `GET /api/v1/{network}/nap` | NAP's report as `/nap` draws it: the heaviest 100 keys with their heaviest 5 values (weight, coins, share, coverage), the rest counted, the counts of attestations, and the reachable nodes serving NAP |
 | `GET /api/v1/{network}/nap/keys` | every key kept of the report, heaviest first, with its weights and how many values it has |
@@ -381,6 +384,96 @@ or a request with `Authorization`), and a browser following a link to
 `SATD_SITE_SATD=/path/to/satd` (0.8.0 or later) it also runs it through a
 real regtest node.
 
+### The JSON-RPC endpoint
+
+`POST /rpc` (mainnet) and `/signet/rpc` and so on pass a fixed list of the
+node's JSON-RPC methods on to it, for the token the mint issues: one token
+opens the MCP endpoint and this one. It is off unless `[rpc]` has an
+`[[rpc.endpoint]]` for the network, and it needs `[mcp]` (the mint) and the
+network's `rpc_token_file`.
+
+```sh
+curl -s https://SITE/signet/rpc -H "Authorization: Bearer $TOKEN" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"getblockcount","params":[]}'
+```
+
+- **The list** is `METHODS` in `gateway/src/rpc.rs`, pinned by a test, and
+  nothing else is ever sent to the node:
+
+  | | |
+  |---|---|
+  | Chain and blocks | `getbestblockhash`, `getblockchaininfo`, `getblockcount`, `getblockhash`, `getblockheader`, `getblock` (verbosity 0 or 1), `getblockfilter`, `getblockstats`, `getchaintxstats` (a window of at most 4,320 blocks), `getdifficulty` |
+  | Transactions and coins | `getrawtransaction` (verbosity 0 or 1), `gettxout`, `gettxoutproof` (at most 25 txids, with their block's hash), `verifytxoutproof`, `gettxspendingprevout` (at most 25 outpoints) |
+  | Mempool and fees | `getmempoolinfo`, `getrawmempool`, `getmempoolentry` (one txid), `getmempoolancestors`, `getmempooldescendants` (none of them verbose), `estimatesmartfee` |
+  | Decode and validate | `decoderawtransaction`, `decodescript`, `decodepsbt`, `validateaddress`, `verifymessage`, `testmempoolaccept` (one transaction) |
+  | Broadcast | `sendrawtransaction` (the transaction alone), only with a `broadcast_token_file` |
+
+  Not on it, and never to be: anything that describes the node's machine,
+  its setup or its peers (`getnetworkinfo`, `getpeerinfo`,
+  `getnodeaddresses`, `getconnectioncount`, `getmemoryinfo`, `getrpcinfo`,
+  `getindexinfo`, `getchaintips`, `uptime`, ...), scans and other dear calls
+  (`scantxoutset`, `gettxoutsetinfo`, `getblocktemplate`), anything that
+  takes a key, and anything that changes the node. The heavy forms of the
+  listed methods are refused rather than priced, so every call costs the
+  same. Parameters are positional only, and no more of them than the list
+  takes: an option a method grows later is not reachable until it is added
+  here.
+- **Results** pass through as the node wrote them, numbers untouched, but
+  for the fields that describe the node or what was submitted to it:
+  `getblockchaininfo` loses `warnings`, `size_on_disk`,
+  `automatic_pruning` and `prune_target_size`; `getmempoolinfo` loses
+  `unbroadcastcount`; `getmempoolentry` loses `unbroadcast`; and a
+  `testmempoolaccept` verdict that names one of the node's policy rules is
+  cut to `txn-policy-quarantined`.
+- **Errors** from the node keep their code. The message is the node's only
+  for the codes that judge the caller's input (-3, -5, -8, -22, -25, -26,
+  -27, -32602), and only when it is short and names no file; any other is
+  a fixed text. An internal error's text never passes.
+- **Authorisation.** `Authorization: Bearer <token>`, checked as the MCP
+  endpoint checks it. Calls go to the network's `rpc_url` under its
+  `rpc_token_file` (a token with `rpc:read`; a cookie is refused at
+  startup, since it is the operator's credential). A broadcast goes under
+  `[[rpc.endpoint]] broadcast_token_file`, a token with `rpc:submit` alone;
+  without one, `sendrawtransaction` is answered with `no_broadcast` and the
+  node is not asked. The node sees the method and its parameters: no
+  token, header or address of the visitor's.
+- **Shape.** JSON-RPC 2.0, or the older shape (`result` and `error` both)
+  for a call without `"jsonrpc": "2.0"`. A batch is an array of up to
+  `[rpc] max_batch` calls (10), answered in order. A call's own failure
+  (off the list, bad parameters, the node's error) is an error object in a
+  `200`; a refusal of the whole request has an HTTP status, with
+  `error.data.reason` and `Retry-After` as on the MCP endpoint:
+
+  | Status | `reason` | When |
+  |---|---|---|
+  | 400 | `malformed`, `batch` | not JSON-RPC as JSON; a batch over `max_batch` |
+  | 401 | `no_token`, `malformed`, `unknown`, `expired` | no token, not this site's, or past its expiry height |
+  | 403 | `other_network`, `dropped` | a token for another network; a token that kept going over its limits |
+  | 404 | `not_offered` | no endpoint for this network |
+  | 413 | `too_large` | a request over `[rpc] max_request_bytes` |
+  | 429 | `rate_limited`, `in_flight` | over the token's own limits |
+  | 429 | `busy` | over the limit for every token together |
+
+  Inside a `200`: `not_allowed` (-32601), `params` (-32602), `no_broadcast`,
+  `too_large` (the result would pass `[rpc] max_answer_bytes`, 16 MiB for
+  one request's results together), `busy` and `unavailable` (the node's
+  doing; the call is given back).
+- **Limits.** Per token, apart from its MCP buckets: `[limits] rpc_calls`
+  (60 a minute; each call of a batch is one, and a refused call counts),
+  `rpc_broadcast` (10 an hour) and `[rpc] in_flight` requests at the node
+  at once. Per network, for every token together: `rpc_global` (600 a
+  minute), `rpc_broadcast_global` (10 a minute) and `[rpc] max_in_flight`.
+  A transaction is at most 800,000 characters of hex, the largest standard
+  one. A request over a token's limit is a strike in the same table the MCP
+  endpoint keeps: `[mcp] drop_after` strikes within an hour, on either
+  endpoint, and the token is dropped for both.
+- **What is kept.** The token's counters, with its MCP ones. No token,
+  method, parameter, result or client address is logged.
+
+`cargo test` runs the endpoint against a stand-in node; with
+`SATD_SITE_SATD=/path/to/satd` (0.8.0 or later) it also runs it through a
+real regtest node.
+
 ## How a page is served
 
 The frontend (`web/`, SvelteKit) is built ahead of time into one HTML file
@@ -423,7 +516,7 @@ real build.
 
 | Path | What |
 |---|---|
-| `gateway/` | The Rust server: node clients, snapshot cache, rate limits, JSON API, static file serving, the MCP token mint and endpoint |
+| `gateway/` | The Rust server: node clients, snapshot cache, rate limits, JSON API, static file serving, the MCP token mint and endpoint, the JSON-RPC endpoint |
 | `pow/` | The MCP tokens' proof of work: the challenge format, the Argon2id work, and the command-line solver `satd-mcp-solve` |
 | `pow-wasm/` | The same solver built for the browser (`wasm32-unknown-unknown`) |
 | `web/` | The SvelteKit frontend, built to static files the gateway serves |
