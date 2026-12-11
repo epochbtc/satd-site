@@ -229,20 +229,45 @@ const MESSAGE_CODES: [i64; 8] = [-3, -5, -8, -22, -25, -26, -27, -32602];
 /// The longest node message passed on.
 const MESSAGE_MAX: usize = 300;
 
-/// Whether text looks like it names a file or a URL: a backslash, `~/`, or
-/// a `/` that starts a word. `sat/vB` and `BTC/kvB` do not.
+/// The words with a `/` that are units, not paths.
+const UNITS: [&str; 6] = [
+    "sat/vB",
+    "sat/kvB",
+    "sat/vbyte",
+    "BTC/kvB",
+    "BTC/kB",
+    "BTC/vB",
+];
+
+/// The endings of a file's name, as a node's errors could quote one.
+const FILE_ENDINGS: [&str; 12] = [
+    ".dat", ".json", ".conf", ".toml", ".log", ".lock", ".cookie", ".sst", ".ldb", ".db", ".pid",
+    ".tmp",
+];
+
+/// Whether text looks like it names a file or a URL: a backslash, any `/`
+/// outside a fee rate's unit (`sat/vB`, `BTC/kvB`), or a word that ends as
+/// a file's name does.
 fn names_a_file(text: &str) -> bool {
-    if text.contains('\\') || text.contains("~/") {
+    if text.contains('\\') {
         return true;
     }
-    let bytes = text.as_bytes();
-    bytes.iter().enumerate().any(|(i, &b)| {
-        b == b'/'
-            && (i == 0 || !bytes[i - 1].is_ascii_alphanumeric())
-            && bytes
-                .get(i + 1)
-                .is_some_and(|n| n.is_ascii_alphanumeric() || matches!(n, b'.' | b'_' | b'~'))
-    })
+    text.split(|c: char| c.is_whitespace() || matches!(c, '(' | ')' | ',' | ';' | '"' | '\''))
+        .map(|word| word.trim_end_matches(['.', ':']))
+        .any(|word| {
+            (word.contains('/') && !UNITS.contains(&word)) || {
+                let lower = word.to_ascii_lowercase();
+                FILE_ENDINGS.iter().any(|end| lower.ends_with(end))
+            }
+        })
+}
+
+/// Give `n` back to one of everyone's buckets.
+fn give(bucket: &Mutex<Tb>, rate: Rate, n: u32) {
+    bucket
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .give(rate, f64::from(n));
 }
 
 /// The message sent with a node's error: the node's own for the codes in
@@ -1159,15 +1184,18 @@ pub async fn serve(
     // Every call is charged, the refused ones too; only those the node
     // will be asked count against everyone's buckets.
     let charged = calls.len().max(1) as u32;
-    let sent = calls.iter().filter(|c| c.ask.is_ok()).count() as u32;
+    // A broadcast where the site does not broadcast is answered here.
+    let asked_broadcasts = calls
+        .iter()
+        .filter(|c| matches!(&c.ask, Ok(a) if a.method.check == Check::Broadcast))
+        .count() as u32;
     let broadcasts = if net.broadcasts() {
-        calls
-            .iter()
-            .filter(|c| matches!(&c.ask, Ok(a) if a.method.check == Check::Broadcast))
-            .count() as u32
+        asked_broadcasts
     } else {
         0
     };
+    let sent =
+        calls.iter().filter(|c| c.ask.is_ok()).count() as u32 - asked_broadcasts + broadcasts;
 
     let now = Instant::now();
     let dropped = || {
@@ -1235,12 +1263,6 @@ pub async fn serve(
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .take(rate, f64::from(n), now)
-        };
-        let give = |bucket: &Mutex<Tb>, rate: Rate, n: u32| {
-            bucket
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .give(rate, f64::from(n));
         };
         let mut refused = take(&net.global, rpc.global, sent).err();
         if refused.is_none() && broadcasts > 0 {
@@ -1311,8 +1333,15 @@ pub async fn serve(
         answers.push(write_answer(call, &outcome));
     }
     drop(hold);
+    // A call the node did not serve is given back to the token and to
+    // everyone's buckets, so a node that is down does not turn into
+    // `busy` for every token.
     if back > 0 {
         table.refund_rpc(&info.id, back, back_broadcasts);
+        give(&net.global, rpc.global, back);
+        if back_broadcasts > 0 {
+            give(&net.broadcast_global, rpc.broadcast_global, back_broadcasts);
+        }
     }
     json_response(if batch {
         format!("[{}]", answers.join(","))
@@ -1685,6 +1714,10 @@ mod tests {
             (-5, "C:\\Users\\op\\node"),
             (-8, "fetch http://10.0.0.1:8332/ failed"),
             (-8, "relative ./blocks/index"),
+            (-8, "cannot open home/op/.bitcoin/settings"),
+            (-8, "failed reading blk00012.dat"),
+            (-8, "bad value in node.conf: retry"),
+            (-8, "see (blocks/index)"),
             (-8, "two\nlines"),
         ] {
             let out = safe_message(code, message);

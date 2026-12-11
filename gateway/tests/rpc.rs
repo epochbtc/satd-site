@@ -824,8 +824,14 @@ async fn everyones_bucket_refuses_every_token_and_costs_the_token_nothing() {
             .status,
         429
     );
-    // The bucket is the network's own: signet's is full.
+    // The bucket is the network's own: signet's is full. A broadcast where
+    // the site does not broadcast is answered here and takes nothing of it.
     let s = token(gw.addr, "signet").await;
+    for _ in 0..2 {
+        let r = call(gw.addr, "signet", &s, "sendrawtransaction", json!(["0200"])).await;
+        assert_eq!(r.status, 200, "{}", r.text);
+        assert_eq!(r.reason(), "no_broadcast");
+    }
     assert_eq!(
         call(gw.addr, "signet", &s, "getblockcount", json!([]))
             .await
@@ -840,8 +846,11 @@ async fn everyones_bucket_refuses_every_token_and_costs_the_token_nothing() {
 async fn a_call_the_node_fails_is_not_charged() {
     let (node, addr) = stand_in().await;
     let dir = tempfile::tempdir().unwrap();
+    // Everyone's bucket gets the call back too: a node that is failing
+    // does not become `busy` for every token.
     let gw = start(addr, dir.path(), |c| {
         c.limits.rpc_calls = Bucket::per_hour(1, 2);
+        c.limits.rpc_global = Bucket::per_hour(1, 2);
     })
     .await;
     let t = token(gw.addr, "regtest").await;
