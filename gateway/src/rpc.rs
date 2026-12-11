@@ -252,8 +252,8 @@ fn names_a_file(text: &str) -> bool {
     if text.contains('\\') {
         return true;
     }
-    text.split(|c: char| c.is_whitespace() || matches!(c, '(' | ')' | ',' | ';' | '"' | '\''))
-        .map(|word| word.trim_end_matches(['.', ':']))
+    text.split(|c: char| !(c.is_alphanumeric() || matches!(c, '/' | '.' | '_' | '-' | '~')))
+        .map(|word| word.trim_end_matches('.'))
         .any(|word| {
             (word.contains('/') && !UNITS.contains(&word)) || {
                 let lower = word.to_ascii_lowercase();
@@ -929,9 +929,14 @@ async fn forward(net: &RpcNetwork, ask: &Ask, cap: usize) -> (Outcome, bool) {
         #[serde(default)]
         message: String,
     }
+    fn present<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<&'de RawValue>, D::Error> {
+        <&RawValue>::deserialize(d).map(Some)
+    }
     #[derive(Deserialize)]
     struct Answer<'a> {
-        #[serde(borrow, default)]
+        // `null` is a result (`gettxout` of a spent coin), not a missing
+        // one: kept as the text `null` where the key is there at all.
+        #[serde(borrow, default, deserialize_with = "present")]
         result: Option<&'a RawValue>,
         #[serde(default)]
         error: Option<NodeError>,
@@ -1718,6 +1723,9 @@ mod tests {
             (-8, "failed reading blk00012.dat"),
             (-8, "bad value in node.conf: retry"),
             (-8, "see (blocks/index)"),
+            (-8, "bad entry [settings.json]"),
+            (-8, "bad entry {blk00012.dat}|<peers.dat>"),
+            (-8, "wrote=debug.log: retry"),
             (-8, "two\nlines"),
         ] {
             let out = safe_message(code, message);

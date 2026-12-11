@@ -117,6 +117,8 @@ async fn rpc(
         .to_string(),
         "uptime" => "1".into(),
         "getblockcount" => height.to_string(),
+        // A spent coin: the node's answer is `null`.
+        "gettxout" => "null".to_owned(),
         "getblockhash" => {
             let Some(h) = params[0].as_u64().filter(|h| *h <= height) else {
                 return error(-8, "Block height out of range");
@@ -838,6 +840,30 @@ async fn everyones_bucket_refuses_every_token_and_costs_the_token_nothing() {
             .status,
         200
     );
+}
+
+/// `null` is an answer (`gettxout` of a spent coin): passed on as one and
+/// charged like any other, not taken for a node that did not answer.
+#[tokio::test]
+async fn a_null_result_is_a_result_and_is_charged() {
+    let (node, addr) = stand_in().await;
+    let dir = tempfile::tempdir().unwrap();
+    let gw = start(addr, dir.path(), |c| {
+        c.limits.rpc_calls = Bucket::per_hour(1, 2);
+    })
+    .await;
+    let t = token(gw.addr, "regtest").await;
+    let txid = "00".repeat(32);
+    for _ in 0..2 {
+        let a = call(gw.addr, "regtest", &t, "gettxout", json!([txid, 0])).await;
+        assert_eq!(a.status, 200, "{}", a.text);
+        let v = a.json();
+        assert!(v.get("error").is_none(), "{}", a.text);
+        assert!(v.as_object().unwrap().contains_key("result") && v["result"].is_null());
+    }
+    let a = call(gw.addr, "regtest", &t, "gettxout", json!([txid, 0])).await;
+    assert_eq!((a.status, a.reason().as_str()), (429, "rate_limited"));
+    assert_eq!(node.visitor_calls().len(), 2);
 }
 
 /// The node's own limit, and a node that is not there, are the site's
