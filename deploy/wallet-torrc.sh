@@ -18,6 +18,9 @@
 #                       (default: /var/lib/tor/satd-site-wallet/)
 #   WALLET_MAX_STREAMS  streams one circuit may hold open (default: 16)
 #   WALLET_ADDRESS      the service's address, for --toml
+#   WALLET_CIRCUIT_ID   1 (default) to start each connection with a PROXY
+#                       line naming the tor circuit; 0 for a node older than
+#                       satd 0.8.1, which cannot read one
 #
 # and, for each network <net> (main, signet, testnet4, testnet5, regtest):
 #
@@ -36,21 +39,30 @@
 # every network unless told otherwise, so on a host that serves more than
 # one network set -electrumbind and -esplorabind on each node to its target.
 #
-# This service has no HiddenServiceExportCircuitID: the node's Electrum and
-# Esplora servers do not read a PROXY line. Never add one, and never put the
-# site's port here, or the site's onion keys here: the two are separate
-# services with separate keys.
+# By default the service sends a PROXY line naming each client's circuit
+# (HiddenServiceExportCircuitID haproxy), so the node can hold each circuit
+# to its own limits. That needs satd 0.8.1 or later with
+# -electrumproxyprotocol=1 and -esploraproxyprotocol=1 on every node served
+# here: with them off, the node reads the PROXY line as a request and fails
+# the connection; with them on and WALLET_CIRCUIT_ID=0, the node closes every
+# connection. Never put the site's port here, or the site's onion keys here:
+# the two are separate services with separate keys.
 set -euo pipefail
 
 # Unset is main; set but empty is no network, which is refused below.
 networks=${WALLET_NETWORKS-main}
 hs_dir=${WALLET_HS_DIR:-/var/lib/tor/satd-site-wallet/}
 max_streams=${WALLET_MAX_STREAMS:-16}
+circuit_id=${WALLET_CIRCUIT_ID:-1}
 
 # Absolute, and nothing that could end the line and start another
 # torrc option.
 if ! [[ "$hs_dir" =~ ^/[A-Za-z0-9._/-]*$ ]]; then
 	echo "WALLET_HS_DIR: $hs_dir is not an absolute path of letters, digits and ._-/" >&2
+	exit 1
+fi
+if [ "$circuit_id" != 0 ] && [ "$circuit_id" != 1 ]; then
+	echo "WALLET_CIRCUIT_ID: $circuit_id is not 0 or 1" >&2
 	exit 1
 fi
 if [ -n "${WALLET_ADDRESS+x}" ] && ! [[ "$WALLET_ADDRESS" =~ ^[a-z2-7]{56}\.onion$ ]]; then
@@ -200,13 +212,25 @@ EOF
 for l in "${lines[@]}"; do
 	echo "$l"
 done
+if [ "$circuit_id" = 1 ]; then
+	echo "wallet-torrc.sh: this file sends a PROXY line; reload tor with it only after every node it serves runs satd 0.8.1 or later with -electrumproxyprotocol=1 and -esploraproxyprotocol=1 (WALLET_CIRCUIT_ID=0 for an older node)" >&2
+	cat <<EOF
+
+# Start each connection with a PROXY line naming the client's circuit, so
+# the node keys its per-client limits on the circuit (satd 0.8.1 or later,
+# with -electrumproxyprotocol=1 and -esploraproxyprotocol=1).
+HiddenServiceExportCircuitID haproxy
+EOF
+else
+	cat <<EOF
+
+# No HiddenServiceExportCircuitID (WALLET_CIRCUIT_ID=0): every client reaches
+# the node from loopback, and the node's per-client limits do not tell one
+# from another; these defences and the node's totals are the limits here.
+EOF
+fi
 cat <<EOF
 
-# No HiddenServiceExportCircuitID: the node's Electrum and Esplora servers do
-# not read a PROXY line. Every client therefore reaches them from loopback,
-# and the node's per-address caps do not tell one from another: these
-# defences, and the node's own totals, are the limits here.
-#
 # Rate-limit introductions at the introduction points.
 HiddenServiceEnableIntroDoSDefense 1
 # Clients solve a proof of work when the service is under load; tor raises

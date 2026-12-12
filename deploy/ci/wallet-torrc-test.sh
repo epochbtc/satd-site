@@ -35,8 +35,13 @@ if [ "$(grep -c '^HiddenServicePort ' "$out")" != 8 ]; then
 	echo "FAIL: expected 8 HiddenServicePort lines"
 	fail=1
 fi
+if [ "$(grep -c '^HiddenServiceExportCircuitID haproxy$' "$out")" != 1 ]; then
+	echo "FAIL: by default the wallet onion sends one PROXY line setting"
+	fail=1
+fi
+ok "no circuit ID for an older node" WALLET_CIRCUIT_ID=0
 if grep -q '^HiddenServiceExportCircuitID' "$out"; then
-	echo "FAIL: the wallet onion must not send a PROXY line"
+	echo "FAIL: WALLET_CIRCUIT_ID=0 still sends a PROXY line"
 	fail=1
 fi
 WALLET_NETWORKS="main signet" "$script" --toml >"$out"
@@ -71,6 +76,7 @@ HiddenServiceExportCircuitID haproxy"
 
 # Settings that would leave no port, or a broken service.
 refused "no network" WALLET_NETWORKS=
+refused "a circuit ID setting that is not 0 or 1" WALLET_CIRCUIT_ID=yes
 refused "only spaces" "WALLET_NETWORKS=  "
 refused "no port for the only network" ELECTRUM_PORT_main=none ESPLORA_PORT_main=none
 refused "a network with no default port" WALLET_NETWORKS=testnet5
