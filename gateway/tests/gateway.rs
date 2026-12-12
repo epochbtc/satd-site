@@ -13,7 +13,9 @@ use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
-use satd_site::config::{Bucket, Config, Limits, NetworkConfig};
+use satd_site::config::{
+    Bucket, Config, Limits, NetworkConfig, WalletNetworkConfig, WalletOnionConfig,
+};
 use serde_json::{Value, json};
 
 #[derive(Default)]
@@ -353,6 +355,7 @@ fn config(node: SocketAddr) -> Config {
         data_dir: None,
         trusted_proxies: vec![],
         onion: None,
+        wallet_onion: None,
         events: None,
         site: Default::default(),
         mcp: None,
@@ -2638,4 +2641,100 @@ async fn an_onion_check_names_no_requester_and_onion_takes_no_submission() {
 
     assert_eq!(gw.state.submits.len(), 1);
     assert!(gw.onion_state.as_ref().unwrap().submits.is_empty());
+}
+
+const WALLET_ONION: &str = "aaaqeayeaudaocajbifqydiob4ibceqtcqkrmfyydenbwha5dyp3kead.onion";
+
+fn with_wallet_onion(config: &mut Config, electrum: Option<u16>, esplora: Option<u16>) {
+    config.wallet_onion = Some(WalletOnionConfig {
+        address: WALLET_ONION.into(),
+        networks: vec![WalletNetworkConfig {
+            name: "regtest".into(),
+            electrum_port: electrum,
+            esplora_port: esplora,
+        }],
+    });
+    config.validate().unwrap();
+}
+
+#[tokio::test]
+async fn the_api_says_where_the_wallet_onion_serves() {
+    let (_node, node_addr) = fake_node().await;
+    let mut c = config(node_addr);
+    with_wallet_onion(&mut c, Some(60401), None);
+    let gw = satd_site::start(&c).await.unwrap();
+    let (status, headers, body) = get(gw.addr, "/api/v1/regtest/wallet").await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(headers["cache-control"], "public, max-age=300");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(
+        v,
+        json!({
+            "network": "regtest",
+            "offered": true,
+            "address": WALLET_ONION,
+            "electrum": format!("{WALLET_ONION}:60401"),
+            "esplora": "",
+        })
+    );
+    let (status, _, _) = get(gw.addr, "/api/v1/signet/wallet").await;
+    assert_eq!(status, 404);
+
+    // Without [wallet_onion]: not offered, and nothing named.
+    let (_node, node_addr) = fake_node().await;
+    let gw = satd_site::start(&config(node_addr)).await.unwrap();
+    let (_, _, body) = get(gw.addr, "/api/v1/regtest/wallet").await;
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["offered"], false);
+    assert_eq!(v["address"], "");
+}
+
+#[tokio::test]
+async fn the_built_pages_show_the_wallet_onion_where_it_is_configured() {
+    let Some(build) = std::env::var_os("SATD_SITE_WEB_BUILD") else {
+        eprintln!("SATD_SITE_WEB_BUILD is not set; build web/ and set it to run this test");
+        return;
+    };
+    let (_node, node_addr) = fake_node().await;
+    let mut c = config(node_addr);
+    c.static_dir = Some(build.clone().into());
+    with_wallet_onion(&mut c, Some(60401), Some(3002));
+    let gw = satd_site::start(&c).await.unwrap();
+    wait_for(gw.addr, "/api/v1/regtest/status", |s, _| s == 200).await;
+    // With script off, the entry and both addresses are in the page as sent.
+    for path in ["/regtest", "/regtest/api"] {
+        let (_, _, body) = get(gw.addr, path).await;
+        assert!(!body.contains("__SATD_"), "{path}: {body}");
+        assert!(body.contains(r#"data-wallet="yes""#), "{path}");
+        assert!(body.contains(r#"data-wallet-electrum="yes""#), "{path}");
+        assert!(body.contains(r#"data-wallet-esplora="yes""#), "{path}");
+        assert!(body.contains(&format!("{WALLET_ONION}:60401")), "{path}");
+        assert!(
+            body.contains(&format!("http://{WALLET_ONION}:3002")),
+            "{path}"
+        );
+        assert_eq!(embedded(&body).await["wallet"]["offered"], true, "{path}");
+    }
+
+    // Electrum only: the Esplora line is hidden.
+    let (_node, node_addr) = fake_node().await;
+    let mut c = config(node_addr);
+    c.static_dir = Some(build.clone().into());
+    with_wallet_onion(&mut c, Some(60401), None);
+    let gw = satd_site::start(&c).await.unwrap();
+    let (_, _, home) = get(gw.addr, "/regtest").await;
+    assert!(home.contains(r#"data-wallet="yes""#), "{home}");
+    assert!(home.contains(r#"data-wallet-esplora="no""#), "{home}");
+
+    // None configured: the entry is hidden and no address is named.
+    let (_node, node_addr) = fake_node().await;
+    let mut c = config(node_addr);
+    c.static_dir = Some(build.into());
+    let gw = satd_site::start(&c).await.unwrap();
+    for path in ["/regtest", "/regtest/api"] {
+        let (_, _, body) = get(gw.addr, path).await;
+        assert!(!body.contains("__SATD_"), "{path}: {body}");
+        assert!(body.contains(r#"data-wallet="no""#), "{path}");
+        assert!(!body.contains(".onion:"), "{path}");
+    }
 }

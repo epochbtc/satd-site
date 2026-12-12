@@ -6,8 +6,8 @@
 	 */
 	import { onMount } from 'svelte';
 
-	/** @type {{ label: string, text: string, wrap?: boolean }} */
-	let { label, text, wrap = false } = $props();
+	/** @type {{ label: string, text: string, wrap?: boolean, id?: string }} */
+	let { label, text, wrap = false, id = undefined } = $props();
 
 	let mounted = $state(false);
 	let copied = $state(false);
@@ -39,7 +39,7 @@
 	}
 </script>
 
-<div class="ep">
+<div class="ep" {id}>
 	<div class="ep-top">
 		<span>{label}</span>
 		{#if mounted}

@@ -118,6 +118,7 @@ fn config(node: SocketAddr, dir: &std::path::Path, frontend: &std::path::Path) -
         static_dir: Some(frontend.to_owned()),
         data_dir: Some(dir.join("data")),
         trusted_proxies: vec![],
+        wallet_onion: None,
         onion: Some(OnionConfig {
             listen: "127.0.0.1:0".parse().unwrap(),
             address: None,

@@ -24,6 +24,7 @@ pub mod onion;
 pub mod page;
 pub mod rpc;
 pub mod status;
+pub mod wallet;
 
 use std::future::IntoFuture as _;
 use std::net::SocketAddr;
@@ -386,6 +387,7 @@ impl Shared<'_> {
             mcp,
             rpc: rpc::RpcState::new(config).map_err(StartError::Rpc)?,
             events: events::EventsState::new(config, &self.events_nodes, side),
+            wallet: config.wallet_onion.clone(),
         })
     }
 }

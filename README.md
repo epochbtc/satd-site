@@ -57,6 +57,7 @@ the built pages once, at startup: restart it after every frontend build.
 | `GET /api/v1/{network}/mcp/tools` | whether the network's MCP endpoint is served, its path, and the tools the node offers it |
 | `GET /api/v1/{network}/rpc` | whether the network's JSON-RPC endpoint is served, its path, its methods and its size limits ([below](#the-json-rpc-endpoint)) |
 | `GET /api/v1/{network}/events` | whether the network's event stream is served from this listener, its address, and its caps ([below](#the-event-stream)) |
+| `GET /api/v1/{network}/wallet` | whether the wallet onion serves the network, and its Electrum and Esplora addresses ([below](#the-wallet-onion)) |
 | `/satd.events.v1.NodeEventStream/Subscribe`, `/Watch` (gRPC, HTTP/2) | the event stream for the SDKs, for a token, on a name of its own ([below](#the-event-stream)) |
 | `/mcp/`, `/signet/mcp/`, ... (`POST`, `GET`, `DELETE`) | the public MCP endpoint, for a token ([below](#the-mcp-endpoint)) |
 | `GET /api/v1/{network}/nap` | NAP's report as `/nap` draws it: the heaviest 100 keys with their heaviest 5 values (weight, coins, share, coverage), the rest counted, the counts of attestations, and the reachable nodes serving NAP |
@@ -602,6 +603,35 @@ casual client, and tor's own defences (proof of work at the introduction
 points, intro rate limits, streams per circuit) bound how fast circuits
 come. [`deploy/torrc`](deploy/torrc) sets those.
 
+## The wallet onion
+
+Wallets reach the node's Electrum and Esplora servers at an onion address
+of their own, apart from the site's onion. tor forwards that service
+straight to the node's servers on loopback; the gateway is not in the path
+and sees none of its traffic. Electrum and Esplora are offered there and
+nowhere else: no clearnet Electrum port, no Esplora over HTTPS.
+
+- **Its own service.** The site's onion sends a PROXY line to every port
+  (`HiddenServiceExportCircuitID`), which the node's servers do not read,
+  so the wallet onion is a second service with its own key, without that
+  line. [`deploy/wallet-torrc.sh`](deploy/wallet-torrc.sh) writes its
+  tor configuration: one Electrum port and one Esplora port per network.
+- **Open to wallets.** No token, no account and no proof-of-work stamp,
+  broadcast included (Electrum's `blockchain.transaction.broadcast`,
+  Esplora's `POST /tx`): a wallet cannot solve a stamp. The site's onion
+  keeps its stamp for NAP submissions.
+- **Its limits** are tor's (introduction rate limits, proof of work under
+  load, streams per circuit) and the node's own caps on its Electrum and
+  Esplora servers. Every client reaches the node from loopback, so the
+  node's per-address caps do not tell one from another. What to set on the
+  node is in [deploy/README.md](deploy/README.md#the-wallet-onion).
+- **On the pages.** With `[wallet_onion]` in `satd-site.toml`, the home
+  page's Connect section and `/api` list the wallet onion address and the
+  Electrum and Esplora addresses for each network it serves, and
+  `GET /api/v1/{network}/wallet` says the same as JSON. A network with no
+  `[[wallet_onion.network]]` block, or a site without `[wallet_onion]`,
+  shows none.
+
 ## How a page is served
 
 The frontend (`web/`, SvelteKit) is built ahead of time into one HTML file
@@ -619,7 +649,8 @@ and every page carries a Content-Security-Policy that enforces it.
 
 [`deploy/`](deploy/README.md) has what a public site needs: a hardened
 systemd unit for the gateway, a Caddyfile that answers for the site's names
-and nothing else, a tor onion service, firewall examples, and
+and nothing else, a tor onion service for the site and one for wallets,
+firewall examples, and
 `deploy/check-exposure.sh`, which checks from outside that the host shows
 the world the site and nothing more.
 

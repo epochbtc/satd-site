@@ -19,6 +19,7 @@
 //! | `/mcp/`, `/signet/mcp/`, ... (any method) | the public MCP endpoint, for a token ([`crate::mcp::endpoint`]) |
 //! | `GET /api/v1/{network}/rpc` | whether the network's JSON-RPC endpoint is served, and its methods ([`crate::rpc`]) |
 //! | `POST /rpc`, `/signet/rpc`, ... | the public JSON-RPC endpoint, for a token ([`crate::rpc`]) |
+//! | `GET /api/v1/{network}/wallet` | whether the wallet onion serves the network, and its Electrum and Esplora addresses ([`crate::wallet`]) |
 //! | `GET /api/v1/{network}/nap` | NAP's report as the overview draws it: the heaviest keys and values, the rest counted, and the peers serving NAP ([`crate::nap`]) |
 //! | `GET /api/v1/{network}/nap/keys` | every key kept of the report, with its weights and how many values it has |
 //! | `GET /api/v1/{network}/nap/keys/{key}` | one key of the report, with each value's breakdowns |
@@ -122,6 +123,8 @@ pub struct AppState {
     pub rpc: Option<crate::rpc::RpcState>,
     /// The public event stream, when any network serves one.
     pub events: Option<crate::events::EventsState>,
+    /// The wallet onion, when one is configured: the pages say where it is.
+    pub wallet: Option<crate::config::WalletOnionConfig>,
 }
 
 /// One network's NAP submissions: the node client that sends them, and the
@@ -852,6 +855,10 @@ fn render_asked(
     embedded.nap_submit_offered = state.submit(network).is_some();
     embedded.rpc = Some(crate::rpc::RpcInfo::of(state, network));
     embedded.events = Some(crate::events::EventsInfo::of(state, network));
+    embedded.wallet = Some(crate::wallet::WalletInfo::of(
+        state.wallet.as_ref(),
+        network,
+    ));
     embedded.nap_submit = ask.nap_submit;
     // Over the onion, the attest page carries a fresh stamp challenge, for
     // a visitor with script off to solve on the command line.
@@ -1659,6 +1666,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/{network}/mcp/tools", get(crate::mcp::endpoint::tools))
         .route("/{network}/rpc", get(crate::rpc::info))
         .route("/{network}/events", get(crate::events::info))
+        .route("/{network}/wallet", get(crate::wallet::info))
         .route("/{network}/nap", get(nap))
         .route("/{network}/nap/keys", get(nap_keys))
         .route("/{network}/nap/keys/{key}", get(nap_key))

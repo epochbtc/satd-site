@@ -80,6 +80,11 @@ jobs:
       - uses: actions/checkout@v7
       - name: ShellCheck
         run: shellcheck deploy/*.sh deploy/firewall/*.sh deploy/ci/*.sh
+      # The wallet onion's torrc: generated for every network with a default,
+      # never with the PROXY line the node's servers cannot read, and refused
+      # for settings that would make a broken or unsafe one.
+      - name: Wallet onion torrc
+        run: deploy/ci/wallet-torrc-test.sh
       - name: nftables syntax
         run: |
           command -v nft >/dev/null || sudo apt-get install -y --no-install-recommends nftables

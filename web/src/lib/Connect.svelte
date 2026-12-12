@@ -15,7 +15,7 @@
 	 * @property {string} title
 	 * @property {string} pitch  one line
 	 * @property {string[]} [points]  short list items, if any
-	 * @property {{ label: string, text: string }[]} endpoints
+	 * @property {{ label: string, text: string, id?: string }[]} endpoints  an `id` lets a page hide one with script off
 	 * @property {{ label: string, href: string, primary?: boolean, external?: boolean }[]} [actions]
 	 */
 	export {};
@@ -102,7 +102,7 @@
 			</div>
 			<div class="endpoints">
 				{#each m.endpoints as e (e.label)}
-					<Endpoint label={e.label} text={e.text} />
+					<Endpoint label={e.label} text={e.text} id={e.id} />
 				{/each}
 			</div>
 		</section>

@@ -2,10 +2,11 @@
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
 	import { slot } from '#lib/slot.js';
-	import { site, askRpc, askEvents } from '#lib/site.svelte.js';
+	import { site, askRpc, askEvents, askWallet } from '#lib/site.svelte.js';
 	import { count, networkName, rate } from '#lib/format.js';
 	import { curlCall, rpcPath, yesNo } from '#lib/rpc-page.js';
 	import { GO_SDK, RUST_SDK, goSnippet, offered, rustSnippet } from '#lib/events-page.js';
+	import { served } from '#lib/wallet-page.js';
 	import Endpoint from '#lib/Endpoint.svelte';
 
 	const net = $derived(page.params.net ?? 'main');
@@ -30,6 +31,10 @@
 	const events = $derived(site.events[net]);
 	$effect(() => askEvents(net));
 	const eventsUrl = $derived(slot('events_url', events?.url));
+
+	// The wallet onion's Electrum and Esplora, where it serves the network.
+	const wallet = $derived(site.wallet[net]);
+	$effect(() => askWallet(net));
 
 	/** @typedef {keyof import('#lib/site.svelte.js').Limits} LimitName */
 	/** @param {LimitName} k */
@@ -161,6 +166,18 @@
 					node: []
 				}
 			]
+		},
+		{
+			id: 'wallet',
+			title: 'Wallets',
+			page: `${prefix}/api#wallet`,
+			rows: [
+				{
+					path: '/wallet',
+					gives: 'Whether the wallet onion serves the network, and its Electrum and Esplora addresses',
+					node: []
+				}
+			]
 		}
 	]);
 </script>
@@ -177,6 +194,9 @@
 	data-rpc={slot('rpc_offered', yesNo(rpc, 'offered'))}
 	data-broadcast={slot('rpc_broadcast', yesNo(rpc, 'broadcast'))}
 	data-events={slot('events_offered', offered(events))}
+	data-wallet={slot('wallet_offered', served(wallet))}
+	data-wallet-electrum={slot('wallet_has_electrum', served(wallet, 'electrum'))}
+	data-wallet-esplora={slot('wallet_has_esplora', served(wallet, 'esplora'))}
 >
 	<header class="pagehead">
 		<div>
@@ -206,7 +226,7 @@
 					<tbody aria-labelledby="group-{g.id}">
 						<tr class="group">
 							<th scope="rowgroup" colspan="2" id="group-{g.id}"
-								>{g.title} <a href={g.page}>{g.id === 'survey' ? 'Fields and notes' : g.id === 'rpc' ? 'Below' : 'Its page'}</a></th
+								>{g.title} <a href={g.page}>{g.id === 'survey' ? 'Fields and notes' : g.id === 'rpc' || g.id === 'wallet' ? 'Below' : 'Its page'}</a></th
 							>
 						</tr>
 						{#each g.rows as e (e.path)}
@@ -317,6 +337,38 @@
 				</li>
 			</ul>
 			<Endpoint label="Go" text={goSnippet(eventsUrl)} />
+		</section>
+
+		<section class="card if-wallet" id="wallet" aria-labelledby="wallet-h">
+			<h2 id="wallet-h">Wallets <em>Electrum and Esplora, over Tor, at an onion of their own</em></h2>
+			<div class="if-wallet-electrum">
+				<Endpoint label="Electrum, plain TCP" text={slot('wallet_electrum', wallet?.electrum)} />
+			</div>
+			<div class="if-wallet-esplora">
+				<Endpoint label="Esplora" text={slot('wallet_esplora', wallet?.esplora)} />
+			</div>
+			<ul class="points">
+				<li>
+					The wallet onion address is <code>{slot('wallet_address', wallet?.address)}</code>. It is
+					not this site’s onion: it carries the node’s Electrum and Esplora servers and nothing else,
+					each network’s on ports of its own.
+				</li>
+				<li>
+					Tor only. There is no Electrum or Esplora over clearnet. Electrum is plain TCP: Tor
+					encrypts the link end to end, so a wallet leaves SSL off.
+				</li>
+				<li>
+					No token, no account, no proof of work. Broadcasting is open: Electrum’s
+					<code>blockchain.transaction.broadcast</code> and Esplora’s <code>POST /tx</code>, under
+					the node’s own relay policy.
+				</li>
+				<li>
+					The limits on this page are the site’s and do not apply there. The node’s own caps do:
+					connections, requests in flight, subscriptions, batch and reply sizes, and history size.
+					Tor limits how fast new circuits arrive, and asks a proof of work of its own when the
+					service is under load.
+				</li>
+			</ul>
 		</section>
 
 		<section class="card" aria-labelledby="limits">
@@ -509,6 +561,9 @@
 	   broadcasts; these pick the lines that are true. */
 	[data-rpc]:not([data-rpc='yes']) .if-rpc,
 	[data-events]:not([data-events='yes']) .if-events,
+	[data-wallet]:not([data-wallet='yes']) .if-wallet,
+	[data-wallet-electrum]:not([data-wallet-electrum='yes']) .if-wallet-electrum,
+	[data-wallet-esplora]:not([data-wallet-esplora='yes']) .if-wallet-esplora,
 	[data-broadcast]:not([data-broadcast='yes']) .if-broadcast,
 	[data-broadcast='yes'] .if-no-broadcast {
 		display: none;

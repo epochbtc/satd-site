@@ -64,6 +64,11 @@ pub struct Config {
     /// listener, `listen`.
     #[serde(default)]
     pub onion: Option<OnionConfig>,
+    /// The wallet onion: a second onion service, of its own, carrying the
+    /// node's Electrum and Esplora servers for wallets (plan D24). The
+    /// gateway does not serve it; the pages only say where it is.
+    #[serde(default)]
+    pub wallet_onion: Option<WalletOnionConfig>,
     /// The networks served, in the order given. At least one.
     #[serde(rename = "network")]
     pub networks: Vec<NetworkConfig>,
@@ -121,6 +126,103 @@ pub struct OnionConfig {
     /// relying on it.
     #[serde(default = "default_nap_stamp_difficulty")]
     pub nap_stamp_difficulty: u64,
+}
+
+/// The wallet onion (`[wallet_onion]`): an onion service apart from the
+/// site's, on which tor forwards straight to the node's Electrum and
+/// Esplora servers, one pair of ports per network (plan D24). It carries no
+/// PROXY line and never reaches the gateway, so the gateway neither serves
+/// nor limits it: tor's defences and the node's own caps do
+/// (deploy/README.md). The pages list it as the wallet onion address.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WalletOnionConfig {
+    /// The service's address (`<56 characters>.onion`): not the site's.
+    pub address: String,
+    /// The ports it serves each network on, one block per network
+    /// (`[[wallet_onion.network]]`). A network without one is not listed.
+    #[serde(default, rename = "network")]
+    pub networks: Vec<WalletNetworkConfig>,
+}
+
+/// The ports the wallet onion serves one network's Electrum and Esplora on:
+/// the onion's virtual ports, as tor's `HiddenServicePort` lines name them.
+/// At least one of the two.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WalletNetworkConfig {
+    /// A `[[network]]`'s name.
+    pub name: String,
+    /// Electrum over plain TCP (tor encrypts the link).
+    #[serde(default)]
+    pub electrum_port: Option<u16>,
+    /// Esplora over plain HTTP, at the root (`-esploraprefix` left at `/`).
+    #[serde(default)]
+    pub esplora_port: Option<u16>,
+}
+
+impl WalletOnionConfig {
+    /// The ports for `network`, if the wallet onion serves it.
+    pub fn network(&self, network: &str) -> Option<&WalletNetworkConfig> {
+        self.networks.iter().find(|n| n.name == network)
+    }
+
+    fn validate(
+        &self,
+        networks: &[NetworkConfig],
+        site_onion: Option<&str>,
+    ) -> Result<(), ConfigError> {
+        let invalid = |m: String| Err(ConfigError::Invalid(m));
+        if !valid_onion_address(&self.address) {
+            return invalid(format!(
+                "wallet_onion.address: {:?} is not a version 3 onion address \
+                 (56 lowercase base32 characters, then .onion)",
+                self.address
+            ));
+        }
+        // One service cannot be both: the site's sends a PROXY line to every
+        // port, which the node's Electrum and Esplora servers do not read.
+        if site_onion == Some(self.address.as_str()) {
+            return invalid(
+                "wallet_onion.address must differ from onion.address: the wallet onion is a \
+                 service of its own"
+                    .into(),
+            );
+        }
+        let mut seen = BTreeSet::new();
+        let mut ports = BTreeSet::new();
+        for n in &self.networks {
+            if !networks.iter().any(|net| net.name == n.name) {
+                return invalid(format!(
+                    "wallet_onion.network: {:?} is not a [[network]] served",
+                    n.name
+                ));
+            }
+            if !seen.insert(n.name.as_str()) {
+                return invalid(format!("wallet_onion.network: {:?} is given twice", n.name));
+            }
+            if n.electrum_port.is_none() && n.esplora_port.is_none() {
+                return invalid(format!(
+                    "wallet_onion.network {:?}: give electrum_port, esplora_port or both",
+                    n.name
+                ));
+            }
+            // One address for every network: each port is one server.
+            for port in [n.electrum_port, n.esplora_port].into_iter().flatten() {
+                if port == 0 {
+                    return invalid(format!("wallet_onion.network {:?}: port 0", n.name));
+                }
+                if !ports.insert(port) {
+                    return invalid(format!(
+                        "wallet_onion.network {:?}: port {port} is used twice; each server \
+                         needs a port of its own on the one address",
+                        n.name
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 /// The default stamp difficulty: about 23 seconds of one desktop core
@@ -1338,6 +1440,12 @@ impl Config {
                 ));
             }
         }
+        if let Some(wallet) = &self.wallet_onion {
+            wallet.validate(
+                &self.networks,
+                self.onion.as_ref().and_then(|o| o.address.as_deref()),
+            )?;
+        }
         Ok(())
     }
 }
@@ -1824,5 +1932,85 @@ mod tests {
         ));
         assert!(!valid_onion_address("abcdefghijklmnop.onion"));
         assert!(!valid_onion_address(ONION.trim_end_matches(".onion")));
+    }
+
+    /// A second valid address, for a wallet onion beside the site's.
+    const WALLET_ONION: &str = "aebagbafaydqqcikbmga2dqpcaireeyuculbogazdinryhi6d4qcmeqd.onion";
+
+    #[test]
+    fn the_wallet_onion_lists_ports_for_networks_served() {
+        let nets = "[[network]]\nname=\"main\"\nrpc_url=\"http://a\"\n\
+                    [[network]]\nname=\"signet\"\nrpc_url=\"http://b\"\n";
+        let c = parse(&format!(
+            "[onion]\nlisten=\"127.0.0.1:8081\"\naddress=\"{ONION}\"\n\
+             [wallet_onion]\naddress=\"{WALLET_ONION}\"\n\
+             [[wallet_onion.network]]\nname=\"main\"\nelectrum_port=50001\nesplora_port=3000\n\
+             [[wallet_onion.network]]\nname=\"signet\"\nelectrum_port=60601\n{nets}"
+        ))
+        .unwrap();
+        let w = c.wallet_onion.unwrap();
+        assert_eq!(w.address, WALLET_ONION);
+        let main = w.network("main").unwrap();
+        assert_eq!(
+            (main.electrum_port, main.esplora_port),
+            (Some(50001), Some(3000))
+        );
+        let signet = w.network("signet").unwrap();
+        assert_eq!(
+            (signet.electrum_port, signet.esplora_port),
+            (Some(60601), None)
+        );
+        // Without the site's onion, and with no network listed yet.
+        let c = parse(&format!(
+            "[wallet_onion]\naddress=\"{WALLET_ONION}\"\n{nets}"
+        ))
+        .unwrap();
+        assert!(c.wallet_onion.unwrap().network("main").is_none());
+        assert!(parse(nets).unwrap().wallet_onion.is_none());
+    }
+
+    #[test]
+    fn a_wrong_wallet_onion_is_refused() {
+        let nets = "[[network]]\nname=\"main\"\nrpc_url=\"http://a\"\n\
+                    [[network]]\nname=\"signet\"\nrpc_url=\"http://b\"\n";
+        let w = format!("[wallet_onion]\naddress=\"{WALLET_ONION}\"\n");
+        let net =
+            |name: &str, ports: &str| format!("[[wallet_onion.network]]\nname=\"{name}\"\n{ports}");
+        for bad in [
+            // Not an onion address, or the site's own.
+            "[wallet_onion]\naddress=\"example.org\"\n".to_string(),
+            format!(
+                "[wallet_onion]\naddress=\"{}\"\n",
+                WALLET_ONION.to_uppercase()
+            ),
+            format!("[onion]\nlisten=\"127.0.0.1:8081\"\naddress=\"{WALLET_ONION}\"\n{w}"),
+            // A network not served, or given twice.
+            format!("{w}{}", net("testnet4", "electrum_port=40001\n")),
+            format!(
+                "{w}{}{}",
+                net("main", "electrum_port=50001\n"),
+                net("main", "esplora_port=3000\n")
+            ),
+            // No port, port 0, one port twice.
+            format!("{w}{}", net("main", "")),
+            format!("{w}{}", net("main", "electrum_port=0\n")),
+            format!(
+                "{w}{}",
+                net("main", "electrum_port=3000\nesplora_port=3000\n")
+            ),
+            format!(
+                "{w}{}{}",
+                net("main", "electrum_port=50001\n"),
+                net("signet", "esplora_port=50001\n")
+            ),
+            // Unknown keys.
+            format!(
+                "{w}{}",
+                net("main", "electrum_port=50001\nssl_port=50002\n")
+            ),
+            format!("[wallet_onion]\naddress=\"{WALLET_ONION}\"\nlisten=\"127.0.0.1:1\"\n"),
+        ] {
+            assert!(parse(&format!("{bad}{nets}")).is_err(), "{bad}");
+        }
     }
 }
