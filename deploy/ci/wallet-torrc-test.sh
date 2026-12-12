@@ -57,6 +57,11 @@ refused "port 0" ELECTRUM_TARGET_main=127.0.0.1:0
 refused "a port over 65535" ELECTRUM_TARGET_main=127.0.0.1:65536
 refused "a port that is not a number" ELECTRUM_TARGET_main=127.0.0.1:50001x
 refused "an octet over 255" ELECTRUM_TARGET_main=127.0.0.256:50001
+refused "a key directory with a newline" "WALLET_HS_DIR=/var/lib/tor/x
+HiddenServiceExportCircuitID haproxy"
+refused "a key directory with a space" "WALLET_HS_DIR=/var/lib/tor/a b"
+refused "an address that is not a v3 onion" WALLET_ADDRESS=example.onion
+refused "an address with a quote" "WALLET_ADDRESS=$(printf 'a%.0s' $(seq 56)).onion\""
 refused "a short address" ELECTRUM_TARGET_main=127.0.1:50001
 refused "another IPv6 address" "ELECTRUM_TARGET_main=[::2]:50001"
 refused "a second torrc line in a target" "ELECTRUM_TARGET_main=127.0.0.1:1

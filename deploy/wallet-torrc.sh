@@ -47,13 +47,16 @@ networks=${WALLET_NETWORKS-main}
 hs_dir=${WALLET_HS_DIR:-/var/lib/tor/satd-site-wallet/}
 max_streams=${WALLET_MAX_STREAMS:-16}
 
-case "$hs_dir" in
-/*) ;;
-*)
-	echo "WALLET_HS_DIR: $hs_dir is not an absolute path" >&2
+# Absolute, and nothing that could end the line and start another
+# torrc option.
+if ! [[ "$hs_dir" =~ ^/[A-Za-z0-9._/-]*$ ]]; then
+	echo "WALLET_HS_DIR: $hs_dir is not an absolute path of letters, digits and ._-/" >&2
 	exit 1
-	;;
-esac
+fi
+if [ -n "${WALLET_ADDRESS+x}" ] && ! [[ "$WALLET_ADDRESS" =~ ^[a-z2-7]{56}\.onion$ ]]; then
+	echo "WALLET_ADDRESS: $WALLET_ADDRESS is not a v3 onion address" >&2
+	exit 1
+fi
 if ! [[ "$max_streams" =~ ^[0-9]+$ ]] || [ "$max_streams" -lt 1 ] || [ "$max_streams" -gt 65535 ]; then
 	echo "WALLET_MAX_STREAMS: $max_streams is not a number from 1 to 65535" >&2
 	exit 1
