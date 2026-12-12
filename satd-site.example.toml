@@ -192,7 +192,8 @@ max_clients = 100000
 # are limited per circuit, by the [limits] above, in buckets and global
 # ceilings of their own: neither side can spend the other's, and together
 # they can reach the node up to twice each global ceiling. X-Forwarded-For
-# is never read here. NAP submission is not offered over the onion yet.
+# is never read here. A NAP submission over the onion carries a proof-of-work
+# stamp (it needs [mcp], whose key and spent table it uses).
 # Without this section the gateway listens on `listen` only.
 # [onion]
 # On loopback, at a port of its own: the one tor's HiddenServicePort names
@@ -201,6 +202,10 @@ max_clients = 100000
 # The service's address. When given, clearnet pages carry an Onion-Location
 # header pointing at the same page on it.
 # address = "<56 characters>.onion"
+# The expected hashes of a NAP submission's stamp, at [mcp]'s memory and
+# iterations: about 23 s of one core natively. Measure the attest page's
+# solver in Tor Browser before launch and set it for 20 to 30 s there.
+# nap_stamp_difficulty = 800
 
 # One block per network served. `name` is main, signet, testnet4, testnet5 or
 # regtest.

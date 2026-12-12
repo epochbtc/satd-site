@@ -493,8 +493,11 @@ defence (tor 0.4.8 or later; clients solve a puzzle only while the service
 is under load, and tor sets the difficulty) and a cap of 64 streams per
 circuit. A circuit costs a client little to replace, so these, not the
 per-circuit buckets alone, bound how fast an onion client can come back.
-NAP submission is not offered over the onion until it carries a
-proof-of-work stamp of its own.
+A NAP submission over the onion carries a proof-of-work stamp of its own
+(`[onion] nap_stamp_difficulty`, with `[mcp]` configured). Its default
+(800 expected hashes) was set from native measurement; before launch,
+time the attest page's solver in Tor Browser (at Standard, with script on)
+and set the difficulty so a stamp takes about 20 to 30 seconds there.
 
 Electrum and Esplora for wallets are not on this service: the PROXY line
 `HiddenServiceExportCircuitID` adds goes to every port of a service, and

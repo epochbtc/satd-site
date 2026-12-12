@@ -2402,6 +2402,7 @@ fn with_onion(mut config: Config) -> Config {
     config.onion = Some(satd_site::config::OnionConfig {
         listen: "127.0.0.1:0".parse().unwrap(),
         address: Some(ONION.into()),
+        nap_stamp_difficulty: satd_site::config::NAP_STAMP_DIFFICULTY,
     });
     config
 }
@@ -2604,8 +2605,9 @@ async fn onion_location_is_on_clearnet_pages_only() {
 }
 
 /// An onion visitor has no address of its own: the check names no
-/// requester, so the node only dials, and the onion side takes no NAP
-/// submission until its proof-of-work stamp exists.
+/// requester, so the node only dials. Without `[mcp]`, whose key and spent
+/// table a proof-of-work stamp needs, the onion side takes no NAP
+/// submission.
 #[tokio::test]
 async fn an_onion_check_names_no_requester_and_onion_takes_no_submission() {
     let (node, node_addr) = fake_node().await;

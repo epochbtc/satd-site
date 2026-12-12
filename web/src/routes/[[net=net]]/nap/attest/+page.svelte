@@ -2,8 +2,11 @@
 	import { page } from '$app/state';
 	import { slot } from '#lib/slot.js';
 	import { site, takeNapSubmit } from '#lib/site.svelte.js';
-	import { submitSlots, viewOfAnswer } from '#lib/nap-submit.js';
-	import { networkName, rate } from '#lib/format.js';
+	import { onMount } from 'svelte';
+	import { earnStamp, stampCommand, submitSlots, viewOfAnswer } from '#lib/nap-submit.js';
+	import { defaultWorkers } from '#lib/mcp.js';
+	import { SOLVER_INSTALL } from '#lib/mcp-page.js';
+	import { count, networkName, rate } from '#lib/format.js';
 	import NapNav from '#lib/NapNav.svelte';
 
 	const net = $derived(page.params.net ?? 'main');
@@ -20,14 +23,30 @@
 	// again: a value set on each update would wipe what the visitor typed.
 	const initialMessage = slot('ns_message', served.view?.message);
 	const initialSignature = slot('ns_signature', served.view?.signature);
+	const initialStamp = slot('ns_stamp_value', served.view?.stamp);
 	/** The answer to a submission sent with script on, and its network. */
 	let sent = $state(/** @type {{ net: string, view: import('#lib/nap-submit.js').SubmitView } | null} */ (null));
 	let sending = $state(false);
+	let mounted = $state(false);
+	onMount(() => (mounted = true));
+	// The stamp this page earns, with script on.
+	let earning = $state(false);
+	let hashes = $state(0);
+	let difficulty = $state(0);
+	/** @type {AbortController | null} */
+	let controller = null;
+	$effect(() => () => controller?.abort());
 	const view = $derived(
 		sent?.net === net ? sent.view : served.net === net ? served.view : null
 	);
 	const offered = $derived(site.napSubmitOffered[net] ?? true);
-	const ns = $derived(/** @type {Record<string, string | undefined>} */ (submitSlots(offered, view)));
+	// Over the onion a submission carries a proof-of-work stamp. The page
+	// was served with a challenge for its own network; with script off the
+	// visitor solves it on the command line and pastes the stamp.
+	const stampOffer = $derived(site.napStamp[net] ?? { asked: site.napStampAsked });
+	const ns = $derived(
+		/** @type {Record<string, string | undefined>} */ (submitSlots(offered, view, stampOffer))
+	);
 	/** @param {string} n */
 	const t = (n) => slot(n, ns[n]);
 	/** @param {'nap_submit' | 'nap_submit_global' | 'nap_submit_hourly'} k */
@@ -51,11 +70,40 @@
 		sending = true;
 		/** @type {import('#lib/nap-submit.js').SubmitView} */
 		let answer;
+		// A stamp pasted from the command line goes as it is; with none, and
+		// one needed, the page earns it first.
+		/** @type {string | { challenge: string, counter: number } | undefined} */
+		let stamp = String(data.get('stamp') ?? '').trim() || undefined;
+		if (!stamp && site.napStampAsked) {
+			controller?.abort();
+			controller = new AbortController();
+			earning = true;
+			hashes = 0;
+			difficulty = 0;
+			try {
+				stamp = await earnStamp(at, {
+					workers: defaultWorkers(),
+					signal: controller.signal,
+					onChallenge: (c) => (difficulty = c.difficulty),
+					onProgress: (p) => (hashes = p.hashes)
+				});
+			} catch {
+				earning = false;
+				sending = false;
+				sent = { net: at, view: { accepted: null, refusal: 'unavailable', retry_after_secs: null } };
+				return;
+			}
+			earning = false;
+		}
 		try {
 			const res = await fetch(`/api/v1/${at}/nap/submit`, {
 				method: 'POST',
 				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify({ message: data.get('message') ?? '', signature: data.get('signature') ?? '' }),
+				body: JSON.stringify({
+					message: data.get('message') ?? '',
+					signature: data.get('signature') ?? '',
+					...(stamp ? { stamp } : {})
+				}),
 				cache: 'no-store'
 			});
 			answer = viewOfAnswer(res.status, await res.json().catch(() => null));
@@ -80,6 +128,7 @@
 	data-ns={t('ns_state')}
 	data-reason={t('ns_reason')}
 	data-replaced={t('ns_replaced')}
+	data-stamp={t('ns_stamp')}
 >
 	<header class="pagehead">
 		<div>
@@ -243,10 +292,47 @@ anchor: &lt;height&gt; &lt;block hash&gt;</code
 					required
 					value={initialSignature}
 				></textarea>
+				<div class="stamp if-stamp">
+					<p class="context">
+						Over the onion each attestation carries a small proof of work, a stamp: about
+						{t('ns_stamp_difficulty')} hashes, 20 to 30 seconds of one core.
+						{#if mounted}This page earns it when you publish: keep the page open until it is sent.{/if}
+					</p>
+					<div class="if-challenge">
+						<p class="context">
+							{mounted ? 'Or, without script,' : 'With script off,'} install the solver, run the command,
+							and paste the line it prints below. The challenge is good through block
+							{t('ns_stamp_through')}.
+						</p>
+						<pre><code>{SOLVER_INSTALL}
+{stampCommand(t('ns_stamp_challenge'))}</code></pre>
+					</div>
+					<p class="notice if-stamp-wait">
+						This page carries no challenge for the command line right now: reload it in a minute for one.
+					</p>
+					<label for="stamp">Stamp{mounted ? ', or leave it empty for the page to earn one' : ''}</label>
+					<textarea
+						id="stamp"
+						name="stamp"
+						rows="2"
+						autocomplete="off"
+						autocapitalize="off"
+						spellcheck="false"
+						value={initialStamp}
+					></textarea>
+				</div>
 				<div class="row">
 					<button type="submit" disabled={sending}>Publish attestation</button>
-					<span class="note">{sending ? 'Sending…' : ''}</span>
+					<span class="note">{earning ? 'Earning the stamp…' : sending ? 'Sending…' : ''}</span>
 				</div>
+				{#if earning}
+					<p class="note" aria-live="polite">
+						{difficulty === 0
+							? 'Asking for a challenge…'
+							: `${count(hashes)} hashes of about ${count(difficulty)} expected.`}
+					</p>
+					<progress max={difficulty || 1} value={Math.min(hashes, difficulty)}></progress>
+				{/if}
 			</form>
 		</div>
 
@@ -295,6 +381,15 @@ anchor: &lt;height&gt; &lt;block hash&gt;</code
 			</p>
 			<p class="r-retry">The chain moved while the node checked it: send it again.</p>
 			<p class="r-unavailable">The node did not answer: try again later.</p>
+			<p class="r-stamp">
+				The proof-of-work stamp is missing, or does not solve this site’s challenge. Solve the challenge
+				on this page and paste the line the solver prints, whole.
+			</p>
+			<p class="r-stamp_stale">
+				The stamp’s challenge is too old, or its block has left the best chain: solve the new challenge
+				on this page.
+			</p>
+			<p class="r-stamp_spent">That stamp has already been used: solve the new challenge on this page.</p>
 		</section>
 
 		<section class="if-accepted answer" aria-labelledby="published" aria-live="polite">
@@ -409,7 +504,13 @@ anchor: &lt;height&gt; &lt;block hash&gt;</code
 	[data-reason]:not([data-reason='key_limit']) .r-key_limit,
 	[data-reason]:not([data-reason='store_full']) .r-store_full,
 	[data-reason]:not([data-reason='retry']) .r-retry,
-	[data-reason]:not([data-reason='unavailable']) .r-unavailable {
+	[data-reason]:not([data-reason='unavailable']) .r-unavailable,
+	[data-reason]:not([data-reason='stamp']) .r-stamp,
+	[data-reason]:not([data-reason='stamp_stale']) .r-stamp_stale,
+	[data-reason]:not([data-reason='stamp_spent']) .r-stamp_spent,
+	[data-stamp]:not([data-stamp='yes']):not([data-stamp='wait']) .if-stamp,
+	[data-stamp]:not([data-stamp='yes']) .if-challenge,
+	[data-stamp]:not([data-stamp='wait']) .if-stamp-wait {
 		display: none;
 	}
 	.if-offered .notice {
@@ -437,6 +538,18 @@ anchor: &lt;height&gt; &lt;block hash&gt;</code
 	}
 	.row .note {
 		margin: 0;
+	}
+	.stamp {
+		margin-top: 12px;
+	}
+	.stamp pre {
+		margin: 0.5rem 0;
+		white-space: pre-wrap;
+		word-break: break-all;
+	}
+	progress {
+		display: block;
+		width: 100%;
 	}
 	button:disabled {
 		opacity: 0.6;

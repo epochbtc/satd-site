@@ -6,6 +6,7 @@
 			"view": null,
 			"slots": {
 				"ns_offered": "yes",
+				"ns_stamp": "no",
 				"ns_state": "none"
 			}
 		},
@@ -15,6 +16,7 @@
 			"view": null,
 			"slots": {
 				"ns_offered": "no",
+				"ns_stamp": "no",
 				"ns_state": "none"
 			}
 		},
@@ -35,6 +37,7 @@
 			},
 			"slots": {
 				"ns_offered": "yes",
+				"ns_stamp": "no",
 				"ns_state": "accepted",
 				"ns_id": "abababababababababababababababababababababababababababababababab",
 				"ns_outpoint": "4a5e1e4baab89f3a32518a88c31bc87f618f76673e2cc77ab2127b7afdeda33b:3",
@@ -61,6 +64,7 @@
 			},
 			"slots": {
 				"ns_offered": "yes",
+				"ns_stamp": "no",
 				"ns_state": "accepted",
 				"ns_id": "abababababababababababababababababababababababababababababababab",
 				"ns_outpoint": "4a5e1e4baab89f3a32518a88c31bc87f618f76673e2cc77ab2127b7afdeda33b:3",
@@ -82,6 +86,7 @@
 			},
 			"slots": {
 				"ns_offered": "yes",
+				"ns_stamp": "no",
 				"ns_message": "NAP attestation v1\noutpoint: x",
 				"ns_signature": "smpAkcw",
 				"ns_state": "refused",
@@ -99,6 +104,7 @@
 			},
 			"slots": {
 				"ns_offered": "yes",
+				"ns_stamp": "no",
 				"ns_state": "refused",
 				"ns_reason": "busy",
 				"ns_retry": "1 minute"
@@ -116,6 +122,7 @@
 			},
 			"slots": {
 				"ns_offered": "yes",
+				"ns_stamp": "no",
 				"ns_message": "<b>&\"",
 				"ns_signature": "AA==",
 				"ns_state": "refused",
@@ -132,8 +139,120 @@
 			},
 			"slots": {
 				"ns_offered": "no",
+				"ns_stamp": "no",
 				"ns_state": "refused",
 				"ns_reason": "not_offered"
+			}
+		},
+		{
+			"name": "onion, a challenge on the page",
+			"offered": true,
+			"stamp": {
+				"asked": true,
+				"challenge": {
+					"network": "main",
+					"challenge": "AQRtYWlu-_x",
+					"height": 1000,
+					"block_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+					"algorithm": "argon2id",
+					"memory_kib": 65536,
+					"iterations": 1,
+					"difficulty": 800,
+					"valid_through_height": 1144
+				}
+			},
+			"view": null,
+			"slots": {
+				"ns_offered": "yes",
+				"ns_stamp": "yes",
+				"ns_stamp_challenge": "AQRtYWlu-_x",
+				"ns_stamp_difficulty": "800",
+				"ns_stamp_through": "1,144",
+				"ns_state": "none"
+			}
+		},
+		{
+			"name": "onion, no challenge can be made now",
+			"offered": true,
+			"stamp": {
+				"asked": true
+			},
+			"view": null,
+			"slots": {
+				"ns_offered": "yes",
+				"ns_stamp": "wait",
+				"ns_state": "none"
+			}
+		},
+		{
+			"name": "onion, limited, the unspent stamp shown back",
+			"offered": true,
+			"stamp": {
+				"asked": true,
+				"challenge": {
+					"network": "main",
+					"challenge": "AQRtYWlu-_x",
+					"height": 1000,
+					"block_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+					"algorithm": "argon2id",
+					"memory_kib": 65536,
+					"iterations": 1,
+					"difficulty": 800,
+					"valid_through_height": 1144
+				}
+			},
+			"view": {
+				"accepted": null,
+				"refusal": "limited",
+				"retry_after_secs": 1800,
+				"message": "m",
+				"signature": "s",
+				"stamp": "{\"challenge\":\"AQRtYWlu-_x\",\"counter\":512}"
+			},
+			"slots": {
+				"ns_offered": "yes",
+				"ns_stamp": "yes",
+				"ns_stamp_challenge": "AQRtYWlu-_x",
+				"ns_stamp_difficulty": "800",
+				"ns_stamp_through": "1,144",
+				"ns_stamp_value": "{\"challenge\":\"AQRtYWlu-_x\",\"counter\":512}",
+				"ns_message": "m",
+				"ns_signature": "s",
+				"ns_state": "refused",
+				"ns_reason": "limited",
+				"ns_retry": "30 minutes"
+			}
+		},
+		{
+			"name": "onion, the stamp refused",
+			"offered": true,
+			"stamp": {
+				"asked": true,
+				"challenge": {
+					"network": "main",
+					"challenge": "AQRtYWlu-_x",
+					"height": 1000,
+					"block_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+					"algorithm": "argon2id",
+					"memory_kib": 65536,
+					"iterations": 1,
+					"difficulty": 800,
+					"valid_through_height": 1144
+				}
+			},
+			"view": {
+				"accepted": null,
+				"refusal": "stamp_spent",
+				"retry_after_secs": null
+			},
+			"slots": {
+				"ns_offered": "yes",
+				"ns_stamp": "yes",
+				"ns_stamp_challenge": "AQRtYWlu-_x",
+				"ns_stamp_difficulty": "800",
+				"ns_stamp_through": "1,144",
+				"ns_state": "refused",
+				"ns_reason": "stamp_spent"
 			}
 		}
 	]

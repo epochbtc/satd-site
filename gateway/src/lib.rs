@@ -311,27 +311,38 @@ impl Shared<'_> {
                         tokio::spawn(endpoint.clone().run_sweeper(self.windows.clone()));
                         endpoint
                     });
-                Some(mcp::McpState::new(
+                // Over the onion a NAP submission carries a stamp: the
+                // mint's work at a difficulty of its own (plan D22).
+                let stamp_work = match (side, &config.onion) {
+                    (http::Side::Onion, Some(onion)) => Some(satd_site_pow::Work {
+                        difficulty: onion.nap_stamp_difficulty,
+                        ..mcp.work()
+                    }),
+                    _ => None,
+                };
+                Some(mcp::McpState::with_stamps(
                     mcp::Mint::new(key.clone(), mcp.work()),
                     self.windows.clone(),
                     spent.clone(),
                     limits,
                     mcp.verifiers,
                     endpoint,
+                    stamp_work,
                 ))
             }
             _ => None,
         };
-        // NAP submissions over the onion wait for the proof-of-work stamp
-        // a circuit's bucket needs beside it (plan D22): until then the
-        // onion side offers none.
+        // NAP submissions over the onion need a proof-of-work stamp beside
+        // the circuit's bucket (plan D22), and a stamp needs the mint's key
+        // and spent table: without [mcp] the onion side offers none.
+        let stamps = mcp.as_ref().is_some_and(mcp::McpState::stamps_asked);
         let submits = match side {
-            http::Side::Clearnet => self
+            http::Side::Onion if !stamps => Vec::new(),
+            _ => self
                 .submits
                 .iter()
                 .map(|(name, client)| http::NapSubmit::new(name.clone(), client.clone(), limits))
                 .collect(),
-            http::Side::Onion => Vec::new(),
         };
         let (trusted_proxies, onion_location) = match side {
             http::Side::Clearnet => (
