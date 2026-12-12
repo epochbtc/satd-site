@@ -115,7 +115,7 @@ pub struct OnionConfig {
     pub listen: SocketAddr,
     /// The service's address (`<56 characters>.onion`). When given, the
     /// site's clearnet pages carry an `Onion-Location` header pointing at
-    /// the same page on it.
+    /// the same page on it, and every page, on both sides, shows it.
     #[serde(default)]
     pub address: Option<String>,
     /// The expected number of hashes a NAP submission's proof-of-work

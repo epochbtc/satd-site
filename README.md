@@ -596,7 +596,9 @@ gateway keys onion clients by that circuit: one circuit, one bucket.
   proxy would.
 - **`Onion-Location`.** With `[onion] address` set, every clearnet page
   carries `Onion-Location: http://<address><path>`, so Tor Browser offers
-  the onion.
+  the onion. Every page, on both sides, also shows the address in its
+  footer, and the home page lists it as a way in, for Tor Browser;
+  `GET /api/v1/networks` names it as `onion`.
 
 A circuit costs a client little to replace: the per-circuit buckets slow a
 casual client, and tor's own defences (proof of work at the introduction

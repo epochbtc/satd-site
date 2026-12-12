@@ -248,7 +248,8 @@
 		</div>
 			<p class="note">
 				<code>GET</code> unless marked, answered from what the site last heard from its node.
-				<code>/api/v1/networks</code> lists the networks served. The
+				<code>/api/v1/networks</code> lists the networks served, and its <code>onion</code> is
+				the site’s own onion address for Tor Browser, or null without one. The
 				<a href="{prefix}/mcp">MCP endpoint</a> is at <code>{prefix}/mcp/</code> and takes a token<span class="if-rpc">; so does <a href="#rpc">JSON-RPC</a> at <code>{rpcPath(net)}</code></span>.
 				An <a href="{prefix}/nap/attest">attestation you publish</a> goes to the node, under the limits below.
 			</p>

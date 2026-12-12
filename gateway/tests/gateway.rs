@@ -848,7 +848,7 @@ async fn unknown_network_and_unknown_endpoint_are_404_json() {
     assert!(body.contains("no such endpoint"), "{body}");
     let (status, headers, body) = get(gw.addr, "/api/v1/networks").await;
     assert_eq!(status, 200);
-    assert_eq!(body, r#"{"networks":["regtest"]}"#);
+    assert_eq!(body, r#"{"networks":["regtest"],"onion":null}"#);
     assert_eq!(headers["x-content-type-options"], "nosniff");
 }
 
@@ -2736,5 +2736,61 @@ async fn the_built_pages_show_the_wallet_onion_where_it_is_configured() {
         assert!(!body.contains("__SATD_"), "{path}: {body}");
         assert!(body.contains(r#"data-wallet="no""#), "{path}");
         assert!(!body.contains(".onion:"), "{path}");
+    }
+}
+
+/// The site's own onion address, from `[onion] address`: named by the API
+/// and shown on every page, on both sides, with script off as sent.
+#[tokio::test]
+async fn the_api_and_pages_name_the_sites_onion_where_it_is_configured() {
+    let (_node, node_addr) = fake_node().await;
+    let gw = satd_site::start(&with_onion(config(node_addr)))
+        .await
+        .unwrap();
+    let (_, _, body) = get(gw.addr, "/api/v1/networks").await;
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v, json!({"networks": ["regtest"], "onion": ONION}));
+    let (_, _, body) = onion_get(gw.onion_addr.unwrap(), 3, "/api/v1/networks", "").await;
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["onion"], ONION);
+
+    let Some(build) = std::env::var_os("SATD_SITE_WEB_BUILD") else {
+        eprintln!("SATD_SITE_WEB_BUILD is not set; build web/ and set it to run the pages' half");
+        return;
+    };
+    let (_node, node_addr) = fake_node().await;
+    let mut c = with_onion(config(node_addr));
+    c.static_dir = Some(build.clone().into());
+    let gw = satd_site::start(&c).await.unwrap();
+    wait_for(gw.addr, "/api/v1/regtest/status", |s, _| s == 200).await;
+    let onion = gw.onion_addr.unwrap();
+    for path in ["/regtest", "/regtest/about", "/regtest/api", "/regtest/mcp"] {
+        let (_, _, clear) = get(gw.addr, path).await;
+        let (_, _, over_tor) = onion_get(onion, 5, path, "").await;
+        for body in [clear, String::from_utf8_lossy(&over_tor).into_owned()] {
+            assert!(!body.contains("__SATD_"), "{path}: {body}");
+            assert!(body.contains(r#"data-onion="yes""#), "{path}");
+            assert!(
+                body.contains(&format!(r#"href="http://{ONION}/""#)),
+                "{path}"
+            );
+            assert_eq!(embedded(&body).await["onion"], ONION, "{path}");
+        }
+    }
+    // The home page's entry for Tor Browser carries it too.
+    let (_, _, home) = get(gw.addr, "/regtest").await;
+    assert!(home.contains(r#"id="connect-tor""#), "{home}");
+
+    // None configured: hidden, and no address named.
+    let (_node, node_addr) = fake_node().await;
+    let mut c = config(node_addr);
+    c.static_dir = Some(build.into());
+    let gw = satd_site::start(&c).await.unwrap();
+    for path in ["/regtest", "/regtest/about"] {
+        let (_, _, body) = get(gw.addr, path).await;
+        assert!(!body.contains("__SATD_"), "{path}: {body}");
+        assert!(body.contains(r#"data-onion="no""#), "{path}");
+        assert!(!body.contains(".onion"), "{path}");
+        assert!(embedded(&body).await["onion"].is_null(), "{path}");
     }
 }

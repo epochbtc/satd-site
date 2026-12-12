@@ -72,6 +72,13 @@
 		].filter((e) => !mounted || e.text !== '')
 	);
 
+	// The site's own onion, for Tor Browser: the same address whichever way
+	// the visitor came. The gateway writes it into the page where `[onion]
+	// address` is set; without one, data-onion on <html> hides the entry with
+	// script off, and once the page runs it is not in the list.
+	const showTor = $derived(mounted ? site.onion !== null : true);
+	const torUrl = $derived(`http://${slot('site_onion', site.onion ?? undefined)}/`);
+
 	// Whether this site serves the MCP endpoint for the network: asked once
 	// the page runs. Until it says no, the entry is shown.
 	let mcp = $state(/** @type {Record<string, boolean>} */ ({}));
@@ -166,6 +173,19 @@
 						],
 						endpoints: walletEndpoints,
 						actions: [{ label: 'Ports and limits', href: `${prefix}/api#wallet` }]
+					}
+				]
+			: []),
+		...(showTor
+			? [
+					{
+						id: 'tor',
+						tab: 'Tor Browser',
+						hint: 'This site on Tor',
+						title: 'Open this site over Tor',
+						pitch:
+							'The same pages, the MCP endpoint and the API at an onion address of the site’s own, for Tor Browser.',
+						endpoints: [{ label: 'Onion address', text: torUrl }]
 					}
 				]
 			: []),
@@ -392,7 +412,8 @@
 	[data-events='no'] :global(#connect-events),
 	[data-wallet='no'] :global(#connect-wallet),
 	[data-wallet-electrum='no'] :global(#connect-wallet-electrum),
-	[data-wallet-esplora='no'] :global(#connect-wallet-esplora) {
+	[data-wallet-esplora='no'] :global(#connect-wallet-esplora),
+	:global(html:not([data-onion='yes'])) :global(#connect-tor) {
 		display: none;
 	}
 	[data-fresh='stale'] .tip-line,

@@ -200,7 +200,7 @@ max_clients = 100000
 # (deploy/torrc forwards to 127.0.0.1:8381).
 # listen = "127.0.0.1:8381"
 # The service's address. When given, clearnet pages carry an Onion-Location
-# header pointing at the same page on it.
+# header pointing at the same page on it, and every page shows it.
 # address = "<56 characters>.onion"
 # The expected hashes of a NAP submission's stamp, at [mcp]'s memory and
 # iterations: about 23 s of one core natively. Measure the attest page's

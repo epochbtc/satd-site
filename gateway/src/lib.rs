@@ -388,6 +388,8 @@ impl Shared<'_> {
             rpc: rpc::RpcState::new(config).map_err(StartError::Rpc)?,
             events: events::EventsState::new(config, &self.events_nodes, side),
             wallet: config.wallet_onion.clone(),
+            // Shown on both sides' pages, unlike `onion_location`.
+            site_onion: config.onion.as_ref().and_then(|o| o.address.clone()),
         })
     }
 }
