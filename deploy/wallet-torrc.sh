@@ -26,26 +26,30 @@
 #
 #   ELECTRUM_PORT_<net>    the onion's Electrum port; "none" to serve none
 #   ESPLORA_PORT_<net>     the onion's Esplora port; "none" to serve none
-#   ELECTRUM_TARGET_<net>  the node's -electrumbind (default: 127.0.0.1 and
-#                          the onion's port)
-#   ESPLORA_TARGET_<net>   the node's -esplorabind (default: 127.0.0.1 and
-#                          the onion's port)
+#   ELECTRUM_TARGET_<net>  the node's -electrumproxybind (-electrumbind with
+#                          WALLET_CIRCUIT_ID=0); default: 127.0.0.1 and the
+#                          onion's port
+#   ESPLORA_TARGET_<net>   the node's -esploraproxybind (-esplorabind with
+#                          WALLET_CIRCUIT_ID=0); default: 127.0.0.1 and the
+#                          onion's port
 #
 # The default ports are the ones wallets expect: Electrum's as electrs uses
 # them (50001, 60601 on signet, 40001 on testnet4, 60401 on regtest) and
 # Esplora's as Blockstream's server does (3000, 3003 on signet, 3002 on
 # regtest; 3004 on testnet4, which has no convention). testnet5 has none:
-# give both ports. satd binds Electrum and Esplora to the same two ports on
-# every network unless told otherwise, so on a host that serves more than
-# one network set -electrumbind and -esplorabind on each node to its target.
+# give both ports. Each node needs its own target ports: on a host that
+# serves more than one network, give each node its own binds.
 #
 # By default the service sends a PROXY line naming each client's circuit
 # (HiddenServiceExportCircuitID haproxy), so the node can hold each circuit
-# to its own limits. That needs satd 0.8.1 or later with
-# -electrumproxyprotocol=1 and -esploraproxyprotocol=1 on every node served
-# here: with them off, the node reads the PROXY line as a request and fails
-# the connection; with them on and WALLET_CIRCUIT_ID=0, the node closes every
-# connection. Never put the site's port here, or the site's onion keys here:
+# to its own limits. That needs satd 0.8.1 or later with a PROXY listener at
+# each target: -electrumproxybind and -esploraproxybind, and
+# -esploraproxyauth=none so wallets need no credentials. Those listeners
+# take only connections that start with a PROXY line; the node's other
+# listeners, and whatever uses them, stay as they are. A plain listener
+# reads the PROXY line as a request and fails the connection, so with
+# WALLET_CIRCUIT_ID=0 point the targets at -electrumbind and -esplorabind
+# instead. Never put the site's port here, or the site's onion keys here:
 # the two are separate services with separate keys.
 set -euo pipefail
 
@@ -213,12 +217,12 @@ for l in "${lines[@]}"; do
 	echo "$l"
 done
 if [ "$circuit_id" = 1 ]; then
-	echo "wallet-torrc.sh: this file sends a PROXY line; reload tor with it only after every node it serves runs satd 0.8.1 or later with -electrumproxyprotocol=1 and -esploraproxyprotocol=1 (WALLET_CIRCUIT_ID=0 for an older node)" >&2
+	echo "wallet-torrc.sh: this file sends a PROXY line; reload tor with it only after every node it serves runs satd 0.8.1 or later with -electrumproxybind and -esploraproxybind at these targets (WALLET_CIRCUIT_ID=0, with the targets at -electrumbind and -esplorabind, for an older node)" >&2
 	cat <<EOF
 
 # Start each connection with a PROXY line naming the client's circuit, so
 # the node keys its per-client limits on the circuit (satd 0.8.1 or later,
-# with -electrumproxyprotocol=1 and -esploraproxyprotocol=1).
+# with -electrumproxybind and -esploraproxybind at these targets).
 HiddenServiceExportCircuitID haproxy
 EOF
 else
