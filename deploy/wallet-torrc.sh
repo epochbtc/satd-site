@@ -213,6 +213,7 @@ for l in "${lines[@]}"; do
 	echo "$l"
 done
 if [ "$circuit_id" = 1 ]; then
+	echo "wallet-torrc.sh: this file sends a PROXY line; reload tor with it only after every node it serves runs satd 0.8.1 or later with -electrumproxyprotocol=1 and -esploraproxyprotocol=1 (WALLET_CIRCUIT_ID=0 for an older node)" >&2
 	cat <<EOF
 
 # Start each connection with a PROXY line naming the client's circuit, so

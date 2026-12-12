@@ -574,7 +574,15 @@ PROXY line tor sends and holds each circuit to limits of its own. Both must
 be on, because tor sends the line to every port of the service; with them
 off the node fails every wallet connection. A node older than 0.8.1 cannot
 read the line: generate the file with `WALLET_CIRCUIT_ID=0`, and the
-per-client rows below do not apply. With the options on, the node accepts
+per-client rows below do not apply.
+
+Order matters, because tor and the node must agree on the line. To turn it
+on: upgrade each node the wallet onion serves to 0.8.1 or later, restart it
+with both options, then generate the file (the default) and reload tor.
+Until tor reloads, wallets cannot connect: keep the gap short. To go back
+to an older node, generate the file with `WALLET_CIRCUIT_ID=0` and reload
+tor first, then downgrade. The script reminds you of this on stderr each
+time it writes a file that sends the line. With the options on, the node accepts
 connections on those servers only through tor (or another PROXY sender on
 loopback), so a wallet on the same host goes through the onion too.
 
