@@ -616,8 +616,9 @@ nowhere else: no clearnet Electrum port, no Esplora over HTTPS.
   configuration: one Electrum port and one Esplora port per network. Like
   the site's onion it starts each connection with a PROXY line naming the
   client's circuit (`HiddenServiceExportCircuitID`), which satd 0.8.1 and
-  later read on Electrum and Esplora with `-electrumproxyprotocol=1` and
-  `-esploraproxyprotocol=1`.
+  later read on PROXY listeners of their own (`-electrumproxybind`,
+  `-esploraproxybind`), beside the node's ordinary Electrum and Esplora
+  listeners.
 - **Open to wallets.** No token, no account and no proof-of-work stamp,
   broadcast included (Electrum's `blockchain.transaction.broadcast`,
   Esplora's `POST /tx`): a wallet cannot solve a stamp. The site's onion
