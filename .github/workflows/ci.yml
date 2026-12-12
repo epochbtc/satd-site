@@ -81,13 +81,10 @@ jobs:
       - name: ShellCheck
         run: shellcheck deploy/*.sh deploy/firewall/*.sh deploy/ci/*.sh
       # The wallet onion's torrc: generated for every network with a default,
-      # and never with the PROXY line the node's servers cannot read.
+      # never with the PROXY line the node's servers cannot read, and refused
+      # for settings that would make a broken or unsafe one.
       - name: Wallet onion torrc
-        run: |
-          WALLET_NETWORKS="main signet testnet4 regtest" deploy/wallet-torrc.sh > "$RUNNER_TEMP/wallet.conf"
-          grep -c '^HiddenServicePort ' "$RUNNER_TEMP/wallet.conf" | grep -qx 8
-          if grep -q '^HiddenServiceExportCircuitID' "$RUNNER_TEMP/wallet.conf"; then exit 1; fi
-          WALLET_NETWORKS="main signet" deploy/wallet-torrc.sh --toml
+        run: deploy/ci/wallet-torrc-test.sh
       - name: nftables syntax
         run: |
           command -v nft >/dev/null || sudo apt-get install -y --no-install-recommends nftables

@@ -12,7 +12,8 @@
 #
 # Settings, from the environment:
 #
-#   WALLET_NETWORKS     networks to serve, space-separated (default: main)
+#   WALLET_NETWORKS     networks to serve, space-separated (default: main;
+#                       set but empty is refused)
 #   WALLET_HS_DIR       the service's key directory
 #                       (default: /var/lib/tor/satd-site-wallet/)
 #   WALLET_MAX_STREAMS  streams one circuit may hold open (default: 16)
@@ -41,9 +42,22 @@
 # services with separate keys.
 set -euo pipefail
 
-networks=${WALLET_NETWORKS:-main}
+# Unset is main; set but empty is no network, which is refused below.
+networks=${WALLET_NETWORKS-main}
 hs_dir=${WALLET_HS_DIR:-/var/lib/tor/satd-site-wallet/}
 max_streams=${WALLET_MAX_STREAMS:-16}
+
+case "$hs_dir" in
+/*) ;;
+*)
+	echo "WALLET_HS_DIR: $hs_dir is not an absolute path" >&2
+	exit 1
+	;;
+esac
+if ! [[ "$max_streams" =~ ^[0-9]+$ ]] || [ "$max_streams" -lt 1 ] || [ "$max_streams" -gt 65535 ]; then
+	echo "WALLET_MAX_STREAMS: $max_streams is not a number from 1 to 65535" >&2
+	exit 1
+fi
 
 toml=0
 case "${1:-}" in
@@ -95,13 +109,24 @@ target_of() { # <net> <electrum|esplora> <port>
 	local var
 	var="$(echo "$2" | tr '[:lower:]' '[:upper:]')_TARGET_$1"
 	local target=${!var:-127.0.0.1:$3}
-	case "$target" in
-	127.* | "[::1]":*) echo "$target" ;;
-	*)
-		echo "$var: $target is not on loopback; the node's servers stay on loopback" >&2
+	local port=
+	if [[ "$target" =~ ^127\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3}):([0-9]+)$ ]]; then
+		local octet
+		for octet in "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}"; do
+			if [ "$((10#$octet))" -gt 255 ]; then
+				port=
+				break
+			fi
+			port=${BASH_REMATCH[4]}
+		done
+	elif [[ "$target" =~ ^\[::1\]:([0-9]+)$ ]]; then
+		port=${BASH_REMATCH[1]}
+	fi
+	if [ -z "$port" ] || [ "${#port}" -gt 5 ] || [ "$((10#$port))" -lt 1 ] || [ "$((10#$port))" -gt 65535 ]; then
+		echo "$var: $target is not 127.x.x.x:<port> or [::1]:<port> with a port from 1 to 65535; the node's servers stay on loopback" >&2
 		return 1
-		;;
-	esac
+	fi
+	echo "$target"
 }
 
 seen_ports=" "
@@ -138,6 +163,11 @@ for net in $networks; do
 	done
 	blocks+=("$block")
 done
+
+if [ "${#lines[@]}" -eq 0 ]; then
+	echo "WALLET_NETWORKS: no network given, so no port to serve" >&2
+	exit 1
+fi
 
 if [ "$toml" = 1 ]; then
 	echo "[wallet_onion]"
