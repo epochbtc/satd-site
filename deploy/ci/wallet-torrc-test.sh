@@ -60,6 +60,8 @@ refused "an octet over 255" ELECTRUM_TARGET_main=127.0.0.256:50001
 refused "a key directory with a newline" "WALLET_HS_DIR=/var/lib/tor/x
 HiddenServiceExportCircuitID haproxy"
 refused "a key directory with a space" "WALLET_HS_DIR=/var/lib/tor/a b"
+refused "a 20-digit stream cap" WALLET_MAX_STREAMS=99999999999999999999
+refused "a 20-digit port" ELECTRUM_PORT_main=99999999999999999999
 refused "an address that is not a v3 onion" WALLET_ADDRESS=example.onion
 refused "an address with a quote" "WALLET_ADDRESS=$(printf 'a%.0s' $(seq 56)).onion\""
 refused "a short address" ELECTRUM_TARGET_main=127.0.1:50001

@@ -57,7 +57,7 @@ if [ -n "${WALLET_ADDRESS+x}" ] && ! [[ "$WALLET_ADDRESS" =~ ^[a-z2-7]{56}\.onio
 	echo "WALLET_ADDRESS: $WALLET_ADDRESS is not a v3 onion address" >&2
 	exit 1
 fi
-if ! [[ "$max_streams" =~ ^[0-9]+$ ]] || [ "$max_streams" -lt 1 ] || [ "$max_streams" -gt 65535 ]; then
+if ! [[ "$max_streams" =~ ^[1-9][0-9]{0,4}$ ]] || [ "$max_streams" -gt 65535 ]; then
 	echo "WALLET_MAX_STREAMS: $max_streams is not a number from 1 to 65535" >&2
 	exit 1
 fi
@@ -101,7 +101,7 @@ port_of() { # <net> <electrum|esplora>
 		echo "$var: no default port for $1; set it, or set it to none" >&2
 		return 1
 	fi
-	if ! [[ "$port" =~ ^[0-9]+$ ]] || [ "$port" -lt 1 ] || [ "$port" -gt 65535 ]; then
+	if ! [[ "$port" =~ ^[1-9][0-9]{0,4}$ ]] || [ "$port" -gt 65535 ]; then
 		echo "$var: $port is not a port" >&2
 		return 1
 	fi
