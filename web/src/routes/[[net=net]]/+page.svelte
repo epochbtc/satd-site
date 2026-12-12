@@ -2,12 +2,13 @@
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
 	import { slot } from '#lib/slot.js';
-	import { site, statusSlots, follow, followCrawl, askRpc, askEvents } from '#lib/site.svelte.js';
+	import { site, statusSlots, follow, followCrawl, askRpc, askEvents, askWallet } from '#lib/site.svelte.js';
 	import { crawlSlots } from '#lib/crawl.js';
 	import { networkName } from '#lib/format.js';
 	import { claudeCommand, endpointPath } from '#lib/mcp-page.js';
 	import { curlCall, rpcPath, yesNo } from '#lib/rpc-page.js';
 	import { GO_SDK, RUST_SDK, goSnippet, offered, rustSnippet } from '#lib/events-page.js';
+	import { served } from '#lib/wallet-page.js';
 	import Connect from '#lib/Connect.svelte';
 
 	const net = $derived(page.params.net ?? 'main');
@@ -56,6 +57,20 @@
 	$effect(() => askEvents(net));
 	const showEvents = $derived(mounted ? events?.offered === true : true);
 	const eventsUrl = $derived(slot('events_url', events?.url));
+
+	// The wallet onion: an onion service of its own carrying the node's
+	// Electrum and Esplora, which the gateway names in the page where it is
+	// configured. With script off the gateway's yes and no hide the entry,
+	// or the one server of the two a network lacks.
+	const wallet = $derived(site.wallet[net]);
+	$effect(() => askWallet(net));
+	const showWallet = $derived(mounted ? wallet?.offered === true : true);
+	const walletEndpoints = $derived(
+		[
+			{ id: 'connect-wallet-electrum', label: 'Electrum (TCP, no SSL)', text: slot('wallet_electrum', wallet?.electrum) },
+			{ id: 'connect-wallet-esplora', label: 'Esplora', text: slot('wallet_esplora', wallet?.esplora) }
+		].filter((e) => !mounted || e.text !== '')
+	);
 
 	// Whether this site serves the MCP endpoint for the network: asked once
 	// the page runs. Until it says no, the entry is shown.
@@ -133,6 +148,24 @@
 							{ label: 'Go SDK', href: GO_SDK, external: true },
 							{ label: 'What it streams', href: `${prefix}/api#events` }
 						]
+					}
+				]
+			: []),
+		...(showWallet
+			? [
+					{
+						id: 'wallet',
+						tab: 'Your wallet',
+						hint: 'Electrum, Esplora',
+						title: 'Point your wallet at this node',
+						pitch:
+							'Electrum and Esplora over Tor, at an onion address of their own: balances, history, fees, and broadcasting your transactions. No account and no token.',
+						points: [
+							'Tor only: use a wallet that connects through Tor, such as Sparrow or Electrum with a Tor proxy.',
+							'Electrum is plain TCP: Tor already encrypts the link, so leave SSL off.'
+						],
+						endpoints: walletEndpoints,
+						actions: [{ label: 'Ports and limits', href: `${prefix}/api#wallet` }]
 					}
 				]
 			: []),
@@ -215,6 +248,9 @@
 		aria-labelledby="connect-h"
 		data-rpc={slot('rpc_offered', yesNo(rpc, 'offered'))}
 		data-events={slot('events_offered', offered(events))}
+		data-wallet={slot('wallet_offered', served(wallet))}
+		data-wallet-electrum={slot('wallet_has_electrum', served(wallet, 'electrum'))}
+		data-wallet-esplora={slot('wallet_has_esplora', served(wallet, 'esplora'))}
 	>
 		<h2 id="connect-h">Connect to the node</h2>
 		<p class="h2sub">Every address below is copy and paste.</p>
@@ -353,7 +389,10 @@
 	[data-crawl]:not([data-crawl='counting']) .if-counting,
 	[data-crawl='counting'] .if-not-counting,
 	[data-rpc='no'] :global(#connect-rpc),
-	[data-events='no'] :global(#connect-events) {
+	[data-events='no'] :global(#connect-events),
+	[data-wallet='no'] :global(#connect-wallet),
+	[data-wallet-electrum='no'] :global(#connect-wallet-electrum),
+	[data-wallet-esplora='no'] :global(#connect-wallet-esplora) {
 		display: none;
 	}
 	[data-fresh='stale'] .tip-line,

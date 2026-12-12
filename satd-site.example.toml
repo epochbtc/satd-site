@@ -207,6 +207,25 @@ max_clients = 100000
 # solver in Tor Browser before launch and set it for 20 to 30 s there.
 # nap_stamp_difficulty = 800
 
+# The wallet onion: an onion service of its own, apart from the site's, on
+# which tor forwards straight to the node's Electrum and Esplora servers for
+# wallets (deploy/README.md, "The wallet onion"). The gateway does not serve
+# it and never sees its traffic; it only lists it, on the home page and
+# /api, as the wallet onion address. Open to wallets with no token and no
+# stamp, broadcast included. deploy/wallet-torrc.sh --toml prints this block
+# with the ports it gave tor. Without it the pages show no wallet onion.
+# [wallet_onion]
+# address = "<56 characters>.onion"
+#
+# One block per network it serves, with the onion's ports as tor's
+# HiddenServicePort lines name them: Electrum (plain TCP) and Esplora (HTTP,
+# at the root), either or both, each port once on the address. A network
+# without a block is not listed.
+# [[wallet_onion.network]]
+# name = "main"
+# electrum_port = 50001
+# esplora_port = 3000
+
 # One block per network served. `name` is main, signet, testnet4, testnet5 or
 # regtest.
 [[network]]

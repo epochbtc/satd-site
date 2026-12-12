@@ -1,0 +1,187 @@
+#!/usr/bin/env bash
+# Print the wallet onion's tor configuration: a second onion service, apart
+# from the site's, that carries the node's Electrum and Esplora servers for
+# wallets, one pair of ports per network (deploy/README.md, "The wallet
+# onion"). Install what it prints as /etc/tor/torrc.d/satd-site-wallet.conf:
+#
+#   WALLET_NETWORKS="main signet" deploy/wallet-torrc.sh |
+#     sudo install -D -m 0644 /dev/stdin /etc/tor/torrc.d/satd-site-wallet.conf
+#
+# With --toml it prints the [wallet_onion] block for satd-site.toml instead,
+# with the same ports, for the address tor made (WALLET_ADDRESS).
+#
+# Settings, from the environment:
+#
+#   WALLET_NETWORKS     networks to serve, space-separated (default: main)
+#   WALLET_HS_DIR       the service's key directory
+#                       (default: /var/lib/tor/satd-site-wallet/)
+#   WALLET_MAX_STREAMS  streams one circuit may hold open (default: 16)
+#   WALLET_ADDRESS      the service's address, for --toml
+#
+# and, for each network <net> (main, signet, testnet4, testnet5, regtest):
+#
+#   ELECTRUM_PORT_<net>    the onion's Electrum port; "none" to serve none
+#   ESPLORA_PORT_<net>     the onion's Esplora port; "none" to serve none
+#   ELECTRUM_TARGET_<net>  the node's -electrumbind (default: 127.0.0.1 and
+#                          the onion's port)
+#   ESPLORA_TARGET_<net>   the node's -esplorabind (default: 127.0.0.1 and
+#                          the onion's port)
+#
+# The default ports are the ones wallets expect: Electrum's as electrs uses
+# them (50001, 60601 on signet, 40001 on testnet4, 60401 on regtest) and
+# Esplora's as Blockstream's server does (3000, 3003 on signet, 3002 on
+# regtest; 3004 on testnet4, which has no convention). testnet5 has none:
+# give both ports. satd binds Electrum and Esplora to the same two ports on
+# every network unless told otherwise, so on a host that serves more than
+# one network set -electrumbind and -esplorabind on each node to its target.
+#
+# This service has no HiddenServiceExportCircuitID: the node's Electrum and
+# Esplora servers do not read a PROXY line. Never add one, and never put the
+# site's port here, or the site's onion keys here: the two are separate
+# services with separate keys.
+set -euo pipefail
+
+networks=${WALLET_NETWORKS:-main}
+hs_dir=${WALLET_HS_DIR:-/var/lib/tor/satd-site-wallet/}
+max_streams=${WALLET_MAX_STREAMS:-16}
+
+toml=0
+case "${1:-}" in
+--toml) toml=1 ;;
+"") ;;
+*)
+	echo "usage: $0 [--toml]" >&2
+	exit 2
+	;;
+esac
+
+default_port() { # <net> <electrum|esplora>
+	case "$1:$2" in
+	main:electrum) echo 50001 ;;
+	main:esplora) echo 3000 ;;
+	signet:electrum) echo 60601 ;;
+	signet:esplora) echo 3003 ;;
+	testnet4:electrum) echo 40001 ;;
+	testnet4:esplora) echo 3004 ;;
+	regtest:electrum) echo 60401 ;;
+	regtest:esplora) echo 3002 ;;
+	*) echo "" ;;
+	esac
+}
+
+# The onion's port for one server of one network: the override, or the
+# default; empty for none.
+port_of() { # <net> <electrum|esplora>
+	local var
+	var="$(echo "$2" | tr '[:lower:]' '[:upper:]')_PORT_$1"
+	local port
+	port=${!var-$(default_port "$1" "$2")}
+	if [ "$port" = none ]; then
+		echo ""
+		return
+	fi
+	if [ -z "$port" ]; then
+		echo "$var: no default port for $1; set it, or set it to none" >&2
+		return 1
+	fi
+	if ! [[ "$port" =~ ^[0-9]+$ ]] || [ "$port" -lt 1 ] || [ "$port" -gt 65535 ]; then
+		echo "$var: $port is not a port" >&2
+		return 1
+	fi
+	echo "$port"
+}
+
+target_of() { # <net> <electrum|esplora> <port>
+	local var
+	var="$(echo "$2" | tr '[:lower:]' '[:upper:]')_TARGET_$1"
+	local target=${!var:-127.0.0.1:$3}
+	case "$target" in
+	127.* | "[::1]":*) echo "$target" ;;
+	*)
+		echo "$var: $target is not on loopback; the node's servers stay on loopback" >&2
+		return 1
+		;;
+	esac
+}
+
+seen_ports=" "
+lines=()
+blocks=()
+for net in $networks; do
+	case "$net" in
+	main | signet | testnet4 | testnet5 | regtest) ;;
+	*)
+		echo "WALLET_NETWORKS: $net is not main, signet, testnet4, testnet5 or regtest" >&2
+		exit 1
+		;;
+	esac
+	electrum=$(port_of "$net" electrum)
+	esplora=$(port_of "$net" esplora)
+	if [ -z "$electrum" ] && [ -z "$esplora" ]; then
+		echo "$net: neither Electrum nor Esplora; leave it out of WALLET_NETWORKS" >&2
+		exit 1
+	fi
+	block="[[wallet_onion.network]]"$'\n'"name = \"$net\""
+	for kind in electrum esplora; do
+		port=${!kind}
+		[ -n "$port" ] || continue
+		case "$seen_ports" in
+		*" $port "*)
+			echo "$net: port $port is used twice; each server needs a port of its own" >&2
+			exit 1
+			;;
+		esac
+		seen_ports="$seen_ports$port "
+		target=$(target_of "$net" "$kind" "$port")
+		lines+=("# $net, $kind"$'\n'"HiddenServicePort $port $target")
+		block+=$'\n'"${kind}_port = $port"
+	done
+	blocks+=("$block")
+done
+
+if [ "$toml" = 1 ]; then
+	echo "[wallet_onion]"
+	echo "address = \"${WALLET_ADDRESS:-<56 characters>.onion}\""
+	for b in "${blocks[@]}"; do
+		echo
+		echo "$b"
+	done
+	exit 0
+fi
+
+cat <<EOF
+# The wallet onion: the node's Electrum and Esplora for wallets, generated by
+# deploy/wallet-torrc.sh. A service of its own, apart from the site's.
+# Include it from /etc/tor/torrc:
+#
+#   %include /etc/tor/torrc.d/satd-site-wallet.conf
+#
+# Needs tor 0.4.8 or later for the proof-of-work defence.
+#
+# Back up hs_ed25519_secret_key offline, as the site's (deploy/README.md):
+# it IS the wallet onion address. Never copy it to another online host.
+
+HiddenServiceDir $hs_dir
+
+EOF
+for l in "${lines[@]}"; do
+	echo "$l"
+done
+cat <<EOF
+
+# No HiddenServiceExportCircuitID: the node's Electrum and Esplora servers do
+# not read a PROXY line. Every client therefore reaches them from loopback,
+# and the node's per-address caps do not tell one from another: these
+# defences, and the node's own totals, are the limits here.
+#
+# Rate-limit introductions at the introduction points.
+HiddenServiceEnableIntroDoSDefense 1
+# Clients solve a proof of work when the service is under load; tor raises
+# the difficulty on its own as the queue grows, and drops it when the load
+# passes.
+HiddenServicePoWDefensesEnabled 1
+# Bound streams per circuit, and close a circuit that asks for more. A
+# wallet holds one Electrum connection, or a few Esplora requests at once.
+HiddenServiceMaxStreams $max_streams
+HiddenServiceMaxStreamsCloseCircuit 1
+EOF

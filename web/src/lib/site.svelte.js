@@ -5,6 +5,7 @@ import { keepNodeAnswer } from './nodes.js';
 import { keepKeyAnswer, keyJson } from './nap.js';
 import { keepRpcAnswer } from './rpc-page.js';
 import { keepEventsAnswer } from './events-page.js';
+import { keepWalletAnswer } from './wallet-page.js';
 
 /**
  * @typedef {object} NodeStatus
@@ -43,6 +44,7 @@ import { keepEventsAnswer } from './events-page.js';
  * @property {import('./check.js').CheckView} [check]  the check the visitor just asked for, on the page answering their form
  * @property {import('./rpc-page.js').RpcInfo} [rpc]  the network's JSON-RPC endpoint: whether it is served, and what it takes
  * @property {import('./events-page.js').EventsInfo} [events]  the network's event stream for the SDKs: whether it is served from here, where, and its caps
+ * @property {import('./wallet-page.js').WalletInfo} [wallet]  the wallet onion's Electrum and Esplora for the network, where it serves them
  * @property {boolean} [nap_submit_offered]  whether the site takes NAP attestations on the network
  * @property {import('./nap-submit.js').SubmitView} [nap_submit]  the submission the visitor just sent, on the page answering their form
  * @property {import('./nap-submit.js').StampOffer} [nap_stamp]  on the attest page: whether a submission needs a stamp, and a challenge for one
@@ -174,6 +176,12 @@ export const site = $state({
 	 */
 	events: embedded?.events ? { [embedded.network]: embedded.events } : {},
 	/**
+	 * The wallet onion's servers, per network: seeded from the page the
+	 * gateway served, then asked for (`askWallet`).
+	 * @type {Record<string, import('./wallet-page.js').WalletInfo>}
+	 */
+	wallet: embedded?.wallet ? { [embedded.network]: embedded.wallet } : {},
+	/**
 	 * Pages of the node explorer's list, by network and query string
 	 * (`main?network=ipv4`): seeded from the page the gateway served.
 	 * @type {Record<string, import('./nodes.js').ListPage | null>}
@@ -237,6 +245,21 @@ export function askEvents(network) {
 		.then((v) => {
 			const info = keepEventsAnswer(v);
 			if (info) site.events[network] = info;
+		})
+		.catch(() => {});
+}
+
+/**
+ * Ask the gateway where the wallet onion serves a network, once.
+ * @param {string} network
+ */
+export function askWallet(network) {
+	if (site.wallet[network]) return;
+	fetch(`/api/v1/${network}/wallet`)
+		.then((r) => (r.ok ? r.json() : null))
+		.then((v) => {
+			const info = keepWalletAnswer(v);
+			if (info) site.wallet[network] = info;
 		})
 		.catch(() => {});
 }

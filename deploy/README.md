@@ -1,7 +1,8 @@
 # Deploying satd-site
 
 How to run the site on a server of your own: the gateway behind Caddy, an
-onion service through tor, and a satd node beside them. Everything here is
+onion service through tor, a second onion service for wallets, and a satd
+node beside them. Everything here is
 an example to adapt. Host-specific values (names, the onion address, ports)
 go in files you write on the host from the examples and keep there.
 
@@ -10,6 +11,7 @@ go in files you write on the host from the examples and keep there.
                                                    ├── satd JSON-RPC (loopback)
  onion 80 ── tor ── gateway `[onion] listen` ──────┘
              (PROXY line: the circuit's ID)
+ wallet onion ── tor ──────────────────────────────── satd Electrum, Esplora (loopback)
  P2P ports ────────────────────────────────────────── satd
 ```
 
@@ -21,6 +23,7 @@ go in files you write on the host from the examples and keep there.
 | `site.env.example` | `/etc/caddy/satd-site.env`, filled in |
 | `systemd/caddy-satd-site.conf` | `/etc/systemd/system/caddy.service.d/satd-site.conf` |
 | `torrc` | `/etc/tor/torrc.d/satd-site.conf`, included from `/etc/tor/torrc` |
+| `wallet-torrc.sh` | prints `/etc/tor/torrc.d/satd-site-wallet.conf`, included from `/etc/tor/torrc` |
 | `firewall/firewalld.sh` or `firewall/nftables.conf` | run, or load, once |
 | `check-exposure.sh` | run from another machine after every change |
 
@@ -94,6 +97,7 @@ The node flags the site uses, on each network it serves:
 | `-mcp`, `-mcpport=<port>`, `-mcpauth` | The public MCP endpoint (`/mcp/`). Leave `-mcpbind` at its default, loopback: the gateway is the only client. `-mcpauth` makes the node check the gateway's token, so only `mcp:read`'s tools exist for it. |
 | `-eventsgrpcbind=127.0.0.1:<port>`, `-eventsgrpcauth` | The event stream for the SDKs. On loopback: the gateway is the only client. `-eventsgrpcauth` makes the node check the gateway's token. Leave `-eventsregion` unset; the gateway strips it all the same. |
 | `-rpcbind=127.0.0.1` | RPC on loopback only. |
+| `-electrum=1`, `-electrumbind=127.0.0.1:<port>`, `-esplorabind=127.0.0.1:<port>` | The wallet onion, if you serve one: [below](#the-wallet-onion), with the limits to set. |
 
 ## 2. The gateway's tokens
 
@@ -501,7 +505,110 @@ and set the difficulty so a stamp takes about 20 to 30 seconds there.
 
 Electrum and Esplora for wallets are not on this service: the PROXY line
 `HiddenServiceExportCircuitID` adds goes to every port of a service, and
-the node's Electrum and Esplora servers do not read it.
+the node's Electrum and Esplora servers do not read it. They have an onion
+of their own, next.
+
+### The wallet onion
+
+A second onion service, with its own key and address, carries the node's
+Electrum and Esplora servers for wallets, and nothing else (plan D24).
+tor forwards it straight to the servers on loopback, without a PROXY line;
+the gateway is not in the path. It is open to wallets: no token, no
+account and no proof-of-work stamp, broadcast included (a wallet cannot
+solve a stamp). Electrum and Esplora are offered there only, never over
+clearnet: their ports stay closed in the firewall and bound to loopback.
+
+Each network the node serves gets an Electrum port and an Esplora port of
+its own on the one address. `wallet-torrc.sh` uses the ports wallets
+expect unless told otherwise:
+
+| Network | Electrum | Esplora |
+|---|---|---|
+| main | 50001 | 3000 |
+| signet | 60601 | 3003 |
+| testnet4 | 40001 | 3004 |
+| regtest | 60401 | 3002 |
+| testnet5 | set `ELECTRUM_PORT_testnet5` | set `ESPLORA_PORT_testnet5` |
+
+Each forwards, by default, to the same port on `127.0.0.1`. satd binds
+Electrum to `127.0.0.1:50001` and Esplora to `127.0.0.1:3000` on every
+network unless told otherwise, so give each network's node its own with
+`-electrumbind` and `-esplorabind`, or point `ELECTRUM_TARGET_<net>` and
+`ESPLORA_TARGET_<net>` at what it binds. The script's header lists every
+setting.
+
+Make the key on the host, as for the site's onion:
+
+```sh
+WALLET_NETWORKS="main signet" deploy/wallet-torrc.sh |
+  sudo install -D -m 0644 /dev/stdin /etc/tor/torrc.d/satd-site-wallet.conf
+grep -q 'torrc.d/satd-site-wallet.conf' /etc/tor/torrc ||
+  echo '%include /etc/tor/torrc.d/satd-site-wallet.conf' | sudo tee -a /etc/tor/torrc
+sudo -u debian-tor tor --verify-config -f /etc/tor/torrc
+sudo systemctl reload tor
+sudo cat /var/lib/tor/satd-site-wallet/hostname   # the wallet onion address
+```
+
+Back its `hs_ed25519_secret_key` up offline exactly as the site's
+([above](#back-the-key-up-offline)), as a separate file: wallets save the
+address in their settings, so losing the key strands them. Never copy it
+to another online host, and never give the two services one key.
+
+Then list it on the site: put the address and the same ports in
+`satd-site.toml` (`[wallet_onion]`; `wallet-torrc.sh --toml` prints the
+block, with `WALLET_ADDRESS` set to the address) and restart the gateway.
+The home page's Connect section and `/api` then show the wallet onion
+address and each network's Electrum and Esplora addresses. Check it over
+tor, from another machine:
+
+```sh
+curl -s --socks5-hostname 127.0.0.1:9050 http://<wallet address>.onion:3000/blocks/tip/height
+```
+
+#### Its limits
+
+The gateway's limits do not reach the wallet onion. What bounds it is tor
+and the node:
+
+- **tor**, in the generated file: introduction rate limits, the
+  proof-of-work defence (as the site's onion), and at most 16 streams a
+  circuit (`WALLET_MAX_STREAMS`), closing a circuit that asks for more. A
+  wallet holds one Electrum connection, or a few Esplora requests at once.
+- **The node's own caps** on its Electrum and Esplora servers. Every
+  client arrives from tor on loopback, so the node cannot tell one client
+  from another: only its totals hold. Starting values for a public wallet
+  onion, per network, to check in the load test:
+
+| Flag | Default | For a public wallet onion |
+|---|---|---|
+| `-txindex=1`, `-addressindex=1` | | Needed by both servers; the node cannot be pruned. |
+| `-electrummaxconns` | 64 | Keep 64: the one Electrum connection cap that holds here. |
+| `-electrummaxconnsperip` | 12 | No effect here: loopback is exempt, and every onion client is loopback. |
+| `-electrummaxsubsperconn` | 10000 | 2500. The node's subscriptions for everyone (`-addrindexsubscriptions`, 50000) fill at 5 connections at the default; at 2500, at 20. A wallet with thousands of addresses needs more: raise both together. |
+| `-electrummaxbatchrequests`, `-electrummaxreplybytes` | 345, 16 MiB | Keep: wallets need them, and they bound one line's work. |
+| `-electrumrequesttimeout`, `-electrumidletimeout` | 30 s, 600 s | Keep. |
+| `-esploramaxconns` | 256 | 64: Esplora requests in flight, for everyone. |
+| `-esploramaxsockets` | 1024 | 256: open Esplora sockets, idle ones included. |
+| `-esplorasseconns` | as `-esploramaxconns` | 16: open SSE streams. |
+| `-esploraauth`, `-esploraauthbearer`, `-esploracors`, `-esploraprefix` | none, off, none, `/` | Keep: wallets send no credentials, and the pages give Esplora at the root. |
+| `-privatebroadcast=1` | off | Optional: wallets' transactions leave over short-lived Tor connections instead of from the node's own peers. It applies to every transaction the node is handed (RPC, MCP) too. |
+
+What the node does not limit, and tor bounds only per circuit, which costs
+a client little to replace:
+
+- one client can hold every Electrum connection and every Esplora slot (the
+  node has no key for it behind tor);
+- there is no request rate, per connection or per client, beyond the
+  in-flight, timeout, batch and reply caps;
+- broadcast (`blockchain.transaction.broadcast`, `broadcast_package`,
+  Esplora's `POST /tx`) is on whenever the servers are, cannot be turned
+  off alone, and has no rate limit: the mempool's policy (fees, replacement
+  rules, and `sendrawtransaction`'s default fee and burn caps) is what
+  bounds it.
+
+So one determined client can crowd other wallets off the wallet onion.
+The site's own onion and clearnet do not share its slots: they go through
+the gateway, to the node's JSON-RPC, MCP and events servers.
 
 ## 5. Caddy
 

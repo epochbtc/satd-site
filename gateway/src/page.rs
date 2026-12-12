@@ -177,6 +177,15 @@ const SLOTS: &[&str] = &[
     "lim_events_opens_global",
     "lim_events_controls",
     "lim_events_controls_global",
+    // The wallet onion (`crate::wallet`): whether it serves the network
+    // (`yes` or `no`), its address, and its Electrum and Esplora addresses,
+    // with whether each is served.
+    "wallet_offered",
+    "wallet_address",
+    "wallet_has_electrum",
+    "wallet_electrum",
+    "wallet_has_esplora",
+    "wallet_esplora",
     "lim_nap_submit",
     "lim_nap_submit_global",
     "lim_nap_submit_hourly",
@@ -552,6 +561,9 @@ pub struct Embedded<'a> {
     /// this listener, where, and its caps.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub events: Option<crate::events::EventsInfo>,
+    /// The wallet onion's addresses for the network, where it serves it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wallet: Option<crate::wallet::WalletInfo>,
     /// Whether this site takes NAP attestations on the network.
     pub nap_submit_offered: bool,
     /// The submission a visitor just sent, on the page that answers their
@@ -592,6 +604,7 @@ impl<'a> Embedded<'a> {
             check: None,
             rpc: None,
             events: None,
+            wallet: None,
             nap_submit_offered: false,
             nap_submit: None,
             nap_stamp: None,
@@ -730,6 +743,13 @@ impl Values {
             set("events_max_streams", count(e.max_streams as u64));
             set("events_max_replay", count(u64::from(e.max_replay_blocks)));
         }
+        let wallet = embedded.wallet.clone().unwrap_or_default();
+        set("wallet_offered", yes_no(wallet.offered));
+        set("wallet_has_electrum", yes_no(!wallet.electrum.is_empty()));
+        set("wallet_has_esplora", yes_no(!wallet.esplora.is_empty()));
+        set("wallet_address", wallet.address);
+        set("wallet_electrum", wallet.electrum);
+        set("wallet_esplora", wallet.esplora);
         let archive = embedded.archive.as_deref().unwrap_or_default();
         set(
             "ar_state",
