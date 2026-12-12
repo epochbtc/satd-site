@@ -12,6 +12,7 @@ go in files you write on the host from the examples and keep there.
  onion 80 ── tor ── gateway `[onion] listen` ──────┘
              (PROXY line: the circuit's ID)
  wallet onion ── tor ──────────────────────────────── satd Electrum, Esplora (loopback)
+             (PROXY line: the circuit's ID)
  P2P ports ────────────────────────────────────────── satd
 ```
 
@@ -97,7 +98,7 @@ The node flags the site uses, on each network it serves:
 | `-mcp`, `-mcpport=<port>`, `-mcpauth` | The public MCP endpoint (`/mcp/`). Leave `-mcpbind` at its default, loopback: the gateway is the only client. `-mcpauth` makes the node check the gateway's token, so only `mcp:read`'s tools exist for it. |
 | `-eventsgrpcbind=127.0.0.1:<port>`, `-eventsgrpcauth` | The event stream for the SDKs. On loopback: the gateway is the only client. `-eventsgrpcauth` makes the node check the gateway's token. Leave `-eventsregion` unset; the gateway strips it all the same. |
 | `-rpcbind=127.0.0.1` | RPC on loopback only. |
-| `-electrum=1`, `-electrumbind=127.0.0.1:<port>`, `-esplorabind=127.0.0.1:<port>` | The wallet onion, if you serve one: [below](#the-wallet-onion), with the limits to set. |
+| `-electrum=1`, `-electrumbind=127.0.0.1:<port>`, `-esplorabind=127.0.0.1:<port>`, `-electrumproxyprotocol=1`, `-esploraproxyprotocol=1` | The wallet onion, if you serve one (satd 0.8.1 or later): [below](#the-wallet-onion), with the limits to set. |
 
 ## 2. The gateway's tokens
 
@@ -503,17 +504,16 @@ A NAP submission over the onion carries a proof-of-work stamp of its own
 time the attest page's solver in Tor Browser (at Standard, with script on)
 and set the difficulty so a stamp takes about 20 to 30 seconds there.
 
-Electrum and Esplora for wallets are not on this service: the PROXY line
-`HiddenServiceExportCircuitID` adds goes to every port of a service, and
-the node's Electrum and Esplora servers do not read it. They have an onion
-of their own, next.
+Electrum and Esplora for wallets are not on this service. They have an
+onion of their own, next, with its own key and limits.
 
 ### The wallet onion
 
 A second onion service, with its own key and address, carries the node's
 Electrum and Esplora servers for wallets, and nothing else (plan D24).
-tor forwards it straight to the servers on loopback, without a PROXY line;
-the gateway is not in the path. It is open to wallets: no token, no
+tor forwards it straight to the servers on loopback, each connection
+starting with a PROXY line that names the client's circuit; the gateway is
+not in the path. It is open to wallets: no token, no
 account and no proof-of-work stamp, broadcast included (a wallet cannot
 solve a stamp). Electrum and Esplora are offered there only, never over
 clearnet: their ports stay closed in the firewall and bound to loopback.
@@ -568,45 +568,51 @@ curl -s --socks5-hostname 127.0.0.1:9050 http://<wallet address>.onion:3000/bloc
 #### Its limits
 
 The gateway's limits do not reach the wallet onion. What bounds it is tor
-and the node:
+and the node. The node needs satd 0.8.1 or later, with
+`-electrumproxyprotocol=1` and `-esploraproxyprotocol=1`: it then reads the
+PROXY line tor sends and holds each circuit to limits of its own. Both must
+be on, because tor sends the line to every port of the service; with them
+off the node fails every wallet connection. A node older than 0.8.1 cannot
+read the line: generate the file with `WALLET_CIRCUIT_ID=0`, and the
+per-client rows below do not apply. With the options on, the node accepts
+connections on those servers only through tor (or another PROXY sender on
+loopback), so a wallet on the same host goes through the onion too.
 
 - **tor**, in the generated file: introduction rate limits, the
   proof-of-work defence (as the site's onion), and at most 16 streams a
   circuit (`WALLET_MAX_STREAMS`), closing a circuit that asks for more. A
   wallet holds one Electrum connection, or a few Esplora requests at once.
-- **The node's own caps** on its Electrum and Esplora servers. Every
-  client arrives from tor on loopback, so the node cannot tell one client
-  from another: only its totals hold. Starting values for a public wallet
-  onion, per network, to check in the load test:
+- **The node's own caps** on its Electrum and Esplora servers, per
+  circuit and in total. Each tor circuit is its own client, and a client
+  can open new circuits cheaply, so the totals are the real ceiling and
+  the per-circuit limits keep one circuit from taking all of them.
+  Starting values for a public wallet onion, per network, to check in the
+  load test:
 
 | Flag | Default | For a public wallet onion |
 |---|---|---|
 | `-txindex=1`, `-addressindex=1` | | Needed by both servers; the node cannot be pruned. |
 | `-electrummaxconns` | 64 | Keep 64: the one Electrum connection cap that holds here. |
-| `-electrummaxconnsperip` | 12 | No effect here: loopback is exempt, and every onion client is loopback. |
+| `-electrumproxyprotocol=1`, `-esploraproxyprotocol=1` | off | On: the node keys its per-client limits on the circuit tor names. |
+| `-electrummaxconnsperip` | 12 | 4: Electrum connections per circuit. A wallet holds one. |
+| `-electrumratelimit` | 100/s with PROXY on | Keep: requests per circuit, each batch element counted, with a 20 s burst for a first sync. |
+| `-electrummaxsubsperclient` | 10000 with PROXY on | 2500, as `-electrummaxsubsperconn`. |
 | `-electrummaxsubsperconn` | 10000 | 2500. The node's subscriptions for everyone (`-addrindexsubscriptions`, 50000) fill at 5 connections at the default; at 2500, at 20. A wallet with thousands of addresses needs more: raise both together. |
 | `-electrummaxbatchrequests`, `-electrummaxreplybytes` | 345, 16 MiB | Keep: wallets need them, and they bound one line's work. |
 | `-electrumrequesttimeout`, `-electrumidletimeout` | 30 s, 600 s | Keep. |
 | `-esploramaxconns` | 256 | 64: Esplora requests in flight, for everyone. |
 | `-esploramaxsockets` | 1024 | 256: open Esplora sockets, idle ones included. |
 | `-esplorasseconns` | as `-esploramaxconns` | 16: open SSE streams. |
+| `-esploraratelimit`, `-esploramaxinflightperclient`, `-esploramaxsseperclient` | 50/s, 16, 8 with PROXY on | Keep: per circuit. |
+| `-broadcastratelimit`, `-broadcastratelimittotal` | 30, 300 a minute | Keep: transactions broadcast per circuit and in total, Electrum and Esplora together. Refused and malformed broadcasts count. |
 | `-esploraauth`, `-esploraauthbearer`, `-esploracors`, `-esploraprefix` | none, off, none, `/` | Keep: wallets send no credentials, and the pages give Esplora at the root. |
 | `-privatebroadcast=1` | off | Optional: wallets' transactions leave over short-lived Tor connections instead of from the node's own peers. It applies to every transaction the node is handed (RPC, MCP) too. |
 
-What the node does not limit, and tor bounds only per circuit, which costs
-a client little to replace:
-
-- one client can hold every Electrum connection and every Esplora slot (the
-  node has no key for it behind tor);
-- there is no request rate, per connection or per client, beyond the
-  in-flight, timeout, batch and reply caps;
-- broadcast (`blockchain.transaction.broadcast`, `broadcast_package`,
-  Esplora's `POST /tx`) is on whenever the servers are, cannot be turned
-  off alone, and has no rate limit: the mempool's policy (fees, replacement
-  rules, and `sendrawtransaction`'s default fee and burn caps) is what
-  bounds it.
-
-So one determined client can crowd other wallets off the wallet onion.
+What the limits do not stop: a client that opens many circuits gets each
+one's allowance, up to the totals, so a determined client can still crowd
+other wallets off the wallet onion; tor's proof-of-work defence and
+introduction limits are what make many circuits costly. Broadcast stays on
+whenever the servers are and cannot be turned off alone.
 The site's own onion and clearnet do not share its slots: they go through
 the gateway, to the node's JSON-RPC, MCP and events servers.
 

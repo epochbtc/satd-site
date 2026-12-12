@@ -611,20 +611,22 @@ straight to the node's servers on loopback; the gateway is not in the path
 and sees none of its traffic. Electrum and Esplora are offered there and
 nowhere else: no clearnet Electrum port, no Esplora over HTTPS.
 
-- **Its own service.** The site's onion sends a PROXY line to every port
-  (`HiddenServiceExportCircuitID`), which the node's servers do not read,
-  so the wallet onion is a second service with its own key, without that
-  line. [`deploy/wallet-torrc.sh`](deploy/wallet-torrc.sh) writes its
-  tor configuration: one Electrum port and one Esplora port per network.
+- **Its own service,** with its own key.
+  [`deploy/wallet-torrc.sh`](deploy/wallet-torrc.sh) writes its tor
+  configuration: one Electrum port and one Esplora port per network. Like
+  the site's onion it starts each connection with a PROXY line naming the
+  client's circuit (`HiddenServiceExportCircuitID`), which satd 0.8.1 and
+  later read on Electrum and Esplora with `-electrumproxyprotocol=1` and
+  `-esploraproxyprotocol=1`.
 - **Open to wallets.** No token, no account and no proof-of-work stamp,
   broadcast included (Electrum's `blockchain.transaction.broadcast`,
   Esplora's `POST /tx`): a wallet cannot solve a stamp. The site's onion
   keeps its stamp for NAP submissions.
 - **Its limits** are tor's (introduction rate limits, proof of work under
-  load, streams per circuit) and the node's own caps on its Electrum and
-  Esplora servers. Every client reaches the node from loopback, so the
-  node's per-address caps do not tell one from another. What to set on the
-  node is in [deploy/README.md](deploy/README.md#the-wallet-onion).
+  load, streams per circuit) and the node's: per circuit (connections,
+  request rate, subscriptions, transactions broadcast) and in total. What
+  to set on the node is in
+  [deploy/README.md](deploy/README.md#the-wallet-onion).
 - **On the pages.** With `[wallet_onion]` in `satd-site.toml`, the home
   page's Connect section and `/api` list the wallet onion address and the
   Electrum and Esplora addresses for each network it serves, and
