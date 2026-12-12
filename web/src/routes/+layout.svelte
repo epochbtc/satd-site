@@ -2,6 +2,8 @@
 	import '#lib/style.css';
 	import { page } from '$app/state';
 	import { networkName } from '#lib/format.js';
+	import { slot } from '#lib/slot.js';
+	import { site } from '#lib/site.svelte.js';
 
 	let { children } = $props();
 
@@ -76,6 +78,13 @@
 			<a href="https://epochbtc.github.io/satd/">Operator Manual</a>
 			<a href="https://github.com/epochbtc/satd-site">Source</a>
 			<a href={href(net, '/about')}>About and privacy</a>
+			<!-- The site's onion, where the gateway has one: data-onion on <html>
+			     hides the line without, script on or off. -->
+			<span class="if-onion"
+				>Also on Tor: <a class="onion" href="http://{slot('site_onion', site.onion ?? undefined)}/"
+					>{slot('site_onion', site.onion ?? undefined)}</a
+				></span
+			>
 		</div>
 	</footer>
 </div>
@@ -194,6 +203,13 @@
 	}
 	footer a {
 		color: var(--ink-2);
+	}
+	footer .onion {
+		font-family: var(--mono);
+		overflow-wrap: anywhere;
+	}
+	:global(html:not([data-onion='yes'])) .if-onion {
+		display: none;
 	}
 
 	@media (max-width: 760px) {

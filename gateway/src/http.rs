@@ -4,7 +4,7 @@
 //! |---|---|
 //! | `GET /healthz` | 200 while the process runs |
 //! | `GET /readyz` | 200 when every network has a fresh snapshot, else 503 |
-//! | `GET /api/v1/networks` | the networks served |
+//! | `GET /api/v1/networks` | the networks served, and the site's onion address (`onion`, null without one) |
 //! | `GET /api/v1/{network}/status` | that network's node status snapshot |
 //! | `GET /api/v1/{network}/network` | that network's crawl counts ([`crate::crawl`]) |
 //! | `GET /api/v1/{network}/network/history` | the counts of each kept keyed export ([`crate::history`]) |
@@ -125,6 +125,10 @@ pub struct AppState {
     pub events: Option<crate::events::EventsState>,
     /// The wallet onion, when one is configured: the pages say where it is.
     pub wallet: Option<crate::config::WalletOnionConfig>,
+    /// The site's own onion address (`[onion] address`), when one is
+    /// configured: the pages show it on both sides, and
+    /// `GET /api/v1/networks` names it.
+    pub site_onion: Option<String>,
 }
 
 /// One network's NAP submissions: the node client that sends them, and the
@@ -380,7 +384,7 @@ async fn readyz(State(state): State<Arc<AppState>>) -> Response {
 
 async fn networks(State(state): State<Arc<AppState>>) -> Response {
     let names: Vec<&str> = state.networks.iter().map(|n| n.network()).collect();
-    Json(json!({"networks": names})).into_response()
+    Json(json!({"networks": names, "onion": state.site_onion})).into_response()
 }
 
 async fn status(State(state): State<Arc<AppState>>, Path(network): Path<String>) -> Response {
@@ -859,6 +863,7 @@ fn render_asked(
         state.wallet.as_ref(),
         network,
     ));
+    embedded.onion = state.site_onion.as_deref();
     embedded.nap_submit = ask.nap_submit;
     // Over the onion, the attest page carries a fresh stamp challenge, for
     // a visitor with script off to solve on the command line.

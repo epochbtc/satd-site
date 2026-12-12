@@ -30,6 +30,10 @@ use crate::status::Snapshot;
 const SLOTS: &[&str] = &[
     // On <html>: the networks served, space separated.
     "served",
+    // The site's own onion address (`[onion] address`): whether one is
+    // configured (`yes` or `no`, on <html>), and the address.
+    "site_onion_offered",
+    "site_onion",
     // The JSON the app starts from (`web/src/lib/site.svelte.js`).
     "data",
     // The network's node status.
@@ -564,6 +568,9 @@ pub struct Embedded<'a> {
     /// The wallet onion's addresses for the network, where it serves it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wallet: Option<crate::wallet::WalletInfo>,
+    /// The site's own onion address, `<56 characters>.onion`; null when
+    /// none is configured.
+    pub onion: Option<&'a str>,
     /// Whether this site takes NAP attestations on the network.
     pub nap_submit_offered: bool,
     /// The submission a visitor just sent, on the page that answers their
@@ -605,6 +612,7 @@ impl<'a> Embedded<'a> {
             rpc: None,
             events: None,
             wallet: None,
+            onion: None,
             nap_submit_offered: false,
             nap_submit: None,
             nap_stamp: None,
@@ -636,6 +644,8 @@ impl Values {
             text.insert(k, v);
         };
         set("served", embedded.networks.join(" "));
+        set("site_onion_offered", yes_no(embedded.onion.is_some()));
+        set("site_onion", embedded.onion.unwrap_or_default().into());
         set("methods", embedded.methods.join(", "));
         set("has_history", yes_no(embedded.history));
         match &embedded.breakdown {
@@ -1361,6 +1371,31 @@ mod tests {
             html,
             r#"<html data-served="main signet"><b>925,113</b> <i>&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt; &amp; co</i></html>"#
         );
+    }
+
+    #[test]
+    fn the_sites_onion_is_named_where_configured_and_hidden_where_not() {
+        const ONION: &str = "aaaqeayeaudaocajbifqydiob4ibceqtcqkrmfyydenbwha5dyp3kead.onion";
+        let t = Template::parse(
+            r#"<html data-onion="__SATD_site_onion_offered__"><a href="http://__SATD_site_onion__/">__SATD_site_onion__</a></html>"#,
+            &path(),
+        )
+        .unwrap();
+        let site = SiteConfig::default();
+        let mut embedded = Embedded::new("main", vec!["main"], &site, None);
+        assert_eq!(
+            t.render(&Values::new(&embedded)),
+            r#"<html data-onion="no"><a href="http:///"></a></html>"#
+        );
+        embedded.onion = Some(ONION);
+        assert_eq!(
+            t.render(&Values::new(&embedded)),
+            format!(r#"<html data-onion="yes"><a href="http://{ONION}/">{ONION}</a></html>"#)
+        );
+        let data = serde_json::to_value(&embedded).unwrap();
+        assert_eq!(data["onion"], ONION);
+        embedded.onion = None;
+        assert!(serde_json::to_value(&embedded).unwrap()["onion"].is_null());
     }
 
     #[test]

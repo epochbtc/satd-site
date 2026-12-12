@@ -45,6 +45,7 @@ import { keepWalletAnswer } from './wallet-page.js';
  * @property {import('./rpc-page.js').RpcInfo} [rpc]  the network's JSON-RPC endpoint: whether it is served, and what it takes
  * @property {import('./events-page.js').EventsInfo} [events]  the network's event stream for the SDKs: whether it is served from here, where, and its caps
  * @property {import('./wallet-page.js').WalletInfo} [wallet]  the wallet onion's Electrum and Esplora for the network, where it serves them
+ * @property {string | null} [onion]  the site's own onion address, `<56 characters>.onion`, or null without one
  * @property {boolean} [nap_submit_offered]  whether the site takes NAP attestations on the network
  * @property {import('./nap-submit.js').SubmitView} [nap_submit]  the submission the visitor just sent, on the page answering their form
  * @property {import('./nap-submit.js').StampOffer} [nap_stamp]  on the attest page: whether a submission needs a stamp, and a challenge for one
@@ -115,6 +116,12 @@ export const site = $state({
 	crawlerAddresses: embedded?.site.crawler_addresses ?? [],
 	/** @type {string | null} */
 	countryCredit: embedded?.site.country_credit ?? null,
+	/**
+	 * The site's own onion address, for Tor Browser: the same on clearnet
+	 * and over the onion. Null without one.
+	 * @type {string | null}
+	 */
+	onion: embedded?.onion ?? null,
 	/** @type {Record<string, Snapshot | null>} */
 	status: embedded ? { [embedded.network]: embedded.status } : {},
 	/** @type {Record<string, import('./crawl.js').Crawl | null>} */
