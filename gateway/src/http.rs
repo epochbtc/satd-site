@@ -1362,9 +1362,9 @@ async fn submit_attestation(
         Some((mcp, opened, counter)) => match mcp.verify_stamp(opened, counter).await {
             Ok(checked) => Some((mcp, checked)),
             Err((r, retry)) => {
-                // Nothing was hashed when the checker was busy: the visitor
-                // may send it again at no cost.
-                if r == SubmitRefusal::Busy {
+                // Nothing was checked when the checker was busy or failed:
+                // the visitor may send it again at no cost.
+                if matches!(r, SubmitRefusal::Busy | SubmitRefusal::Unavailable) {
                     state.submit_limiter.refund(client);
                     submit.global.refund(EVERYONE);
                 }
@@ -1381,7 +1381,15 @@ async fn submit_attestation(
         && let Err((r, retry)) = mcp.spend_stamp(checked).await
     {
         submit.hourly.refund(EVERYONE);
-        return (SubmitView::refused(r, retry), false);
+        // Spent by another request: that one paid. Otherwise the site could
+        // not record the spend, the stamp is still good, and the visitor
+        // pays nothing for trying again.
+        let spent = r == SubmitRefusal::StampSpent;
+        if !spent {
+            state.submit_limiter.refund(client);
+            submit.global.refund(EVERYONE);
+        }
+        return (SubmitView::refused(r, retry), !spent);
     }
     // From here every bucket stays charged, even if the visitor goes away
     // before the node answers: the node may have taken the attestation.

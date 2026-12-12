@@ -121,7 +121,9 @@ impl McpState {
         // From the highest tip seen, so a reorg that lowers the tip does
         // not bring a stale challenge back.
         let Some(tip) = window.highest_tip() else {
-            return Err((Refusal::Unavailable, None));
+            // The gateway's own view of the chain is not built yet: not
+            // the node's failure, and worth sending again shortly.
+            return Err((Refusal::Retry, None));
         };
         if c.height < tip && tip - c.height > CHALLENGE_BLOCKS {
             return Err((Refusal::StampStale, None));
@@ -129,7 +131,7 @@ impl McpState {
         match window.on_best_chain(c.height, &c.block_hash) {
             OnChain::Yes => {}
             OnChain::No => return Err((Refusal::StampStale, None)),
-            OnChain::Unknown => return Err((Refusal::Unavailable, None)),
+            OnChain::Unknown => return Err((Refusal::Retry, None)),
         }
         if self.spent.contains(&c.nonce) {
             return Err((Refusal::StampSpent, None));
