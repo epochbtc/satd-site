@@ -98,7 +98,7 @@ The node flags the site uses, on each network it serves:
 | `-mcp`, `-mcpport=<port>`, `-mcpauth` | The public MCP endpoint (`/mcp/`). Leave `-mcpbind` at its default, loopback: the gateway is the only client. `-mcpauth` makes the node check the gateway's token, so only `mcp:read`'s tools exist for it. |
 | `-eventsgrpcbind=127.0.0.1:<port>`, `-eventsgrpcauth` | The event stream for the SDKs. On loopback: the gateway is the only client. `-eventsgrpcauth` makes the node check the gateway's token. Leave `-eventsregion` unset; the gateway strips it all the same. |
 | `-rpcbind=127.0.0.1` | RPC on loopback only. |
-| `-electrum=1`, `-electrumproxybind=127.0.0.1:<port>`, `-esploraproxybind=127.0.0.1:<port>`, `-esploraproxyauth=none` | The wallet onion, if you serve one (satd 0.8.1 or later): [below](#the-wallet-onion), with the limits to set. Never `-electrumproxyprotocol=1` or `-esploraproxyprotocol=1` for it: those change every listener of the server. |
+| `-electrum=1`, `-electrumproxybind=127.0.0.1:<port>`, `-esploraproxybind=127.0.0.1:<port>`, `-esploraproxyauth=none` | The wallet onion, if you serve one (satd 0.8.1 or later): [below](#the-wallet-onion), with the limits to set. The ordinary Esplora listener always opens (default `127.0.0.1:3000`), and the ordinary Electrum one whenever `-electrumbind` is given: with more than one node on the host, set `-esplorabind` (and any `-electrumbind`) on each to ports of its own. Never `-electrumproxyprotocol=1` or `-esploraproxyprotocol=1` for it: those change every listener of the server. |
 
 ## 2. The gateway's tokens
 
