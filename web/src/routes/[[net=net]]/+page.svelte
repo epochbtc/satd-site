@@ -6,8 +6,8 @@
 	import { crawlSlots } from '#lib/crawl.js';
 	import { networkName } from '#lib/format.js';
 	import { claudeCommand, endpointPath } from '#lib/mcp-page.js';
-	import { curlCall, rpcPath, yesNo } from '#lib/rpc-page.js';
-	import { GO_SDK, RUST_SDK, goSnippet, offered, rustSnippet } from '#lib/events-page.js';
+	import { curlCall, rpcPath, torCurlCall, yesNo } from '#lib/rpc-page.js';
+	import { GO_SDK, RUST_SDK, goSnippet, reach, rustSnippet, torForward } from '#lib/events-page.js';
 	import { served } from '#lib/wallet-page.js';
 	import Connect from '#lib/Connect.svelte';
 
@@ -39,10 +39,19 @@
 	// onion's. Before that, and with script off, the addresses say SITE.
 	let origin = $state('https://SITE');
 	let mounted = $state(false);
+	let onOnion = $state(false);
 	onMount(() => {
 		origin = location.origin;
+		onOnion = site.onion !== null && location.hostname === site.onion;
 		mounted = true;
 	});
+
+	// The same endpoints over Tor, at the site's onion, where it has one. A
+	// visitor on the onion already sees them at the origin, so once the page
+	// runs they are not repeated there; with script off, data-onion on
+	// <html> hides them where the site has no onion.
+	const onionUrl = $derived(`http://${slot('site_onion', site.onion ?? undefined)}`);
+	const showOverTor = $derived(mounted ? site.onion !== null && !onOnion : true);
 
 	// Whether this site serves the JSON-RPC endpoint for the network: the
 	// gateway says so in the page, and hides the entry where it does not.
@@ -52,11 +61,17 @@
 	const showRpc = $derived(mounted ? rpc?.offered === true : true);
 
 	// The event stream for the SDKs: on a name of its own, which the gateway
-	// writes into the page, and shown only where it is served, as JSON-RPC.
+	// writes into the page, or at the site's onion, or both. `reach` says
+	// which (events-page.js); with script off the gateway's events_reach
+	// hides the entry, or the lines of the way it is not offered.
 	const events = $derived(site.events[net]);
 	$effect(() => askEvents(net));
-	const showEvents = $derived(mounted ? events?.offered === true : true);
+	const eventsReach = $derived(reach(events));
+	const showEvents = $derived(mounted ? eventsReach !== undefined && eventsReach !== 'no' : true);
+	const eventsDirect = $derived(!mounted || eventsReach === 'direct');
+	const eventsViaTor = $derived(!mounted || eventsReach === 'onion' || eventsReach === 'tor');
 	const eventsUrl = $derived(slot('events_url', events?.url));
+	const eventsOnionUrl = $derived(slot('events_onion_url', events?.onion_url));
 
 	// The wallet onion: an onion service of its own carrying the node's
 	// Electrum and Esplora, which the gateway names in the page where it is
@@ -110,7 +125,16 @@
 							'The chain, the mempool, fees, the network census and attestations as read-only MCP tools. A token is free: your browser earns it with a few minutes of work.',
 						endpoints: [
 							{ label: 'Claude Code', text: claudeCommand(origin + endpointPath(net), net) },
-							{ label: 'Any MCP client', text: origin + endpointPath(net) }
+							{ label: 'Any MCP client', text: origin + endpointPath(net) },
+							...(showOverTor
+								? [
+										{
+											id: 'connect-agent-tor',
+											label: 'An MCP client that connects through Tor',
+											text: onionUrl + endpointPath(net)
+										}
+									]
+								: [])
 						],
 						actions: [{ label: 'Get a token', href: `${prefix}/mcp`, primary: true }]
 					}
@@ -126,7 +150,10 @@
 							'Bitcoin’s JSON-RPC, read-only: blocks, transactions, the mempool and fees. The token you get for MCP opens it too.',
 						endpoints: [
 							{ label: 'Endpoint', text: origin + rpcPath(net) },
-							{ label: 'curl', text: curlCall(origin + rpcPath(net)) }
+							{ label: 'curl', text: curlCall(origin + rpcPath(net)) },
+							...(showOverTor
+								? [{ id: 'connect-rpc-tor', label: 'curl over Tor', text: torCurlCall(onionUrl + rpcPath(net)) }]
+								: [])
 						],
 						actions: [
 							{ label: 'Get a token', href: `${prefix}/mcp#get-h`, primary: true },
@@ -140,14 +167,46 @@
 					{
 						id: 'events',
 						tab: 'Your code',
-						hint: 'SDKs',
+						hint: 'Rust and Go SDKs',
 						title: 'Stream the chain to your code',
 						pitch:
 							'New blocks, the mempool, and payments to the addresses you watch, as they happen. Over gRPC with satd’s Rust and Go SDKs, for the same token.',
+						points: [
+							...(!mounted || eventsReach === 'tor'
+								? [
+										{
+											id: 'connect-events-tor-only',
+											text: 'Over Tor only on this site for now: your code reaches the onion through a Tor client’s SOCKS port.'
+										}
+									]
+								: [])
+						],
 						endpoints: [
-							{ label: 'Endpoint', text: eventsUrl },
-							{ label: 'Rust', text: rustSnippet(eventsUrl) },
-							{ label: 'Go', text: goSnippet(eventsUrl) }
+							...(eventsDirect
+								? [
+										{ id: 'connect-events-url', label: 'Endpoint', text: eventsUrl },
+										{ id: 'connect-events-rust', label: 'Rust', text: rustSnippet(eventsUrl) },
+										{ id: 'connect-events-go', label: 'Go', text: goSnippet(eventsUrl) }
+									]
+								: []),
+							...(eventsViaTor || (eventsDirect && showOverTor)
+								? [{ id: 'connect-events-onion', label: 'Over Tor', text: eventsOnionUrl }]
+								: []),
+							...(eventsViaTor
+								? [
+										{
+											id: 'connect-events-forward',
+											label: 'Rust: forward a local port through Tor',
+											text: torForward(onionUrl)
+										},
+										{
+											id: 'connect-events-rust-tor',
+											label: 'Rust over Tor',
+											text: rustSnippet(onionUrl, { tor: true })
+										},
+										{ id: 'connect-events-go-tor', label: 'Go over Tor', text: goSnippet(onionUrl, { tor: true }) }
+									]
+								: [])
 						],
 						actions: [
 							{ label: 'Get a token', href: `${prefix}/mcp#get-h`, primary: true },
@@ -267,7 +326,7 @@
 		id="connect"
 		aria-labelledby="connect-h"
 		data-rpc={slot('rpc_offered', yesNo(rpc, 'offered'))}
-		data-events={slot('events_offered', offered(events))}
+		data-events-reach={slot('events_reach', eventsReach)}
 		data-wallet={slot('wallet_offered', served(wallet))}
 		data-wallet-electrum={slot('wallet_has_electrum', served(wallet, 'electrum'))}
 		data-wallet-esplora={slot('wallet_has_esplora', served(wallet, 'esplora'))}
@@ -409,7 +468,11 @@
 	[data-crawl]:not([data-crawl='counting']) .if-counting,
 	[data-crawl='counting'] .if-not-counting,
 	[data-rpc='no'] :global(#connect-rpc),
-	[data-events='no'] :global(#connect-events),
+	[data-events-reach='no'] :global(#connect-events),
+	[data-events-reach='direct'] :global(:is(#connect-events-tor-only, #connect-events-forward, #connect-events-rust-tor, #connect-events-go-tor)),
+	:is([data-events-reach='onion'], [data-events-reach='tor']) :global(:is(#connect-events-url, #connect-events-rust, #connect-events-go)),
+	[data-events-reach='onion'] :global(#connect-events-tor-only),
+	:global(html:not([data-onion='yes'])) :global(:is(#connect-agent-tor, #connect-rpc-tor, #connect-events-onion)),
 	[data-wallet='no'] :global(#connect-wallet),
 	[data-wallet-electrum='no'] :global(#connect-wallet-electrum),
 	[data-wallet-esplora='no'] :global(#connect-wallet-esplora),

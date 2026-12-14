@@ -29,6 +29,7 @@ use satd_site::config::{
     Bucket, Config, EventsConfig, EventsEndpointConfig, Limits, McpConfig, NetworkConfig,
     OnionConfig,
 };
+use satd_site::events::EventsInfo;
 use satd_site_pow::{Signed, Solver};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
@@ -830,7 +831,100 @@ async fn the_pages_say_where_the_stream_is() {
         regtest["categories"],
         json!(["mempool", "chain", "heartbeat"])
     );
+    // No onion: no address over it.
+    assert_eq!(regtest["onion_url"], "");
     assert_eq!(get("signet").await["offered"], false);
+    assert_eq!(get("signet").await["onion_url"], "");
+}
+
+const ONION: &str = "aaaqeayeaudaocajbifqydiob4ibceqtcqkrmfyydenbwha5dyp3kead.onion";
+
+fn onion_at(address: Option<&str>) -> OnionConfig {
+    OnionConfig {
+        listen: "127.0.0.1:0".parse().unwrap(),
+        address: address.map(Into::into),
+        nap_stamp_difficulty: satd_site::config::NAP_STAMP_DIFFICULTY,
+    }
+}
+
+#[tokio::test]
+async fn both_listeners_name_the_onions_address_for_the_stream() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_chain, rpc) = chain().await;
+    let (_node, events) = fake_events().await;
+    let gw = start(rpc, events, dir.path(), |c| {
+        c.onion = Some(onion_at(Some(ONION)));
+    })
+    .await;
+    let onion_url = format!("http://{ONION}");
+    let clearnet = EventsInfo::of(&gw.state, "regtest");
+    assert!(clearnet.offered);
+    assert_eq!(clearnet.url, "https://events.example.org");
+    assert_eq!(clearnet.onion_url, onion_url);
+    assert_eq!(clearnet.reach(), "direct");
+    let onion = EventsInfo::of(gw.onion_state.as_ref().unwrap(), "regtest");
+    assert!(onion.offered);
+    assert_eq!(onion.url, onion_url);
+    assert_eq!(onion.onion_url, onion_url);
+    assert_eq!(onion.reach(), "onion");
+    // A network without a stream has none over the onion either.
+    for state in [&gw.state, gw.onion_state.as_ref().unwrap()] {
+        let signet = EventsInfo::of(state, "signet");
+        assert!(!signet.offered);
+        assert_eq!(signet.onion_url, "");
+        assert_eq!(signet.reach(), "no");
+    }
+    let answer = reqwest::get(format!("http://{}/api/v1/regtest/events", gw.addr))
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(answer["onion_url"], onion_url);
+}
+
+#[tokio::test]
+async fn without_a_name_of_its_own_clearnet_points_at_the_onion() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_chain, rpc) = chain().await;
+    let (_node, events) = fake_events().await;
+    let gw = start(rpc, events, dir.path(), |c| {
+        c.events.as_mut().unwrap().address = None;
+        c.onion = Some(onion_at(Some(ONION)));
+    })
+    .await;
+    let answer = reqwest::get(format!("http://{}/api/v1/regtest/events", gw.addr))
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(answer["offered"], false);
+    assert_eq!(answer["url"], "");
+    assert_eq!(answer["onion_url"], format!("http://{ONION}"));
+    assert_eq!(EventsInfo::of(&gw.state, "regtest").reach(), "tor");
+    assert_eq!(
+        EventsInfo::of(gw.onion_state.as_ref().unwrap(), "regtest").reach(),
+        "onion"
+    );
+}
+
+#[tokio::test]
+async fn an_onion_without_an_address_names_none() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_chain, rpc) = chain().await;
+    let (_node, events) = fake_events().await;
+    let gw = start(rpc, events, dir.path(), |c| {
+        c.events.as_mut().unwrap().address = None;
+        c.onion = Some(onion_at(None));
+    })
+    .await;
+    for state in [&gw.state, gw.onion_state.as_ref().unwrap()] {
+        let info = EventsInfo::of(state, "regtest");
+        assert!(!info.offered);
+        assert_eq!(info.onion_url, "");
+        assert_eq!(info.reach(), "no");
+    }
 }
 
 #[tokio::test]
@@ -866,16 +960,66 @@ async fn the_built_pages_show_the_sdks_where_the_stream_is_served() {
     // With script off: the entry, its address and the SDKs' links are in
     // the page as sent.
     let home = page("/regtest").await;
-    assert!(home.contains(r#"data-events="yes""#), "{home}");
+    assert!(home.contains(r#"data-events-reach="direct""#), "{home}");
     assert!(home.contains("StreamClient::builder(\"https://events.example.org\")"));
     assert!(home.contains("satdevents.Dial(ctx, \"https://events.example.org\""));
     assert!(home.contains("https://crates.io/crates/satd-events-client"));
     assert!(home.contains("https://pkg.go.dev/github.com/epochbtc/satd/clients/go"));
     let api = page("/regtest/api").await;
-    assert!(api.contains(r#"data-events="yes""#));
+    assert!(api.contains(r#"data-events-reach="direct""#));
     assert!(api.contains("mempool, chain, heartbeat"));
     // signet has no stream: the entry is hidden.
-    assert!(page("/signet").await.contains(r#"data-events="no""#));
+    assert!(page("/signet").await.contains(r#"data-events-reach="no""#));
+}
+
+#[tokio::test]
+async fn the_built_pages_show_the_sdks_over_tor_where_only_the_onion_streams() {
+    let Some(build) = std::env::var_os("SATD_SITE_WEB_BUILD") else {
+        eprintln!("SATD_SITE_WEB_BUILD is not set; build web/ and set it to run this test");
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let (_chain, rpc) = chain().await;
+    let (_node, events) = fake_events().await;
+    let gw = start(rpc, events, dir.path(), |c| {
+        c.static_dir = Some(build.into());
+        c.events.as_mut().unwrap().address = None;
+        c.onion = Some(onion_at(Some(ONION)));
+    })
+    .await;
+    let page = |path: &'static str| async move {
+        let text = reqwest::get(format!("http://{}{path}", gw.addr))
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        assert!(!text.contains("__SATD_"), "{path}: a marker is unfilled");
+        text
+    };
+    // With script off, the page as sent says the stream is over Tor only,
+    // and carries the snippets that reach it there.
+    for path in ["/regtest", "/regtest/api"] {
+        let text = page(path).await;
+        assert!(text.contains(r#"data-events-reach="tor""#), "{path}");
+        assert!(text.contains(&format!("http://{ONION}")), "{path}");
+        assert!(
+            text.contains(&format!("SOCKS4A:127.0.0.1:{ONION}:80,socksport=9050")),
+            "{path}"
+        );
+        assert!(
+            text.contains(&format!("passthrough:///{ONION}:80")),
+            "{path}"
+        );
+        assert!(
+            text.contains("StreamClient::builder(&quot;http://127.0.0.1:50080&quot;)")
+                || text.contains("StreamClient::builder(\"http://127.0.0.1:50080\")"),
+            "{path}"
+        );
+        assert!(text.contains("--socks5-hostname 127.0.0.1:9050"), "{path}");
+    }
+    let mcp = page("/regtest/mcp").await;
+    assert!(mcp.contains(&format!("http://{ONION}/regtest/mcp/")));
 }
 
 #[tokio::test]

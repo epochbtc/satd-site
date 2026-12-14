@@ -4,8 +4,8 @@
 	import { slot } from '#lib/slot.js';
 	import { site, askRpc, askEvents, askWallet } from '#lib/site.svelte.js';
 	import { count, networkName, rate } from '#lib/format.js';
-	import { curlCall, rpcPath, yesNo } from '#lib/rpc-page.js';
-	import { GO_SDK, RUST_SDK, goSnippet, offered, rustSnippet } from '#lib/events-page.js';
+	import { curlCall, rpcPath, torCurlCall, yesNo } from '#lib/rpc-page.js';
+	import { GO_SDK, RUST_SDK, goSnippet, reach, rustSnippet, torForward } from '#lib/events-page.js';
 	import { served } from '#lib/wallet-page.js';
 	import Endpoint from '#lib/Endpoint.svelte';
 
@@ -17,9 +17,19 @@
 
 	// The site's own address, once the page runs; before that, SITE.
 	let origin = $state('https://SITE');
+	let mounted = $state(false);
+	let onOnion = $state(false);
 	onMount(() => {
 		origin = location.origin;
+		onOnion = site.onion !== null && location.hostname === site.onion;
+		mounted = true;
 	});
+
+	// The same endpoints over Tor, at the site's onion, where it has one: not
+	// repeated for a visitor already on the onion. With script off,
+	// data-onion on <html> hides them where the site has no onion.
+	const onionUrl = $derived(`http://${slot('site_onion', site.onion ?? undefined)}`);
+	const showOverTor = $derived(mounted ? site.onion !== null && !onOnion : true);
 
 	// The JSON-RPC endpoint: the gateway says in the page whether the
 	// network serves it, what it passes on and its caps.
@@ -27,10 +37,12 @@
 	$effect(() => askRpc(net));
 	const rpcUrl = $derived(origin + rpcPath(net));
 
-	// The event stream for the SDKs, where this listener serves it.
+	// The event stream for the SDKs: at a name of its own, at the site's
+	// onion, or both (`reach`, events-page.js).
 	const events = $derived(site.events[net]);
 	$effect(() => askEvents(net));
 	const eventsUrl = $derived(slot('events_url', events?.url));
+	const eventsOnionUrl = $derived(slot('events_onion_url', events?.onion_url));
 
 	// The wallet onion's Electrum and Esplora, where it serves the network.
 	const wallet = $derived(site.wallet[net]);
@@ -193,7 +205,7 @@
 <article
 	data-rpc={slot('rpc_offered', yesNo(rpc, 'offered'))}
 	data-broadcast={slot('rpc_broadcast', yesNo(rpc, 'broadcast'))}
-	data-events={slot('events_offered', offered(events))}
+	data-events-reach={slot('events_reach', reach(events))}
 	data-wallet={slot('wallet_offered', served(wallet))}
 	data-wallet-electrum={slot('wallet_has_electrum', served(wallet, 'electrum'))}
 	data-wallet-esplora={slot('wallet_has_esplora', served(wallet, 'esplora'))}
@@ -258,6 +270,9 @@
 		<section class="card if-rpc" id="rpc" aria-labelledby="rpc-h">
 			<h2 id="rpc-h">JSON-RPC <em>the node’s own, read-only, for a token</em></h2>
 			<Endpoint label="POST {rpcPath(net)}" text={curlCall(rpcUrl)} />
+			{#if showOverTor}
+				<Endpoint id="api-rpc-tor" label="Over Tor" text={torCurlCall(onionUrl + rpcPath(net))} />
+			{/if}
 			<ul class="points">
 				<li>
 					The token is the <a href="{prefix}/mcp">MCP token</a>, sent as
@@ -297,14 +312,27 @@
 
 		<section class="card if-events" id="events" aria-labelledby="events-h">
 			<h2 id="events-h">Event stream <em>for satd’s SDKs, over gRPC, for a token</em></h2>
-			<Endpoint label="Rust" text={rustSnippet(eventsUrl)} />
+			<div class="if-direct">
+				<Endpoint label="Rust" text={rustSnippet(eventsUrl)} />
+			</div>
+			<div class="if-via-tor">
+				<Endpoint label="Rust: forward a local port through Tor" text={torForward(onionUrl)} />
+				<Endpoint label="Rust over Tor" text={rustSnippet(onionUrl, { tor: true })} />
+			</div>
+			{#if showOverTor}
+				<div class="if-direct">
+					<Endpoint id="api-events-tor" label="Over Tor" text={eventsOnionUrl} />
+				</div>
+			{/if}
 			<ul class="points">
 				<li>
-					At <code>{eventsUrl}</code>, the service <code>satd.events.v1.NodeEventStream</code>:
+					At <code class="if-direct">{eventsUrl}</code><code class="if-via-tor">{eventsOnionUrl}</code>,
+					the service <code>satd.events.v1.NodeEventStream</code>:
 					<code>Subscribe</code> and <code>Watch</code>. Use the
 					<a href={RUST_SDK} rel="external">Rust SDK</a> or the
 					<a href={GO_SDK} rel="external">Go SDK</a>.
 				</li>
+				<li class="if-tor-only">Over Tor only on this site for now.</li>
 				<li>
 					The token is the <a href="{prefix}/mcp">MCP token</a>, sent as
 					<code>authorization: Bearer</code>. It names its network; its streams are that network’s.
@@ -337,7 +365,12 @@
 					tor with <code>WithGRPCDialOption</code>; for Rust, forward a local port to it through tor.
 				</li>
 			</ul>
-			<Endpoint label="Go" text={goSnippet(eventsUrl)} />
+			<div class="if-direct">
+				<Endpoint label="Go" text={goSnippet(eventsUrl)} />
+			</div>
+			<div class="if-via-tor">
+				<Endpoint label="Go over Tor" text={goSnippet(onionUrl, { tor: true })} />
+			</div>
 		</section>
 
 		<section class="card if-wallet" id="wallet" aria-labelledby="wallet-h">
@@ -561,7 +594,12 @@
 	/* The gateway says whether the network serves JSON-RPC, and whether it
 	   broadcasts; these pick the lines that are true. */
 	[data-rpc]:not([data-rpc='yes']) .if-rpc,
-	[data-events]:not([data-events='yes']) .if-events,
+	[data-events-reach]:not([data-events-reach='direct'], [data-events-reach='onion'], [data-events-reach='tor'])
+		.if-events,
+	[data-events-reach='direct'] :is(.if-via-tor, .if-tor-only),
+	:is([data-events-reach='onion'], [data-events-reach='tor']) .if-direct,
+	[data-events-reach='onion'] .if-tor-only,
+	:global(html:not([data-onion='yes'])) :global(:is(#api-rpc-tor, #api-events-tor)),
 	[data-wallet]:not([data-wallet='yes']) .if-wallet,
 	[data-wallet-electrum]:not([data-wallet-electrum='yes']) .if-wallet-electrum,
 	[data-wallet-esplora]:not([data-wallet-esplora='yes']) .if-wallet-esplora,

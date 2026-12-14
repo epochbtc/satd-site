@@ -56,7 +56,7 @@ the built pages once, at startup: restart it after every frontend build.
 | `GET /api/v1/{network}/nap/stamp` | over the onion: a proof-of-work challenge for a NAP submission's stamp ([below](#nap-submission)) |
 | `GET /api/v1/{network}/mcp/tools` | whether the network's MCP endpoint is served, its path, and the tools the node offers it |
 | `GET /api/v1/{network}/rpc` | whether the network's JSON-RPC endpoint is served, its path, its methods and its size limits ([below](#the-json-rpc-endpoint)) |
-| `GET /api/v1/{network}/events` | whether the network's event stream is served from this listener, its address, and its caps ([below](#the-event-stream)) |
+| `GET /api/v1/{network}/events` | whether the network's event stream is served from this listener, its address, its address over the onion (`onion_url`), and its caps ([below](#the-event-stream)) |
 | `GET /api/v1/{network}/wallet` | whether the wallet onion serves the network, and its Electrum and Esplora addresses ([below](#the-wallet-onion)) |
 | `/satd.events.v1.NodeEventStream/Subscribe`, `/Watch` (gRPC, HTTP/2) | the event stream for the SDKs, for a token, on a name of its own ([below](#the-event-stream)) |
 | `/mcp/`, `/signet/mcp/`, ... (`POST`, `GET`, `DELETE`) | the public MCP endpoint, for a token ([below](#the-mcp-endpoint)) |
@@ -516,6 +516,9 @@ gRPC lives at fixed paths (`/satd.events.v1.NodeEventStream/Subscribe` and
 of a name of its own (`[events] address`, `https://events.example.org`) over
 HTTP/2, and over the onion at the onion's own address (`http://`). The
 token names its network, and its streams go to that network's node.
+Both listeners name the onion's address for the stream as `onion_url`, so
+the pages offer it over Tor on clearnet too; without `[events] address`
+the stream is offered over Tor only.
 
 ```rust
 let mut client = satd_events_client::StreamClient::builder("https://events.example.org")

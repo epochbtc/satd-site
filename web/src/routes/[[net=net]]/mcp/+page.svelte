@@ -18,7 +18,7 @@
 		mcpJson,
 		solverPipe
 	} from '#lib/mcp-page.js';
-	import { curlCall, rpcPath, yesNo } from '#lib/rpc-page.js';
+	import { curlCall, rpcPath, torCurlCall, yesNo } from '#lib/rpc-page.js';
 	import Endpoint from '#lib/Endpoint.svelte';
 
 	const net = $derived(page.params.net ?? 'main');
@@ -32,10 +32,17 @@
 	let live = $state(
 		/** @type {{ offered: boolean, tools: { name: string }[] | null } | null} */ (null)
 	);
+	let onOnion = $state(false);
 	onMount(() => {
 		origin = location.origin;
+		onOnion = site.onion !== null && location.hostname === site.onion;
 		mounted = true;
 	});
+	// The same endpoints over Tor, at the site's onion, where it has one: not
+	// repeated for a visitor already on the onion. With script off,
+	// data-onion on <html> hides them where the site has no onion.
+	const onionUrl = $derived(`http://${slot('site_onion', site.onion ?? undefined)}`);
+	const showOverTor = $derived(mounted ? site.onion !== null && !onOnion : true);
 	$effect(() => {
 		const n = net;
 		live = null;
@@ -224,6 +231,14 @@
 				text={curlCall(origin + rpcPath(net), 'getblockcount', [], token || undefined)}
 				wrap={!!token}
 			/>
+			{#if showOverTor}
+				<Endpoint
+					id="rpc-tor"
+					label="curl over Tor"
+					text={torCurlCall(onionUrl + rpcPath(net), 'getblockcount', [], token || undefined)}
+					wrap={!!token}
+				/>
+			{/if}
 			<p class="note">
 				One token, two budgets: calls here do not spend its MCP tool calls.
 				<a href="{net === 'main' ? '' : `/${net}`}/api#rpc">Methods and limits</a>.
@@ -249,6 +264,9 @@
 					text={codexEnv(net, token || undefined)}
 					wrap={!!token}
 				/>
+				{#if showOverTor}
+					<Endpoint id="mcp-tor" label="An MCP client that connects through Tor" text={onionUrl + path} />
+				{/if}
 			</div>
 			{#if !mounted}
 				<p class="note">SITE stands for this site’s address.</p>
@@ -350,6 +368,10 @@
 	}
 	/* The gateway says whether the network serves JSON-RPC. */
 	.rpc:not([data-rpc='yes']) {
+		display: none;
+	}
+	/* Without an onion, the lines over Tor are hidden with script off. */
+	:global(html:not([data-onion='yes'])) :global(:is(#rpc-tor, #mcp-tor)) {
 		display: none;
 	}
 	.hero {
