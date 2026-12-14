@@ -17,6 +17,7 @@
 //! | `POST /api/v1/{network}/mcp/token` | an MCP token, for a solved challenge ([`crate::mcp`]) |
 //! | `GET /api/v1/{network}/mcp/tools` | whether the network's MCP endpoint is served, and its tools ([`crate::mcp::endpoint`]) |
 //! | `/mcp/`, `/signet/mcp/`, ... (any method) | the public MCP endpoint, for a token ([`crate::mcp::endpoint`]) |
+//! | `GET /api/v1/{network}/events` | whether the network's event stream is served from this listener (`offered`, `url`), its address over the onion (`onion_url`, empty without one), and its caps ([`crate::events`]) |
 //! | `GET /api/v1/{network}/rpc` | whether the network's JSON-RPC endpoint is served, and its methods ([`crate::rpc`]) |
 //! | `POST /rpc`, `/signet/rpc`, ... | the public JSON-RPC endpoint, for a token ([`crate::rpc`]) |
 //! | `GET /api/v1/{network}/wallet` | whether the wallet onion serves the network, and its Electrum and Esplora addresses ([`crate::wallet`]) |

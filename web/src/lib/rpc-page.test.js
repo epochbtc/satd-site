@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { curlCall, keepRpcAnswer, rpcPath, yesNo } from './rpc-page.js';
+import { curlCall, keepRpcAnswer, rpcPath, torCurlCall, yesNo } from './rpc-page.js';
 
 test('the endpoint is /rpc under each network', () => {
 	assert.equal(rpcPath('main'), '/rpc');
@@ -55,4 +55,14 @@ test('an answer is kept only in the shape the pages read', () => {
 	const bare = keepRpcAnswer({ offered: false, path: '/rpc', methods: [], broadcast: 'yes' });
 	assert.equal(bare?.broadcast, false);
 	assert.equal(bare?.max_batch, 0);
+});
+
+test('over Tor, curl goes through the SOCKS port and resolves the onion there', () => {
+	const url = 'http://aaaqeayeaudaocajbifqydiob4ibceqtcqkrmfyydenbwha5dyp3kead.onion/signet/rpc';
+	const text = torCurlCall(url, 'getblockhash', [0], 'satdmcp1_abc');
+	assert.ok(text.startsWith(`curl -s --socks5-hostname 127.0.0.1:9050 ${url} \\\n`));
+	assert.ok(text.includes('-H "Authorization: Bearer satdmcp1_abc"'));
+	assert.ok(text.includes('"method":"getblockhash"'));
+	assert.ok(torCurlCall(url).includes('"method":"getblockcount"'));
+	assert.ok(torCurlCall(url).includes('Bearer <token>'));
 });

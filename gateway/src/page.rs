@@ -168,10 +168,13 @@ const SLOTS: &[&str] = &[
     "rpc_max_request",
     "rpc_max_answer",
     // The event stream for the SDKs (`crate::events`): whether this
-    // listener serves it for the network (`yes` or `no`), where, and its
-    // caps.
+    // listener serves it for the network (`yes` or `no`), where, the
+    // onion's address for it (empty without one), how the page offers it
+    // (`direct`, `onion`, `tor` or `no`: `EventsInfo::reach`), and its caps.
     "events_offered",
     "events_url",
+    "events_onion_url",
+    "events_reach",
     "events_categories",
     "events_max_watches",
     "events_token_streams",
@@ -745,8 +748,10 @@ impl Values {
         }
         let events = embedded.events.as_ref();
         set("events_offered", yes_no(events.is_some_and(|e| e.offered)));
+        set("events_reach", events.map_or("no", |e| e.reach()).into());
         if let Some(e) = events {
             set("events_url", e.url.clone());
+            set("events_onion_url", e.onion_url.clone());
             set("events_categories", e.categories.join(", "));
             set("events_max_watches", count(e.max_watches as u64));
             set("events_token_streams", count(u64::from(e.token_streams)));
@@ -1396,6 +1401,59 @@ mod tests {
         assert_eq!(data["onion"], ONION);
         embedded.onion = None;
         assert!(serde_json::to_value(&embedded).unwrap()["onion"].is_null());
+    }
+
+    #[test]
+    fn the_streams_onion_address_and_reach_are_filled_in() {
+        const ONION: &str = "aaaqeayeaudaocajbifqydiob4ibceqtcqkrmfyydenbwha5dyp3kead.onion";
+        let t = Template::parse(
+            r#"<p data-events-reach="__SATD_events_reach__">__SATD_events_url__|__SATD_events_onion_url__</p>"#,
+            &path(),
+        )
+        .unwrap();
+        let site = SiteConfig::default();
+        let mut embedded = Embedded::new("main", vec!["main"], &site, None);
+        assert_eq!(
+            t.render(&Values::new(&embedded)),
+            r#"<p data-events-reach="no">|</p>"#
+        );
+        let info = |offered: bool, url: &str, onion_url: &str| crate::events::EventsInfo {
+            offered,
+            url: url.into(),
+            onion_url: onion_url.into(),
+            categories: crate::events::CATEGORY_NAMES.to_vec(),
+            max_watches: 1,
+            token_streams: 1,
+            max_streams: 1,
+            max_replay_blocks: 1,
+        };
+        let onion_url = format!("http://{ONION}");
+        // Clearnet, with a name of its own and an onion.
+        embedded.events = Some(info(true, "https://events.example.org", &onion_url));
+        assert_eq!(
+            t.render(&Values::new(&embedded)),
+            format!(r#"<p data-events-reach="direct">https://events.example.org|{onion_url}</p>"#)
+        );
+        // Clearnet without a name of its own: the onion only.
+        embedded.events = Some(info(false, "", &onion_url));
+        assert_eq!(
+            t.render(&Values::new(&embedded)),
+            format!(r#"<p data-events-reach="tor">|{onion_url}</p>"#)
+        );
+        // The onion listener: its own address is the onion's.
+        embedded.events = Some(info(true, &onion_url, &onion_url));
+        assert_eq!(
+            t.render(&Values::new(&embedded)),
+            format!(r#"<p data-events-reach="onion">{onion_url}|{onion_url}</p>"#)
+        );
+        // Neither: no onion and no name.
+        embedded.events = Some(info(false, "", ""));
+        assert_eq!(
+            t.render(&Values::new(&embedded)),
+            r#"<p data-events-reach="no">|</p>"#
+        );
+        let data = serde_json::to_value(&embedded).unwrap();
+        assert_eq!(data["events"]["onion_url"], "");
     }
 
     #[test]

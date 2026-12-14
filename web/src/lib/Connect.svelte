@@ -14,7 +14,7 @@
 	 * @property {string} [hint]  a few words under the tab's name
 	 * @property {string} title
 	 * @property {string} pitch  one line
-	 * @property {string[]} [points]  short list items, if any
+	 * @property {(string | { text: string, id: string })[]} [points]  short list items, if any; an `id` lets a page hide one with script off
 	 * @property {{ label: string, text: string, id?: string }[]} endpoints  an `id` lets a page hide one with script off
 	 * @property {{ label: string, href: string, primary?: boolean, external?: boolean }[]} [actions]
 	 */
@@ -87,7 +87,7 @@
 				<p>{m.pitch}</p>
 				{#if m.points?.length}
 					<ul>
-						{#each m.points as point (point)}<li>{point}</li>{/each}
+						{#each m.points as point (typeof point === 'string' ? point : point.id)}{#if typeof point === 'string'}<li>{point}</li>{:else}<li id={point.id}>{point.text}</li>{/if}{/each}
 					</ul>
 				{/if}
 				{#if m.actions?.length}

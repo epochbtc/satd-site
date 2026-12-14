@@ -38,6 +38,21 @@ export function curlCall(url, method = 'getblockcount', params = [], token = TOK
 	return `curl -s ${url} \\\n  -H "Authorization: Bearer ${token}" \\\n  -d '${call}'`;
 }
 
+/** Tor's SOCKS port, where a Tor client listens by default. */
+export const TOR_SOCKS = '127.0.0.1:9050';
+
+/**
+ * The same call as `curlCall`, through Tor's SOCKS port: for the site's
+ * onion address.
+ * @param {string} url  the endpoint's full URL on the onion
+ * @param {string} [method]
+ * @param {unknown[]} [params]
+ * @param {string} [token]
+ */
+export function torCurlCall(url, method, params, token) {
+	return curlCall(url, method, params, token).replace(/^curl -s /, `curl -s --socks5-hostname ${TOR_SOCKS} `);
+}
+
 /**
  * `yes` or `no`, as the gateway writes a page's `rpc_offered` and
  * `rpc_broadcast`; nothing when the page does not know yet.

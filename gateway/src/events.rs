@@ -6,7 +6,7 @@
 //! |---|---|
 //! | `POST /satd.events.v1.NodeEventStream/Subscribe` | the firehose: blocks, the mempool, heartbeats |
 //! | `POST /satd.events.v1.NodeEventStream/Watch` | the same, and watches on scripts |
-//! | `GET /api/v1/{network}/events` | whether the network's stream is served, and its caps |
+//! | `GET /api/v1/{network}/events` | whether the network's stream is served, where (`url` from this listener, `onion_url` over the onion), and its caps |
 //!
 //! gRPC lives at the service's fixed paths, so the stream is served at the
 //! root of a name of its own over clearnet (`[events] address`), and of the
@@ -265,6 +265,11 @@ pub struct EventsInfo {
     /// Served for the network, at an address this listener can name.
     pub offered: bool,
     pub url: String,
+    /// The onion service's address for the network's stream,
+    /// `http://<onion>`, on both listeners: where `[onion] address` is set
+    /// and the network's stream is served. Empty otherwise. On the onion
+    /// listener it is `url` again.
+    pub onion_url: String,
     pub categories: Vec<&'static str>,
     pub max_watches: usize,
     pub token_streams: u32,
@@ -276,14 +281,39 @@ impl EventsInfo {
     pub fn of(state: &AppState, network: &str) -> Self {
         let events = state.events.as_ref();
         let url = events.and_then(|e| e.url.clone());
+        let served = events.is_some_and(|e| e.network(network).is_some());
+        let onion_url = match &state.site_onion {
+            Some(onion) if served => format!("http://{onion}"),
+            _ => String::new(),
+        };
         EventsInfo {
-            offered: url.is_some() && events.is_some_and(|e| e.network(network).is_some()),
+            offered: url.is_some() && served,
             url: url.unwrap_or_default(),
+            onion_url,
             categories: CATEGORY_NAMES.to_vec(),
             max_watches: events.map_or(0, |e| e.max_watches),
             token_streams: events.map_or(0, |e| e.token_streams),
             max_streams: events.map_or(0, |e| e.max_streams),
             max_replay_blocks: events.map_or(0, |e| e.max_replay_blocks),
+        }
+    }
+
+    /// How a page offers the stream, for its `events_reach`: `direct` where
+    /// this listener serves it at a name of its own (clearnet's, over TLS),
+    /// `onion` where this listener is the onion and serves it, `tor` where
+    /// only the onion serves it (clearnet without `[events] address`), and
+    /// `no` where neither does.
+    pub fn reach(&self) -> &'static str {
+        if self.offered {
+            if self.url == self.onion_url {
+                "onion"
+            } else {
+                "direct"
+            }
+        } else if !self.onion_url.is_empty() {
+            "tor"
+        } else {
+            "no"
         }
     }
 }
@@ -302,6 +332,7 @@ pub async fn info(State(state): State<Arc<AppState>>, Path(network): Path<String
         "network": network,
         "offered": info.offered,
         "url": info.url,
+        "onion_url": info.onion_url,
         "categories": info.categories,
         "max_watches": info.max_watches,
         "token_streams": info.token_streams,
