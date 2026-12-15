@@ -45,6 +45,11 @@
 //! The same router serves the onion listener ([`crate::onion`]) with a
 //! state of its own ([`Side::Onion`]): its clients are tor circuits, and
 //! its buckets and ceilings are apart from the clearnet side's.
+//!
+//! With `[metrics]`, an outermost layer counts each answer by its listener,
+//! its route (never its path) and its status class ([`crate::metrics`]).
+//! The counters are served on a loopback listener of their own: `/metrics`
+//! is not a route here.
 
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
@@ -69,6 +74,7 @@ use crate::config::SiteConfig;
 use crate::explorer;
 use crate::history::{History, HistoryError};
 use crate::limit::{ClientKey, Decision, RateLimiter};
+use crate::metrics::Surface;
 use crate::nap::{KeyView, NapCache};
 use crate::nap_submit::{Refusal as SubmitRefusal, SubmitView};
 use crate::nodes::{Filters, valid_id};
@@ -83,6 +89,16 @@ pub enum Side {
     /// The onion service's listener ([`crate::onion`]): clients are keyed
     /// by circuit, and no peer is a trusted proxy.
     Onion,
+}
+
+impl Side {
+    /// The `side` label of the traffic counters ([`crate::metrics`]).
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Clearnet => "clearnet",
+            Self::Onion => "onion",
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -130,6 +146,9 @@ pub struct AppState {
     /// configured: the pages show it on both sides, and
     /// `GET /api/v1/networks` names it.
     pub site_onion: Option<String>,
+    /// The traffic counters, when `[metrics]` is configured: one registry
+    /// for both listeners ([`crate::metrics`]).
+    pub metrics: Option<Arc<crate::metrics::Metrics>>,
 }
 
 /// One network's NAP submissions: the node client that sends them, and the
@@ -1561,6 +1580,9 @@ async fn nap_submit_post(state: Arc<AppState>, peer: SocketAddr, request: Reques
         )
         .await
     };
+    if let Some(metrics) = &state.metrics {
+        metrics.nap_submission(state.side, &network, view.accepted.is_some());
+    }
     if view.refusal.is_some() {
         view.message = fields.message;
         view.signature = fields.signature;
@@ -1643,6 +1665,9 @@ async fn nap_submit_api(
             None => SubmitView::refused(SubmitRefusal::Invalid, None),
         }
     };
+    if let Some(metrics) = &state.metrics {
+        metrics.nap_submission(state.side, &network, view.accepted.is_some());
+    }
     let (status, retry) = submit_status(&view);
     let mut body = json!({
         "network": network,
@@ -1705,7 +1730,94 @@ pub fn router(state: Arc<AppState>) -> Router {
             .route_service(crate::events::WATCH_PATH, service),
         None => router,
     };
+    // The traffic counters, outermost, so every answer is counted: the
+    // events' too, and each layer's refusals.
+    let router = match state.metrics {
+        Some(_) => router.layer(middleware::from_fn_with_state(state.clone(), count_traffic)),
+        None => router,
+    };
     router.with_state(state)
+}
+
+/// What a request is for, read from its route before it is served; `None`
+/// for the frontend's, which its answer decides ([`frontend_surface`]).
+/// The path is only matched against the routes: it is never kept.
+fn surface_of(request: &Request) -> Option<Surface> {
+    let path = request.uri().path();
+    if path == "/healthz" || path == "/readyz" {
+        return Some(Surface::Health);
+    }
+    if path == crate::events::SUBSCRIBE_PATH || path == crate::events::WATCH_PATH {
+        return Some(Surface::Events);
+    }
+    if let Some(api) = path.strip_prefix("/api/") {
+        let parts: Vec<&str> = api.split('/').collect();
+        return Some(match parts.as_slice() {
+            ["v1", _, "wallet"] => Surface::WalletInfo,
+            ["v1", _, "nap", "submit"] => Surface::Nap,
+            _ => Surface::Api,
+        });
+    }
+    let trimmed = path.trim_start_matches('/');
+    if crate::mcp::endpoint::network_of(trimmed).is_some()
+        && crate::mcp::endpoint::is_for_endpoint(request)
+    {
+        return Some(Surface::Mcp);
+    }
+    if crate::rpc::network_of(trimmed).is_some() {
+        return Some(Surface::Rpc);
+    }
+    if request.method() == Method::POST && page::split_network(trimmed).1 == NAP_ATTEST_PAGE {
+        return Some(Surface::Nap);
+    }
+    None
+}
+
+/// What the frontend served, by its answer: a page (HTML, or a page's
+/// redirect or its client's limit), a file, or something else.
+fn frontend_surface(response: &Response) -> Surface {
+    let status = response.status();
+    if is_html(response) || status.is_redirection() || status == StatusCode::TOO_MANY_REQUESTS {
+        Surface::Page
+    } else if status.is_success() {
+        Surface::Static
+    } else {
+        Surface::Other
+    }
+}
+
+fn is_html(response: &Response) -> bool {
+    response
+        .headers()
+        .get(CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.starts_with("text/html"))
+}
+
+/// Count each answer by its listener, route and status class, and each
+/// page served by its network. Nothing of the request but its route is
+/// read: no address, header, query or path is kept.
+async fn count_traffic(
+    State(state): State<Arc<AppState>>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let Some(metrics) = state.metrics.clone() else {
+        return next.run(request).await;
+    };
+    let surface = surface_of(&request);
+    let page_view = matches!(*request.method(), Method::GET | Method::POST);
+    let network = crate::metrics::network_label(
+        page::split_network(request.uri().path().trim_start_matches('/')).0,
+    );
+    let response = next.run(request).await;
+    let surface = surface.unwrap_or_else(|| frontend_surface(&response));
+    metrics.request(state.side, surface, response.status());
+    if surface == Surface::Page && page_view && response.status().is_success() && is_html(&response)
+    {
+        metrics.page_view(state.side, network);
+    }
+    response
 }
 
 #[cfg(test)]

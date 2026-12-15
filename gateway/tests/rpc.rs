@@ -217,6 +217,7 @@ fn config(node: SocketAddr, dir: &std::path::Path) -> Config {
         trusted_proxies: vec![],
         onion: None,
         wallet_onion: None,
+        metrics: None,
         events: None,
         site: Default::default(),
         mcp: Some(mcp),
@@ -521,6 +522,54 @@ async fn one_token_opens_both_endpoints_and_each_has_its_own_budget() {
             .status,
         200
     );
+}
+
+/// Every call is counted, each of a batch apart, under the allowlist's
+/// names only: a method off it is `other`, and never appears.
+#[tokio::test]
+async fn calls_are_counted_by_allowlisted_method_only() {
+    let (_node, addr) = stand_in().await;
+    let dir = tempfile::tempdir().unwrap();
+    let gw = start(addr, dir.path(), |c| {
+        c.metrics = Some(satd_site::config::MetricsConfig {
+            listen: "127.0.0.1:0".parse().unwrap(),
+        });
+    })
+    .await;
+    let t = token(gw.addr, "regtest").await;
+    assert_eq!(
+        call(gw.addr, "regtest", &t, "getblockcount", json!([]))
+            .await
+            .status,
+        200
+    );
+    let batch = json!([
+        {"jsonrpc": "2.0", "id": 1, "method": "getblockcount"},
+        {"jsonrpc": "2.0", "id": 2, "method": "no-such-method-zq"},
+        {"jsonrpc": "2.0", "id": 3, "method": "getbestblockhash"},
+    ]);
+    let a = post_raw(gw.addr, "regtest", Some(&t), batch.to_string()).await;
+    assert_eq!(a.status, 200, "{}", a.text);
+    let text = reqwest::get(format!("http://{}/metrics", gw.metrics_addr.unwrap()))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    let series = |method: &str, n: u32| {
+        format!(
+            "satd_site_rpc_calls_total{{side=\"clearnet\",network=\"regtest\",method=\"{method}\"}} {n}\n"
+        )
+    };
+    for (method, n) in [("getblockcount", 2), ("getbestblockhash", 1), ("other", 1)] {
+        assert!(text.contains(&series(method, n)), "{method}: {text}");
+    }
+    assert!(
+        text.contains(
+            "satd_site_requests_total{side=\"clearnet\",surface=\"rpc\",class=\"2xx\"} 2\n"
+        )
+    );
+    assert!(!text.contains("no-such-method"), "{text}");
 }
 
 #[tokio::test]
@@ -1411,6 +1460,7 @@ async fn a_real_node_answers_through_the_endpoint() {
         trusted_proxies: vec![],
         onion: None,
         wallet_onion: None,
+        metrics: None,
         events: None,
         site: Default::default(),
         mcp: Some(mcp),

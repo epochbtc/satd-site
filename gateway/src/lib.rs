@@ -16,6 +16,7 @@ pub mod history;
 pub mod http;
 pub mod limit;
 pub mod mcp;
+pub mod metrics;
 pub mod nap;
 pub mod nap_submit;
 pub mod node;
@@ -60,6 +61,8 @@ pub struct Running {
     pub state: Arc<http::AppState>,
     /// The onion listener's state: its own buckets and ceilings.
     pub onion_state: Option<Arc<http::AppState>>,
+    /// The metrics listener's address, when `[metrics]` is configured.
+    pub metrics_addr: Option<SocketAddr>,
     pub server: tokio::task::JoinHandle<std::io::Result<()>>,
 }
 
@@ -188,6 +191,10 @@ pub async fn start(config: &Config) -> Result<Running, StartError> {
         spent,
         mcp_nodes,
         events_nodes,
+        metrics: config
+            .metrics
+            .as_ref()
+            .map(|_| Arc::new(metrics::Metrics::new())),
     };
     let state = Arc::new(shared.state(http::Side::Clearnet)?);
     let onion_state = match &config.onion {
@@ -228,6 +235,25 @@ pub async fn start(config: &Config) -> Result<Running, StartError> {
         _ => None,
     };
     let onion_addr = onion.as_ref().map(|(_, local, _)| *local);
+    // The counters' own listener: loopback only (the configuration refuses
+    // any other), apart from both public routers. It failing ends nothing
+    // but itself: the site goes on serving, and the scraper sees it gone.
+    let metrics_addr = match (&config.metrics, &shared.metrics) {
+        (Some(m), Some(registry)) => {
+            let (listener, local) = bind(m.listen).await?;
+            let app = metrics::router(registry.clone());
+            tokio::spawn(async move {
+                if let Err(e) = axum::serve(listener, app)
+                    .with_graceful_shutdown(shutdown_signal())
+                    .await
+                {
+                    tracing::error!(error = %e, "metrics listener failed");
+                }
+            });
+            Some(local)
+        }
+        _ => None,
+    };
     let app = http::router(state.clone());
     let server = tokio::spawn(async move {
         let clearnet = axum::serve(
@@ -265,6 +291,7 @@ pub async fn start(config: &Config) -> Result<Running, StartError> {
         onion_addr,
         state,
         onion_state,
+        metrics_addr,
         server,
     })
 }
@@ -283,6 +310,8 @@ struct Shared<'a> {
     spent: Option<Arc<mcp::Spent>>,
     mcp_nodes: Vec<Arc<mcp::endpoint::NodeMcp>>,
     events_nodes: Vec<events::NodeEvents>,
+    /// The traffic counters, one registry for both listeners.
+    metrics: Option<Arc<metrics::Metrics>>,
 }
 
 impl Shared<'_> {
@@ -390,6 +419,7 @@ impl Shared<'_> {
             wallet: config.wallet_onion.clone(),
             // Shown on both sides' pages, unlike `onion_location`.
             site_onion: config.onion.as_ref().and_then(|o| o.address.clone()),
+            metrics: self.metrics.clone(),
         })
     }
 }

@@ -156,6 +156,7 @@ fn config(node: SocketAddr, dir: &std::path::Path, frontend: &std::path::Path) -
         trusted_proxies: vec![],
         onion: None,
         wallet_onion: None,
+        metrics: None,
         events: None,
         site: Default::default(),
         mcp: None,

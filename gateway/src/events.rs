@@ -836,6 +836,9 @@ pub fn judge_subscribe(
 struct Held {
     _hold: EventsHold,
     streams: Arc<AtomicUsize>,
+    /// The stream as the traffic counters count it open, once the node
+    /// has opened it.
+    _counted: Option<crate::metrics::OpenStream>,
 }
 
 impl Drop for Held {
@@ -1023,6 +1026,7 @@ impl Proxy {
         let held = Held {
             _hold: hold,
             streams: events.streams.clone(),
+            _counted: None,
         };
         let refused = net
             .opens_global
@@ -1044,6 +1048,14 @@ impl Proxy {
                 tip,
             },
         })
+    }
+
+    /// Count a stream the node opened, and hold it as open until it goes.
+    fn count(&self, opened: &mut Opened<'_>, kind: crate::metrics::StreamKind) {
+        if let Some(metrics) = &self.state.metrics {
+            opened.held._counted =
+                Some(metrics.stream_opened(self.state.side, &opened.info.network, kind));
+        }
     }
 
     /// The node's answer to an open: its headers passed on, or its refusal
@@ -1091,7 +1103,7 @@ impl NodeEventStream for Proxy {
         &self,
         request: tonic::Request<pb::SubscribeRequest>,
     ) -> Result<tonic::Response<EventStream>, Status> {
-        let opened = self.open(request.metadata(), request.extensions())?;
+        let mut opened = self.open(request.metadata(), request.extensions())?;
         let asked = judge_subscribe(request.get_ref(), &opened.caps);
         let asked = match asked {
             Ok(asked) => asked,
@@ -1100,6 +1112,7 @@ impl NodeEventStream for Proxy {
         let mut client = opened.net.node.client.clone();
         let answer = client.subscribe(opened.net.node.request(asked)).await;
         let (passed, upstream) = self.answered(&opened, answer)?;
+        self.count(&mut opened, crate::metrics::StreamKind::Subscribe);
         let still = Still {
             state: self.state.clone(),
             info: opened.info.clone(),
@@ -1114,7 +1127,7 @@ impl NodeEventStream for Proxy {
         &self,
         request: tonic::Request<Streaming<pb::SubscribeControl>>,
     ) -> Result<tonic::Response<EventStream>, Status> {
-        let opened = self.open(request.metadata(), request.extensions())?;
+        let mut opened = self.open(request.metadata(), request.extensions())?;
         let mut inbound = request.into_inner();
         let (to_node, from_client) = mpsc::channel::<pb::SubscribeControl>(16);
         let mut client = opened.net.node.client.clone();
@@ -1127,6 +1140,7 @@ impl NodeEventStream for Proxy {
             )
             .await;
         let (passed, upstream) = self.answered(&opened, answer)?;
+        self.count(&mut opened, crate::metrics::StreamKind::Watch);
         let watch = Arc::new(Mutex::new(WatchSet::default()));
         let (to_client, answers) = mpsc::channel::<Result<pb::NodeEvent, Status>>(16);
         let still = Still {

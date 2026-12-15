@@ -574,6 +574,9 @@ pub struct Endpoint {
 #[derive(Debug, Default)]
 struct Asked {
     calls: u32,
+    /// A tool call's tool, as the client named it: only ever counted under
+    /// a name the node lists ([`crate::metrics::tool_label`]).
+    tool: Option<String>,
     initialize: bool,
     /// The request's JSON-RPC ID, for a refusal to answer with.
     id: Option<Value>,
@@ -600,7 +603,14 @@ fn read_messages(body: &[u8]) -> Result<Asked, BodyError> {
     };
     let mut asked = Asked::default();
     match message.get("method").and_then(Value::as_str) {
-        Some("tools/call") => asked.calls = 1,
+        Some("tools/call") => {
+            asked.calls = 1;
+            asked.tool = message
+                .get("params")
+                .and_then(|p| p.get("name"))
+                .and_then(Value::as_str)
+                .map(str::to_owned);
+        }
         Some("initialize") => asked.initialize = true,
         _ => {}
     }
@@ -1666,6 +1676,16 @@ pub async fn serve(
         Err(refusal) if refusal.per_client => return cheap_refusal(refusal, asked.id),
         Err(refusal) => return refusal.respond(asked.id),
     };
+    if let Some(metrics) = &state.metrics
+        && asked.calls > 0
+    {
+        let tools = node.tools();
+        let known = tools
+            .iter()
+            .flat_map(|t| t.tools.iter().map(|t| t.name.as_str()));
+        let tool = crate::metrics::tool_label(asked.tool.as_deref().unwrap_or(""), known);
+        metrics.mcp_tool_call(state.side, &network, tool);
+    }
 
     // Forward: the transport's headers, the gateway's token.
     let client = if method == Method::GET {

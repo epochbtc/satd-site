@@ -326,6 +326,7 @@ fn config(s: &Stand, dir: &std::path::Path) -> Config {
         trusted_proxies: vec![],
         onion: None,
         wallet_onion: None,
+        metrics: None,
         events: None,
         site: Default::default(),
         mcp: Some(mcp),
@@ -655,6 +656,58 @@ async fn the_tool_list_is_served_from_the_node() {
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
     panic!("no tool list");
+}
+
+/// Tool calls are counted by tool, under the node's own names only: a
+/// name the node does not list is `other`, and never appears.
+#[tokio::test]
+async fn tool_calls_are_counted_under_the_nodes_names_only() {
+    let s = stand_in().await;
+    let dir = tempfile::tempdir().unwrap();
+    let gw = start(&s, dir.path(), |c| {
+        c.metrics = Some(satd_site::config::MetricsConfig {
+            listen: "127.0.0.1:0".parse().unwrap(),
+        });
+    })
+    .await;
+    let url = format!("http://{}/api/v1/regtest/mcp/tools", gw.addr);
+    for _ in 0..400 {
+        let v: Value = reqwest::get(&url).await.unwrap().json().await.unwrap();
+        if v["tools"].is_array() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    let t = token(gw.addr, "regtest").await;
+    let mut c = Client::new(gw.addr, "regtest", t["token"].as_str());
+    assert_eq!(c.initialize().await.status, 200);
+    assert_eq!(c.call("get_crawl_info").await.status, 200);
+    assert_eq!(c.call("get_crawl_info").await.status, 200);
+    assert_eq!(c.call("made_up_tool_x9").await.status, 200);
+    let text = reqwest::get(format!("http://{}/metrics", gw.metrics_addr.unwrap()))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        text.contains(
+            "satd_site_mcp_tool_calls_total{side=\"clearnet\",network=\"regtest\",tool=\"get_crawl_info\"} 2\n"
+        ),
+        "{text}"
+    );
+    assert!(text.contains(
+        "satd_site_mcp_tool_calls_total{side=\"clearnet\",network=\"regtest\",tool=\"other\"} 1\n"
+    ));
+    assert!(
+        text.contains("satd_site_tokens_minted_total{side=\"clearnet\",network=\"regtest\"} 1\n")
+    );
+    assert!(
+        text.contains(
+            "satd_site_requests_total{side=\"clearnet\",surface=\"mcp\",class=\"2xx\"} 4\n"
+        )
+    );
+    assert!(!text.contains("made_up_tool"), "{text}");
 }
 
 #[tokio::test]
@@ -1506,6 +1559,7 @@ async fn a_real_node_answers_through_the_endpoint() {
         trusted_proxies: vec![],
         onion: None,
         wallet_onion: None,
+        metrics: None,
         events: None,
         site: Default::default(),
         mcp: Some(mcp),

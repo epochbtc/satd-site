@@ -640,6 +640,46 @@ nowhere else: no clearnet Electrum port, no Esplora over HTTPS.
   `[[wallet_onion.network]]` block, or a site without `[wallet_onion]`,
   shows none.
 
+## Traffic counters
+
+With `[metrics]` set, the gateway counts what it serves and offers the
+counts in Prometheus' text format at `GET /metrics` on a listener of its
+own. That listener must be on loopback (the configuration refuses any other
+address, and the port of `listen` or `[onion] listen`), and neither public
+listener serves `/metrics`. Without `[metrics]` there is no listener and
+nothing is counted.
+
+```toml
+[metrics]
+listen = "127.0.0.1:9184"
+```
+
+**Counters only.** There is no request log. No client address, tor
+circuit, token, User-Agent, referrer, query string or path is a label or is
+logged. Every label value comes from a set fixed in the code (an MCP tool's
+from the site's own node's tool list); anything else is counted as `other`,
+so the number of series stays bounded whatever clients send. One registry
+counts both listeners, with the listener as the `side` label, so the split
+between Tor and clearnet reads straight off each series.
+
+| Series | Labels |
+|---|---|
+| `satd_site_requests_total` | `side` (`clearnet`, `onion`), `surface` (`page`, `api`, `mcp`, `rpc`, `events`, `nap`, `wallet_info`, `static`, `health`, `other`), `class` (`2xx`, `3xx`, `4xx`, `5xx`) |
+| `satd_site_page_views_total` | `side`, `network` (`main`, `signet`, `testnet4`, `testnet5`, `regtest`, `other`): pages served with a 2xx |
+| `satd_site_rate_limited_total` | `side`, `surface`: answers of 429 |
+| `satd_site_rpc_calls_total` | `side`, `network`, `method` (the allowlist's names, else `other`): each call of a batch |
+| `satd_site_mcp_tool_calls_total` | `side`, `network`, `tool` (the node's tool names, else `other`) |
+| `satd_site_tokens_minted_total` | `side`, `network` |
+| `satd_site_event_streams_opened_total` | `side`, `network`, `kind` (`subscribe`, `watch`) |
+| `satd_site_event_streams_open` (gauge) | `side`, `network` |
+| `satd_site_nap_submissions_total` | `side`, `network`, `outcome` (`accepted`, `refused`) |
+| `satd_site_build_info` (gauge, 1) | `version` |
+
+`surface` is read from the route that served a request: `page` is the
+frontend's HTML (its redirects, misses and 429s included), `static` its
+files. An event stream refused inside gRPC is answered with HTTP 200, so it
+counts as `events`, `2xx`.
+
 ## How a page is served
 
 The frontend (`web/`, SvelteKit) is built ahead of time into one HTML file
