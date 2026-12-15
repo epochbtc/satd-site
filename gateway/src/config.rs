@@ -69,6 +69,10 @@ pub struct Config {
     /// gateway does not serve it; the pages only say where it is.
     #[serde(default)]
     pub wallet_onion: Option<WalletOnionConfig>,
+    /// The traffic counters' listener ([`crate::metrics`]). Without it the
+    /// gateway counts nothing.
+    #[serde(default)]
+    pub metrics: Option<MetricsConfig>,
     /// The networks served, in the order given. At least one.
     #[serde(rename = "network")]
     pub networks: Vec<NetworkConfig>,
@@ -126,6 +130,24 @@ pub struct OnionConfig {
     /// relying on it.
     #[serde(default = "default_nap_stamp_difficulty")]
     pub nap_stamp_difficulty: u64,
+}
+
+/// The traffic counters' own listener (`[metrics]`): `GET /metrics` in
+/// Prometheus' text format, and nothing else. Loopback only: the counters
+/// are the operator's, and neither public listener serves them.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MetricsConfig {
+    pub listen: SocketAddr,
+}
+
+/// Whether two listen addresses would take the same port: the same
+/// address, or the same port where either is the unspecified address. Port
+/// 0 is any free port, never the other's.
+fn same_listener(a: SocketAddr, b: SocketAddr) -> bool {
+    a.port() != 0
+        && a.port() == b.port()
+        && (a.ip() == b.ip() || a.ip().is_unspecified() || b.ip().is_unspecified())
 }
 
 /// The wallet onion (`[wallet_onion]`): an onion service apart from the
@@ -1419,10 +1441,7 @@ impl Config {
                         .into(),
                 );
             }
-            if onion.listen == self.listen
-                || (onion.listen.port() == self.listen.port()
-                    && (self.listen.ip().is_unspecified() || onion.listen.ip().is_unspecified()))
-            {
+            if same_listener(onion.listen, self.listen) {
                 return invalid("onion.listen must differ from listen".into());
             }
             if !(1..=satd_site_pow::DIFFICULTY_MAX).contains(&onion.nap_stamp_difficulty) {
@@ -1438,6 +1457,23 @@ impl Config {
                     "onion.address: {address:?} is not a version 3 onion address \
                      (56 lowercase base32 characters, then .onion)"
                 ));
+            }
+        }
+        if let Some(metrics) = &self.metrics {
+            if !metrics.listen.ip().is_loopback() {
+                return invalid(
+                    "metrics.listen must be a loopback address: the counters are the \
+                     operator's, not the public's"
+                        .into(),
+                );
+            }
+            if same_listener(metrics.listen, self.listen) {
+                return invalid("metrics.listen must differ from listen".into());
+            }
+            if let Some(onion) = &self.onion
+                && same_listener(metrics.listen, onion.listen)
+            {
+                return invalid("metrics.listen must differ from onion.listen".into());
             }
         }
         if let Some(wallet) = &self.wallet_onion {
@@ -1914,6 +1950,30 @@ mod tests {
             "[onion]\nlisten=\"127.0.0.1:8081\"\ntrusted_proxies=[\"127.0.0.1\"]\n",
             "[onion]\nlisten=\"127.0.0.1:8081\"\nnap_stamp_difficulty=0\n",
             "[onion]\nlisten=\"127.0.0.1:8081\"\nnap_stamp_difficulty=1099511627777\n",
+        ] {
+            assert!(parse(&format!("{bad}{net}")).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_metrics_listener_is_on_loopback_on_a_port_of_its_own() {
+        let net = "[[network]]\nname=\"main\"\nrpc_url=\"http://a\"\n";
+        let c = parse(net).unwrap();
+        assert!(c.metrics.is_none());
+        let c = parse(&format!("[metrics]\nlisten=\"127.0.0.1:9184\"\n{net}")).unwrap();
+        assert_eq!(c.metrics.unwrap().listen, "127.0.0.1:9184".parse().unwrap());
+        assert!(parse(&format!("[metrics]\nlisten=\"[::1]:9184\"\n{net}")).is_ok());
+        for bad in [
+            "[metrics]\nlisten=\"0.0.0.0:9184\"\n",
+            "[metrics]\nlisten=\"[::]:9184\"\n",
+            "[metrics]\nlisten=\"192.0.2.1:9184\"\n",
+            // The main listener's port, named or under the unspecified address.
+            "[metrics]\nlisten=\"127.0.0.1:8080\"\n",
+            "listen=\"0.0.0.0:9184\"\n[metrics]\nlisten=\"127.0.0.1:9184\"\n",
+            // The onion listener's.
+            "[onion]\nlisten=\"127.0.0.1:8081\"\n[metrics]\nlisten=\"127.0.0.1:8081\"\n",
+            "[metrics]\nlisten=\"127.0.0.1:9184\"\npath=\"/m\"\n",
+            "[metrics]\n",
         ] {
             assert!(parse(&format!("{bad}{net}")).is_err(), "{bad}");
         }

@@ -207,6 +207,13 @@ max_clients = 100000
 # solver in Tor Browser before launch and set it for 20 to 30 s there.
 # nap_stamp_difficulty = 800
 
+# Traffic counters in Prometheus' text format, at GET /metrics on a listener
+# of their own: loopback only, at a port neither `listen` nor [onion] uses.
+# Counters only, with no client in any label; without this section nothing
+# is counted. See README.md, "Traffic counters".
+# [metrics]
+# listen = "127.0.0.1:9184"
+
 # The wallet onion: an onion service of its own, apart from the site's, on
 # which tor forwards straight to the node's Electrum and Esplora servers for
 # wallets (deploy/README.md, "The wallet onion"). The gateway does not serve

@@ -238,6 +238,10 @@ In `satd-site.toml` (start from `satd-site.example.toml`):
 - `[site] crawler_addresses`: the addresses the crawl dials from, shown on
   `/network/method`.
 - `[mcp]`, to mint MCP tokens ([below](#mcp-tokens)).
+- `[metrics] listen = "127.0.0.1:<port>"`, if you scrape the traffic
+  counters: loopback only, at a port of its own. Nothing proxies or opens
+  it: Caddy forwards to `GATEWAY_ADDR` alone, and the firewall lets no
+  other port in. Scrape it from this host (or over an SSH tunnel).
 
 The unit runs the gateway as its own user with no capabilities, a
 read-only view of the system, and network access to loopback only. If the

@@ -527,6 +527,9 @@ pub async fn token(
         }
     }
     let token = mcp.mint.issue_token(&network, height, difficulty);
+    if let Some(metrics) = &state.metrics {
+        metrics.token_minted(state.side, &network);
+    }
     let expiry_height = height + TOKEN_BLOCKS;
     no_store(
         Json(json!({

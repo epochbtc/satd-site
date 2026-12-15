@@ -134,6 +134,7 @@ fn config(node: SocketAddr, dir: &std::path::Path) -> Config {
         trusted_proxies: vec![],
         onion: None,
         wallet_onion: None,
+        metrics: None,
         events: None,
         site: Default::default(),
         mcp: Some(McpConfig {

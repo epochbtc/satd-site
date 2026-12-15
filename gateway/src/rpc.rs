@@ -1357,6 +1357,10 @@ pub async fn serve(
     let mut answers = Vec::with_capacity(calls.len());
     let (mut back, mut back_broadcasts) = (0u32, 0u32);
     for call in &calls {
+        if let Some(metrics) = &state.metrics {
+            let method = call.ask.as_ref().ok().map(|a| a.method.name);
+            metrics.rpc_call(state.side, &network, method);
+        }
         let outcome = match &call.ask {
             Err(failure) => Outcome::Error(failure.object()),
             Ok(ask) => {

@@ -356,6 +356,7 @@ fn config(node: SocketAddr) -> Config {
         trusted_proxies: vec![],
         onion: None,
         wallet_onion: None,
+        metrics: None,
         events: None,
         site: Default::default(),
         mcp: None,
@@ -2793,4 +2794,136 @@ async fn the_api_and_pages_name_the_sites_onion_where_it_is_configured() {
         assert!(!body.contains(".onion"), "{path}");
         assert!(embedded(&body).await["onion"].is_null(), "{path}");
     }
+}
+
+// The traffic counters: one registry for both listeners, served on a
+// loopback listener of its own and never on the public ones.
+
+fn with_metrics(mut config: Config) -> Config {
+    config.metrics = Some(satd_site::config::MetricsConfig {
+        listen: "127.0.0.1:0".parse().unwrap(),
+    });
+    config
+}
+
+async fn scrape(gw: &satd_site::Running) -> String {
+    let r = reqwest::get(format!("http://{}/metrics", gw.metrics_addr.unwrap()))
+        .await
+        .unwrap();
+    assert_eq!(r.status().as_u16(), 200);
+    assert_eq!(
+        r.headers()["content-type"],
+        "text/plain; version=0.0.4; charset=utf-8"
+    );
+    r.text().await.unwrap()
+}
+
+#[tokio::test]
+async fn traffic_is_counted_by_side_and_route_with_bounded_labels() {
+    let (_node, node_addr) = fake_node().await;
+    let dir = fixture_frontend();
+    let mut config = with_metrics(with_onion(config(node_addr)));
+    config.static_dir = Some(dir.path().to_owned());
+    let gw = satd_site::start(&config).await.unwrap();
+    let onion = gw.onion_addr.unwrap();
+    wait_for(gw.addr, "/api/v1/regtest/status", |s, _| s == 200).await;
+
+    // Clearnet: two pages, a file, the wallet's API, a junk path with a
+    // query, and /metrics, which the public listener does not serve.
+    assert_eq!(get(gw.addr, "/regtest").await.0, 200);
+    assert_eq!(get(gw.addr, "/regtest/about").await.0, 200);
+    assert_eq!(get(gw.addr, "/_app/immutable/app.js").await.0, 200);
+    assert_eq!(get(gw.addr, "/api/v1/regtest/wallet").await.0, 200);
+    let (status, _, body) = get(gw.addr, "/zz-junk-path/x?secret=zz-query").await;
+    assert_eq!(status, 404);
+    assert!(!body.contains("zz-"), "{body}");
+    let (status, _, body) = get(gw.addr, "/metrics").await;
+    assert_eq!(status, 404);
+    assert!(!body.contains("satd_site_"), "{body}");
+
+    // Onion: one page, the health check, an RPC endpoint this site does
+    // not serve, and /metrics, not served here either.
+    assert_eq!(onion_get(onion, 3, "/regtest", "").await.0, 200);
+    assert_eq!(onion_get(onion, 3, "/healthz", "").await.0, 200);
+    let post = format!(
+        "POST /regtest/rpc HTTP/1.1\r\nHost: {ONION}\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+    );
+    assert_eq!(onion_request(onion, 3, &post).await.0, 404);
+    let (status, _, body) = onion_get(onion, 3, "/metrics", "").await;
+    assert_eq!(status, 404);
+    assert!(!String::from_utf8_lossy(&body).contains("satd_site_"));
+
+    let text = scrape(&gw).await;
+    for line in [
+        r#"satd_site_page_views_total{side="clearnet",network="regtest"} 2"#,
+        r#"satd_site_page_views_total{side="onion",network="regtest"} 1"#,
+        r#"satd_site_requests_total{side="clearnet",surface="static",class="2xx"} 1"#,
+        r#"satd_site_requests_total{side="clearnet",surface="wallet_info",class="2xx"} 1"#,
+        // The junk path and /metrics: the frontend's not-found page.
+        r#"satd_site_requests_total{side="clearnet",surface="page",class="4xx"} 2"#,
+        r#"satd_site_requests_total{side="onion",surface="page",class="2xx"} 1"#,
+        r#"satd_site_requests_total{side="onion",surface="page",class="4xx"} 1"#,
+        r#"satd_site_requests_total{side="onion",surface="health",class="2xx"} 1"#,
+        r#"satd_site_requests_total{side="onion",surface="rpc",class="4xx"} 1"#,
+        "# TYPE satd_site_event_streams_open gauge",
+    ] {
+        assert!(text.contains(&format!("{line}\n")), "{line}\n{text}");
+    }
+    assert!(
+        text.contains(&format!(
+            "satd_site_build_info{{version=\"{}\"}} 1\n",
+            env!("CARGO_PKG_VERSION")
+        )),
+        "{text}"
+    );
+    // Nothing a visitor sent is a label: every value is from its set.
+    assert!(
+        !text.contains("zz-") && !text.contains("127.0.0.1"),
+        "{text}"
+    );
+    for line in text.lines().filter(|l| !l.starts_with('#')) {
+        let (Some(open), Some(close)) = (line.find('{'), line.find('}')) else {
+            continue;
+        };
+        for pair in line[open + 1..close].split(',') {
+            let (label, value) = pair.split_once('=').unwrap();
+            let value = value.trim_matches('"');
+            let allowed: &[&str] = match label {
+                "side" => &["clearnet", "onion"],
+                "surface" => &[
+                    "page",
+                    "api",
+                    "mcp",
+                    "rpc",
+                    "events",
+                    "nap",
+                    "wallet_info",
+                    "static",
+                    "health",
+                    "other",
+                ],
+                "class" => &["2xx", "3xx", "4xx", "5xx", "other"],
+                "network" => &["main", "signet", "testnet4", "testnet5", "regtest", "other"],
+                "version" => &[env!("CARGO_PKG_VERSION")],
+                other => panic!("unexpected label {other} in {line}"),
+            };
+            assert!(allowed.contains(&value), "{line}");
+        }
+    }
+
+    // The metrics listener serves /metrics and nothing else.
+    let r = reqwest::get(format!("http://{}/", gw.metrics_addr.unwrap()))
+        .await
+        .unwrap();
+    assert_eq!(r.status().as_u16(), 404);
+}
+
+/// Without [metrics] there is no listener and nothing is counted.
+#[tokio::test]
+async fn without_metrics_there_is_no_listener() {
+    let (_node, node_addr) = fake_node().await;
+    let gw = satd_site::start(&config(node_addr)).await.unwrap();
+    assert!(gw.metrics_addr.is_none());
+    assert!(gw.state.metrics.is_none());
+    assert_eq!(get(gw.addr, "/metrics").await.0, 404);
 }
