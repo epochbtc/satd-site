@@ -7,7 +7,7 @@
 	import { networkName } from '#lib/format.js';
 	import { claudeCommand, endpointPath } from '#lib/mcp-page.js';
 	import { curlCall, rpcPath, torCurlCall, yesNo } from '#lib/rpc-page.js';
-	import { GO_SDK, RUST_SDK, goSnippet, reach, rustSnippet, torForward } from '#lib/events-page.js';
+	import { GO_SDK, RUST_SDK, goSnippet, reach, rustSnippet } from '#lib/events-page.js';
 	import { served } from '#lib/wallet-page.js';
 	import Connect from '#lib/Connect.svelte';
 
@@ -194,11 +194,6 @@
 								: []),
 							...(eventsViaTor
 								? [
-										{
-											id: 'connect-events-forward',
-											label: 'Rust: forward a local port through Tor',
-											text: torForward(onionUrl)
-										},
 										{
 											id: 'connect-events-rust-tor',
 											label: 'Rust over Tor',

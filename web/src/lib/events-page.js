@@ -34,9 +34,6 @@ export function encrypted(url) {
 	return !url.startsWith('http://');
 }
 
-/** The local port the Rust example forwards to the onion through Tor. */
-export const TOR_FORWARD = '127.0.0.1:50080';
-
 /**
  * The onion's name in a stream address: `http://<onion>` without its
  * scheme.
@@ -47,27 +44,16 @@ export function onionHost(url) {
 }
 
 /**
- * A local port forwarded to the onion's stream through Tor's SOCKS port,
- * for the Rust SDK, which has no Tor option of its own.
- * @param {string} url  the onion's stream address, `http://<onion>`
- */
-export function torForward(url) {
-	const [host, port] = TOR_FORWARD.split(':');
-	const [socksHost, socksPort] = TOR_SOCKS.split(':');
-	return `socat TCP-LISTEN:${port},bind=${host},fork,reuseaddr SOCKS4A:${socksHost}:${onionHost(url)}:80,socksport=${socksPort}`;
-}
-
-/**
  * @typedef {object} SnippetOptions
  * @property {string} [token]  what goes where the token does
  * @property {boolean} [tor]  `url` is the onion's, reached through Tor
  */
 
 /**
- * Connect with the Rust SDK and read blocks. Over Tor, where Tor encrypts
- * the link, the token is sent as the SDK's `insecure_bearer_token`, to a
- * local port forwarded to the onion (`torForward`): the SDK cannot dial
- * through a SOCKS proxy itself.
+ * Connect with the Rust SDK and read blocks. Over Tor the SDK dials the
+ * onion through Tor's SOCKS port (`socks5_proxy`, satd-events-client 0.8.1),
+ * and, since Tor encrypts the link, the token is sent as the SDK's
+ * `insecure_bearer_token`.
  * @param {string} url  the stream's address
  * @param {SnippetOptions} [options]
  */
@@ -77,10 +63,11 @@ export function rustSnippet(url, { token = TOKEN_PLACEHOLDER, tor = false } = {}
 			? `    .tls()\n    .bearer_token("${token}")`
 			: `    .insecure_bearer_token("${token}")`;
 	return [
-		...(tor ? ['// The Rust SDK has no Tor option: connect to the local forward to the onion.'] : []),
+		...(tor ? ['// Through Tor: satd-events-client 0.8.1 or later.'] : []),
 		'use satd_events_client::{StreamClient, SubscribeOptions};',
 		'',
-		`let mut client = StreamClient::builder("${tor ? `http://${TOR_FORWARD}` : url}")`,
+		`let mut client = StreamClient::builder("${url}")`,
+		...(tor ? [`    .socks5_proxy("${TOR_SOCKS}")`] : []),
 		auth,
 		'    .connect()',
 		'    .await?;',

@@ -8,8 +8,7 @@ import {
 	keepEventsAnswer,
 	offered,
 	reach,
-	rustSnippet,
-	torForward
+	rustSnippet
 } from './events-page.js';
 
 test('the SDKs link to their registries', () => {
@@ -76,17 +75,11 @@ test('an answer is kept only in the shape the pages read', () => {
 const ONION = 'aaaqeayeaudaocajbifqydiob4ibceqtcqkrmfyydenbwha5dyp3kead.onion';
 const ONION_URL = `http://${ONION}`;
 
-test('through Tor, Rust connects to a local forward and Go dials the SOCKS port', () => {
-	assert.equal(
-		torForward(ONION_URL),
-		`socat TCP-LISTEN:50080,bind=127.0.0.1,fork,reuseaddr SOCKS4A:127.0.0.1:${ONION}:80,socksport=9050`
-	);
+test('through Tor, Rust and Go dial the onion through the SOCKS port', () => {
 	const rust = rustSnippet(ONION_URL, { tor: true });
-	assert.match(rust, /^\/\/ The Rust SDK has no Tor option/);
-	assert.match(rust, /StreamClient::builder\("http:\/\/127\.0\.0\.1:50080"\)/);
-	assert.match(rust, /\.insecure_bearer_token\("<token>"\)/);
+	assert.match(rust, /^\/\/ Through Tor: satd-events-client 0\.8\.1/);
+	assert.ok(rust.includes(`StreamClient::builder("${ONION_URL}")\n    .socks5_proxy("127.0.0.1:9050")\n    .insecure_bearer_token("<token>")`));
 	assert.doesNotMatch(rust, /\.tls\(\)/);
-	assert.doesNotMatch(rust, /\.onion/);
 	const go = goSnippet(ONION_URL, { tor: true, token: 'satdmcp1_abc' });
 	assert.match(go, /proxy\.SOCKS5\("tcp", "127\.0\.0\.1:9050", nil, proxy\.Direct\)/);
 	assert.ok(go.includes(`satdevents.Dial(ctx, "passthrough:///${ONION}:80",`));
@@ -95,7 +88,7 @@ test('through Tor, Rust connects to a local forward and Go dials the SOCKS port'
 	assert.match(go, /return cd\.DialContext\(ctx, "tcp", addr\)/);
 	assert.doesNotMatch(go, /WithBearerToken/);
 	// A page built without a gateway: the marker stands for the onion's name.
-	assert.match(torForward('http://__SATD_site_onion__'), /SOCKS4A:127\.0\.0\.1:__SATD_site_onion__:80,/);
+	assert.ok(rustSnippet('http://__SATD_site_onion__', { tor: true }).includes('builder("http://__SATD_site_onion__")'));
 	assert.ok(goSnippet('http://__SATD_site_onion__', { tor: true }).includes('"passthrough:///__SATD_site_onion__:80"'));
 });
 
