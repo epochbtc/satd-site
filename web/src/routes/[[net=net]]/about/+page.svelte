@@ -58,11 +58,21 @@
 		<section class="card">
 			<h2>What it keeps about you</h2>
 			<ul class="points">
-				<li>Nothing written down. There is no request log.</li>
+				<li>Nothing written down about you. There is no request log.</li>
 				<li>
 					To share the node fairly, the site counts each visitor’s recent requests in memory, by
 					IPv4 address or IPv6 /64, and forgets a visitor who has been quiet for a few minutes.
 					Those counts are never written to disk.
+				</li>
+				<li>
+					The site keeps running totals of its traffic: requests per part of the site, page views
+					per network, which RPC methods and MCP tools are called, tokens issued and event streams
+					opened. The totals hold no address and no token, and are not published.
+				</li>
+				<li>
+					Over the clearnet, requests pass through Cloudflare, which carries this site’s traffic
+					and sees your address and what you ask for, as such a provider does. The onion address
+					does not go through it.
 				</li>
 				<li>
 					Every font, script and image on these pages is served by this site. No page asks another
@@ -83,7 +93,14 @@
 					All of them read. The last is the crawl’s snapshot, which the site asks for only in its
 					keyed form, with no address in it.
 				</li>
-				<li>It asks on a timer and serves the last answer, so no visitor’s request reaches the node.</li>
+				<li>
+					It asks on a timer and serves the last answer, so viewing a page never reaches the node.
+				</li>
+				<li>
+					Some things you do are passed on to the node: calls made with a token (JSON-RPC, MCP and
+					the event stream, each limited to a fixed list), a transaction you broadcast, a node you
+					ask the site to check and an attestation you submit.
+				</li>
 				<li>
 					The same answers are JSON under <code>/api/v1/</code>: <a href="{prefix}/api">the API</a>.
 				</li>
