@@ -12,7 +12,7 @@
 
 <svelte:head>
 	<title>About this satd site, and privacy</title>
-	<meta name="description" content="Who runs this satd site, what it records and where its numbers come from." />
+	<meta name="description" content="Who runs this satd site, what it promises (nothing), what it records and where its numbers come from." />
 </svelte:head>
 
 <article>
@@ -30,6 +30,29 @@
 			<p class="if-unnamed">Whoever runs this site has not given a name.</p>
 			<p class="if-contact">To reach them: {slot('contact', site.contact ?? undefined)}.</p>
 			<p class="note if-contact">If this site’s node or crawler is a problem for your node, say so there.</p>
+		</section>
+
+		<section class="card">
+			<h2>No guarantees</h2>
+			<ul class="points">
+				<li>
+					This site and its nodes are provided as is, free of charge, with no warranty of any
+					kind and no promise of availability or service level.
+				</li>
+				<li>
+					They can be slow, wrong or offline at any time, and can change or shut down without
+					notice.
+				</li>
+				<li>
+					Access, including any token, can be limited or withdrawn at any time, for any reason.
+				</li>
+				<li>
+					Do not rely on it for anything that matters. Check what it tells you against a node
+					of your own. A transaction sent through it is broadcast as given and cannot be
+					recalled.
+				</li>
+				<li>Whoever runs it is not liable for any loss from using it.</li>
+			</ul>
 		</section>
 
 		<section class="card">
