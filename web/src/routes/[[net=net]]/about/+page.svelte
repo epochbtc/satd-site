@@ -70,9 +70,8 @@
 					opened. The totals hold no address and no token, and are not published.
 				</li>
 				<li>
-					Over the clearnet, requests pass through Cloudflare, which carries this site’s traffic
-					and sees your address and what you ask for, as such a provider does. The onion address
-					does not go through it.
+					Over the clearnet, any network or proxy provider that carries this site’s traffic can see
+					your address and what you ask for. The onion address keeps both from it.
 				</li>
 				<li>
 					Every font, script and image on these pages is served by this site. No page asks another
