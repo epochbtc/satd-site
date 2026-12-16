@@ -5,7 +5,7 @@
 	import { site, askRpc, askEvents, askWallet } from '#lib/site.svelte.js';
 	import { count, networkName, rate } from '#lib/format.js';
 	import { curlCall, rpcPath, torCurlCall, yesNo } from '#lib/rpc-page.js';
-	import { GO_SDK, RUST_SDK, goSnippet, reach, rustSnippet, torForward } from '#lib/events-page.js';
+	import { GO_SDK, RUST_SDK, goSnippet, reach, rustSnippet } from '#lib/events-page.js';
 	import { served } from '#lib/wallet-page.js';
 	import Endpoint from '#lib/Endpoint.svelte';
 
@@ -316,7 +316,6 @@
 				<Endpoint label="Rust" text={rustSnippet(eventsUrl)} />
 			</div>
 			<div class="if-via-tor">
-				<Endpoint label="Rust: forward a local port through Tor" text={torForward(onionUrl)} />
 				<Endpoint label="Rust over Tor" text={rustSnippet(onionUrl, { tor: true })} />
 			</div>
 			{#if showOverTor}
@@ -362,7 +361,8 @@
 				</li>
 				<li>
 					Over the onion, the address is <code>http://</code> and tor encrypts it. Go dials it through
-					tor with <code>WithGRPCDialOption</code>; for Rust, forward a local port to it through tor.
+					tor with <code>WithGRPCDialOption</code>, Rust with <code>socks5_proxy</code>
+					(satd-events-client 0.8.1 or later).
 				</li>
 			</ul>
 			<div class="if-direct">

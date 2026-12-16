@@ -1005,16 +1005,12 @@ async fn the_built_pages_show_the_sdks_over_tor_where_only_the_onion_streams() {
         assert!(text.contains(r#"data-events-reach="tor""#), "{path}");
         assert!(text.contains(&format!("http://{ONION}")), "{path}");
         assert!(
-            text.contains(&format!("SOCKS4A:127.0.0.1:{ONION}:80,socksport=9050")),
-            "{path}"
-        );
-        assert!(
             text.contains(&format!("passthrough:///{ONION}:80")),
             "{path}"
         );
         assert!(
-            text.contains("StreamClient::builder(&quot;http://127.0.0.1:50080&quot;)")
-                || text.contains("StreamClient::builder(\"http://127.0.0.1:50080\")"),
+            text.contains(".socks5_proxy(&quot;127.0.0.1:9050&quot;)")
+                || text.contains(".socks5_proxy(\"127.0.0.1:9050\")"),
             "{path}"
         );
         assert!(text.contains("--socks5-hostname 127.0.0.1:9050"), "{path}");
