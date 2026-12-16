@@ -12,7 +12,7 @@
 
 <svelte:head>
 	<title>About this satd site, and privacy</title>
-	<meta name="description" content="Who runs this satd site, what it records and where its numbers come from." />
+	<meta name="description" content="Who runs this satd site, what it promises (nothing), what it records and where its numbers come from." />
 </svelte:head>
 
 <article>
@@ -29,17 +29,49 @@
 			<p class="if-named">This site is run by {slot('operator', site.operator ?? undefined)}.</p>
 			<p class="if-unnamed">Whoever runs this site has not given a name.</p>
 			<p class="if-contact">To reach them: {slot('contact', site.contact ?? undefined)}.</p>
-			<p class="note">If this site’s node or crawler is a problem for your node, say so there.</p>
+			<p class="note if-contact">If this site’s node or crawler is a problem for your node, say so there.</p>
+		</section>
+
+		<section class="card">
+			<h2>No guarantees</h2>
+			<ul class="points">
+				<li>
+					This site and its nodes are provided as is, free of charge, with no warranty of any
+					kind and no promise of availability or service level.
+				</li>
+				<li>
+					They can be slow, wrong or offline at any time, and can change or shut down without
+					notice.
+				</li>
+				<li>
+					Access, including any token, can be limited or withdrawn at any time, for any reason.
+				</li>
+				<li>
+					Do not rely on it for anything that matters. Check what it tells you against a node
+					of your own. A transaction sent through it is broadcast as given and cannot be
+					recalled.
+				</li>
+				<li>Whoever runs it is not liable for any loss from using it.</li>
+			</ul>
 		</section>
 
 		<section class="card">
 			<h2>What it keeps about you</h2>
 			<ul class="points">
-				<li>Nothing written down. There is no request log.</li>
+				<li>Nothing written down about you. There is no request log.</li>
 				<li>
 					To share the node fairly, the site counts each visitor’s recent requests in memory, by
 					IPv4 address or IPv6 /64, and forgets a visitor who has been quiet for a few minutes.
 					Those counts are never written to disk.
+				</li>
+				<li>
+					The site keeps running totals of its traffic: requests per part of the site, page views
+					per network, which RPC methods and MCP tools are called, tokens issued and event streams
+					opened. The totals hold no address and no token, and are not published.
+				</li>
+				<li>
+					Over the clearnet, any network or proxy provider that carries this site’s traffic can see
+					your address and what you ask for. The onion address keeps both from it.
 				</li>
 				<li>
 					Every font, script and image on these pages is served by this site. No page asks another
@@ -60,7 +92,14 @@
 					All of them read. The last is the crawl’s snapshot, which the site asks for only in its
 					keyed form, with no address in it.
 				</li>
-				<li>It asks on a timer and serves the last answer, so no visitor’s request reaches the node.</li>
+				<li>
+					It asks on a timer and serves the last answer, so viewing a page never reaches the node.
+				</li>
+				<li>
+					Some things you do are passed on to the node: calls made with a token (JSON-RPC, MCP and
+					the event stream, each limited to a fixed list), a transaction you broadcast, a node you
+					ask the site to check and an attestation you submit.
+				</li>
 				<li>
 					The same answers are JSON under <code>/api/v1/</code>: <a href="{prefix}/api">the API</a>.
 				</li>

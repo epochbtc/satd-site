@@ -20,7 +20,7 @@ gateway holds the node's credentials, calls a fixed allowlist of methods,
 serves pages from a cache, and rate limits everything else. Anyone can run
 it against their own node.
 
-**Status:** early. Nothing here is ready to deploy yet.
+**Status:** in use. `deploy/` holds the kit for running it on your own host.
 
 ## Run it
 
