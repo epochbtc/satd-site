@@ -29,7 +29,7 @@
 			<p class="if-named">This site is run by {slot('operator', site.operator ?? undefined)}.</p>
 			<p class="if-unnamed">Whoever runs this site has not given a name.</p>
 			<p class="if-contact">To reach them: {slot('contact', site.contact ?? undefined)}.</p>
-			<p class="note">If this site’s node or crawler is a problem for your node, say so there.</p>
+			<p class="note if-contact">If this site’s node or crawler is a problem for your node, say so there.</p>
 		</section>
 
 		<section class="card">
