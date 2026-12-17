@@ -78,6 +78,9 @@
 			<a href="https://epochbtc.github.io/satd/">Operator Manual</a>
 			<a href="https://github.com/epochbtc/satd-site">Source</a>
 			<a href={href(net, '/about')}>About and privacy</a>
+			<!-- data-donate on <html> hides the link where the gateway has no
+			     donation address, script on or off. -->
+			<a class="if-donate" href={href(net, '/donate')}>Donate</a>
 			<!-- The site's onion, where the gateway has one: data-onion on <html>
 			     hides the line without, script on or off. -->
 			<span class="if-onion"
@@ -208,7 +211,8 @@
 		font-family: var(--mono);
 		overflow-wrap: anywhere;
 	}
-	:global(html:not([data-onion='yes'])) .if-onion {
+	:global(html:not([data-onion='yes'])) .if-onion,
+	:global(html:not([data-donate='yes'])) .if-donate {
 		display: none;
 	}
 

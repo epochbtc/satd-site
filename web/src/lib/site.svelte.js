@@ -30,7 +30,7 @@ import { keepWalletAnswer } from './wallet-page.js';
  * @typedef {object} SiteData
  * @property {string} network      the network this page is for
  * @property {string[]} networks   every network the gateway serves
- * @property {{ operator: string | null, contact: string | null, crawler_addresses: string[], country_credit?: string | null }} site
+ * @property {{ operator: string | null, contact: string | null, crawler_addresses: string[], country_credit?: string | null, donate_address?: string | null }} site
  * @property {string[]} methods  the node methods the gateway may call
  * @property {Snapshot | null} status
  * @property {import('./crawl.js').Crawl | null} crawl
@@ -116,6 +116,12 @@ export const site = $state({
 	crawlerAddresses: embedded?.site.crawler_addresses ?? [],
 	/** @type {string | null} */
 	countryCredit: embedded?.site.country_credit ?? null,
+	/**
+	 * A mainnet address to donate to, the same under every network. Null
+	 * without one.
+	 * @type {string | null}
+	 */
+	donateAddress: embedded?.site.donate_address ?? null,
 	/**
 	 * The site's own onion address, for Tor Browser: the same on clearnet
 	 * and over the onion. Null without one.
