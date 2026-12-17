@@ -56,15 +56,22 @@
 					<a href={href(net, path)} aria-current={on(path) ? 'page' : undefined}>{label}</a>
 				{/each}
 			</nav>
-			<!-- Every network is in the page; the gateway's data-served on <html>
-			     shows the ones it serves. -->
-			<nav class="nets" aria-label="Network">
+			<div class="end">
+				<!-- data-donate on <html> hides the badge where the gateway has no
+				     donation address, script on or off. -->
+				<a class="donate if-donate" href={href(net, '/donate')}
+					aria-current={on('/donate') ? 'page' : undefined}>Donate</a
+				>
+				<!-- Every network is in the page; the gateway's data-served on <html>
+				     shows the ones it serves. -->
+				<nav class="nets" aria-label="Network">
 				{#each NETWORKS as n (n)}
 					<a data-net={n} href={href(n, within)} aria-current={n === net ? 'page' : undefined}
 						>{networkName(n)}</a
 					>
 				{/each}
-			</nav>
+				</nav>
+			</div>
 		</div>
 	</header>
 
@@ -151,6 +158,24 @@
 		color: var(--ink);
 		border-color: var(--accent);
 	}
+	.end {
+		display: flex;
+		align-items: center;
+		gap: 12px;
+	}
+	.donate {
+		font: 600 var(--tiny) / 1.3 var(--sans);
+		padding: 5px 12px;
+		border: 1px solid var(--brand-orange);
+		border-radius: 999px;
+		color: var(--ink);
+		text-decoration: none;
+		white-space: nowrap;
+	}
+	.donate:hover,
+	.donate[aria-current='page'] {
+		background: color-mix(in srgb, var(--brand-orange) 18%, transparent);
+	}
 	.nets {
 		display: flex;
 		border: 1px solid var(--line);
@@ -223,7 +248,7 @@
 			flex: 1 0 100%;
 			gap: 2px 16px;
 		}
-		.nets {
+		.end {
 			margin-left: auto;
 		}
 	}
