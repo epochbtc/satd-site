@@ -52,6 +52,10 @@ const SLOTS: &[&str] = &[
     "operator",
     "has_contact",
     "contact",
+    // The donation address (`[site] donate_address`): whether one is
+    // configured (`yes` or `no`, on <html>), and the address.
+    "has_donate",
+    "donate_address",
     // The node methods the gateway may call.
     "methods",
     // The crawl (`crate::crawl`): its state, and for each count its share
@@ -665,6 +669,11 @@ impl Values {
             site.country_credit.clone().unwrap_or_default(),
         );
         set("contact", site.contact.clone().unwrap_or_default());
+        set("has_donate", yes_no(site.donate_address.is_some()));
+        set(
+            "donate_address",
+            site.donate_address.clone().unwrap_or_default(),
+        );
         set(
             "has_crawler_addresses",
             yes_no(!site.crawler_addresses.is_empty()),
@@ -1401,6 +1410,41 @@ mod tests {
         assert_eq!(data["onion"], ONION);
         embedded.onion = None;
         assert!(serde_json::to_value(&embedded).unwrap()["onion"].is_null());
+    }
+
+    #[test]
+    fn the_donate_address_is_shown_where_configured_and_hidden_where_not() {
+        const ADDRESS: &str = "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4";
+        let t = Template::parse(
+            r#"<html data-donate="__SATD_has_donate__"><a href="bitcoin:__SATD_donate_address__">__SATD_donate_address__</a></html>"#,
+            &path(),
+        )
+        .unwrap();
+        let none = SiteConfig::default();
+        assert_eq!(
+            t.render(&Values::new(&embedded(&none, None))),
+            r#"<html data-donate="no"><a href="bitcoin:"></a></html>"#
+        );
+        let site = SiteConfig {
+            donate_address: Some(ADDRESS.into()),
+            ..Default::default()
+        };
+        let view = embedded(&site, None);
+        assert_eq!(
+            t.render(&Values::new(&view)),
+            format!(r#"<html data-donate="yes"><a href="bitcoin:{ADDRESS}">{ADDRESS}</a></html>"#)
+        );
+        let data = serde_json::to_value(&view).unwrap();
+        assert_eq!(data["site"]["donate_address"], ADDRESS);
+        // Escaped like any value, though the config allows nothing to escape.
+        let odd = SiteConfig {
+            donate_address: Some(r#""><script>"#.into()),
+            ..Default::default()
+        };
+        assert!(
+            t.render(&Values::new(&embedded(&odd, None)))
+                .contains("&quot;&gt;&lt;script&gt;")
+        );
     }
 
     #[test]

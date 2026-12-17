@@ -100,6 +100,11 @@ pub struct SiteConfig {
     /// counts to name it ("IP to Country Lite by DB-IP").
     #[serde(default)]
     pub country_credit: Option<String>,
+    /// A mainnet address (`bc1...`, segwit) to take donations at, shown on
+    /// the donate page whatever network the page is under. Without one the
+    /// page says the site takes none, and the footer has no link to it.
+    #[serde(default)]
+    pub donate_address: Option<String>,
 }
 
 /// The onion service's own listener ([`crate::onion`]).
@@ -314,6 +319,22 @@ fn contact_is_link(c: &str) -> bool {
             .any(|ch| ch.is_whitespace() || matches!(ch, '"' | '\'' | '<' | '>' | '\\'))
         && reqwest::Url::parse(c)
             .is_ok_and(|u| u.scheme() == "https" && u.host_str().is_some_and(|h| !h.is_empty()))
+}
+
+/// A donation address the pages can show and put in a `bitcoin:` link: a
+/// mainnet segwit address in lowercase, with a checksum that matches (bech32
+/// for version 0, bech32m for 1 and up) and a program of a valid length, so
+/// a mistyped or testnet address is refused at load rather than published.
+pub fn valid_donate_address(address: &str) -> bool {
+    // segwit::decode takes an address in all capitals too; the page shows
+    // what is configured, so it must already be in the usual form.
+    if address
+        .chars()
+        .any(|c| !c.is_ascii_lowercase() && !c.is_ascii_digit())
+    {
+        return false;
+    }
+    bech32::segwit::decode(address).is_ok_and(|(hrp, _, _)| hrp == bech32::hrp::BC)
 }
 
 /// The most `crawler_addresses`: one each of IPv4 and IPv6 for a direct
@@ -1352,6 +1373,14 @@ impl Config {
                 "site.contact: give an https:// URL with no spaces; the pages link to it".into(),
             );
         }
+        if let Some(a) = &self.site.donate_address
+            && !valid_donate_address(a)
+        {
+            return invalid(
+                "site.donate_address: give a mainnet bc1 address, in lowercase, with nothing around it"
+                    .into(),
+            );
+        }
         let addresses = &self.site.crawler_addresses;
         if addresses.len() > CRAWLER_ADDRESSES_MAX {
             return invalid(format!(
@@ -1728,6 +1757,62 @@ mod tests {
         }
         let e = parse(&format!("[site]\nowner = \"x\"\n{net}")).unwrap_err();
         assert!(e.to_string().contains("owner"), "{e}");
+    }
+
+    #[test]
+    fn a_donate_address_must_be_a_mainnet_segwit_address() {
+        let net = "[[network]]\nname=\"main\"\nrpc_url=\"http://a\"\n";
+        // BIP 173 and BIP 350 vectors: version 0 (bech32), and version 1
+        // with a 32-byte program (bech32m).
+        for good in [
+            "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4",
+            "bc1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3qccfmv3",
+            "bc1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqzk5jj0",
+        ] {
+            let ok = parse(&format!("[site]\ndonate_address = \"{good}\"\n{net}"))
+                .unwrap_or_else(|e| panic!("{good}: {e}"));
+            assert_eq!(ok.site.donate_address.as_deref(), Some(good));
+        }
+        assert!(parse(net).unwrap().site.donate_address.is_none());
+        for bad in [
+            // Testnet (BIP 173's vector).
+            "tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx",
+            // One character changed: the checksum fails.
+            "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t5",
+            // Version 0 with a bech32m checksum.
+            "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kemeawh",
+            // Version 1 with a bech32 checksum.
+            "bc1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqh2y7hd",
+            // Version 0 with a 16-byte program.
+            "bc1qr508d6qejxtdg4y5r3zarvaryv98gj9p",
+            // In capitals, or mixed.
+            "BC1QW508D6QEJXTDG4Y5R3ZARVARY0C5XW7KV8F3T4",
+            "bc1qW508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4",
+            // Base58.
+            "1BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN2",
+            // Space around it, a URI, nothing, junk.
+            " bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4",
+            "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4 ",
+            "bitcoin:bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4",
+            "",
+            "bc1",
+            "donate here",
+        ] {
+            let e = parse(&format!("[site]\ndonate_address = \"{bad}\"\n{net}")).unwrap_err();
+            assert!(e.to_string().contains("site.donate_address"), "{bad}: {e}");
+        }
+        // The capitals are refused for their case alone.
+        assert!(bech32::segwit::decode("BC1QW508D6QEJXTDG4Y5R3ZARVARY0C5XW7KV8F3T4").is_ok());
+        // Well-formed addresses for the other networks: refused for the
+        // network alone.
+        let program = [0x75; 20];
+        for hrp in [bech32::hrp::TB, bech32::hrp::BCRT] {
+            let other = bech32::segwit::encode_v0(hrp, &program).unwrap();
+            assert!(bech32::segwit::decode(&other).is_ok(), "{other}");
+            assert!(!valid_donate_address(&other), "{other}");
+        }
+        let main = bech32::segwit::encode_v0(bech32::hrp::BC, &program).unwrap();
+        assert!(valid_donate_address(&main), "{main}");
     }
 
     #[test]

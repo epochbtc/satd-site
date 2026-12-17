@@ -27,6 +27,9 @@ trusted_proxies = ["127.0.0.1", "::1"]
 # The credit the node's country file asks for, under the countries table.
 # DB-IP's free file asks published counts to name it.
 # country_credit = "IP to Country Lite by DB-IP"
+# A mainnet bc1 address shown on /donate, under every network. Omit it and
+# the page says the site takes no donations, and the footer has no link to it.
+# donate_address = "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4"
 
 [limits]
 # A client is an IPv4 address or an IPv6 /64. `burst` requests at once,

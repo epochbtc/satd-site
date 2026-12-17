@@ -96,7 +96,7 @@ function checkCss(name, css) {
 }
 
 const pages = files.filter((f) => f.endsWith('.html')).map((f) => relative(root, f));
-for (const want of ['index.html', 'about.html', 'signet.html', 'signet/about.html', '404.html']) {
+for (const want of ['index.html', 'about.html', 'donate.html', 'signet.html', 'signet/about.html', 'signet/donate.html', '404.html']) {
 	if (!pages.includes(want)) problems.push(`missing page ${want}`);
 }
 // The MCP token solver: its worker, and the WebAssembly the worker loads

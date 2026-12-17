@@ -34,6 +34,7 @@ tower = { version = "0.5", default-features = false, features = ["util"] }
 tower-http = { version = "0.6", features = ["fs", "compression-gzip"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "ansi", "env-filter"] }
+bech32 = { version = "0.12", default-features = false, features = ["alloc"] }
 
 [dev-dependencies]
 hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }
