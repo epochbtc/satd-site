@@ -78,12 +78,12 @@ const ONION_URL = `http://${ONION}`;
 test('through Tor, Rust and Go dial the onion through the SOCKS port', () => {
 	const rust = rustSnippet(ONION_URL, { tor: true });
 	assert.match(rust, /^\/\/ Through Tor: satd-events-client 0\.8\.1/);
-	assert.ok(rust.includes(`StreamClient::builder("${ONION_URL}")\n    .socks5_proxy("127.0.0.1:9050")\n    .insecure_bearer_token("<token>")`));
+	assert.ok(rust.includes(`StreamClient::builder("${ONION_URL}")\n    .socks5_proxy("127.0.0.1:9050")\n    // Tor encrypts the link and the onion address authenticates the server, so no TLS.\n    .insecure_bearer_token("<token>")`));
 	assert.doesNotMatch(rust, /\.tls\(\)/);
 	const go = goSnippet(ONION_URL, { tor: true, token: 'satdmcp1_abc' });
 	assert.match(go, /proxy\.SOCKS5\("tcp", "127\.0\.0\.1:9050", nil, proxy\.Direct\)/);
 	assert.ok(go.includes(`satdevents.Dial(ctx, "passthrough:///${ONION}:80",`));
-	assert.match(go, /satdevents\.WithInsecureBearerToken\("satdmcp1_abc"\)/);
+	assert.ok(go.includes('\t// Tor encrypts the link and the onion address authenticates the server, so no TLS.\n\tsatdevents.WithInsecureBearerToken("satdmcp1_abc"),'));
 	assert.match(go, /satdevents\.WithGRPCDialOption\(grpc\.WithContextDialer\(/);
 	assert.match(go, /return cd\.DialContext\(ctx, "tcp", addr\)/);
 	assert.doesNotMatch(go, /WithBearerToken/);
