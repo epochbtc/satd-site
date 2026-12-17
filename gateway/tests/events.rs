@@ -962,8 +962,10 @@ async fn the_built_pages_show_the_sdks_where_the_stream_is_served() {
     // the page as sent.
     let home = page("/regtest").await;
     assert!(home.contains(r#"data-events-reach="direct""#), "{home}");
-    assert!(home.contains("StreamClient::builder(\"https://events.example.org\")"));
-    assert!(home.contains("satdevents.Dial(ctx, \"https://events.example.org\""));
+    // The snippets are coloured token by token: match their text.
+    let words = text_of(&home);
+    assert!(words.contains("StreamClient::builder(\"https://events.example.org\")"));
+    assert!(words.contains("satdevents.Dial(ctx, \"https://events.example.org\""));
     assert!(home.contains("https://crates.io/crates/satd-events-client"));
     assert!(home.contains("https://pkg.go.dev/github.com/epochbtc/satd/clients/go"));
     let api = page("/regtest/api").await;
@@ -971,6 +973,26 @@ async fn the_built_pages_show_the_sdks_where_the_stream_is_served() {
     assert!(api.contains("mempool, chain, heartbeat"));
     // signet has no stream: the entry is hidden.
     assert!(page("/signet").await.contains(r#"data-events-reach="no""#));
+}
+
+/// A page's text with its tags taken out and the usual entities read, so a
+/// snippet the page colours token by token can be matched as written.
+fn text_of(html: &str) -> String {
+    let mut out = String::with_capacity(html.len());
+    let mut in_tag = false;
+    for c in html.chars() {
+        match c {
+            '<' => in_tag = true,
+            '>' if in_tag => in_tag = false,
+            _ if !in_tag => out.push(c),
+            _ => {}
+        }
+    }
+    out.replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&")
 }
 
 #[tokio::test]
@@ -1004,13 +1026,13 @@ async fn the_built_pages_show_the_sdks_over_tor_where_only_the_onion_streams() {
         let text = page(path).await;
         assert!(text.contains(r#"data-events-reach="tor""#), "{path}");
         assert!(text.contains(&format!("http://{ONION}")), "{path}");
+        let words = text_of(&text);
         assert!(
-            text.contains(&format!("passthrough:///{ONION}:80")),
+            words.contains(&format!("passthrough:///{ONION}:80")),
             "{path}"
         );
         assert!(
-            text.contains(".socks5_proxy(&quot;127.0.0.1:9050&quot;)")
-                || text.contains(".socks5_proxy(\"127.0.0.1:9050\")"),
+            words.contains(".socks5_proxy(\"127.0.0.1:9050\")"),
             "{path}"
         );
         assert!(text.contains("--socks5-hostname 127.0.0.1:9050"), "{path}");
