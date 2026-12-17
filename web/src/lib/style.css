@@ -608,6 +608,30 @@ p.stale-line {
 	white-space: pre-wrap;
 	overflow-wrap: anywhere;
 }
+/* SDK snippets (Endpoint's lang, highlight.js). The code background is
+   dark in both schemes; every colour here is 4.5:1 or more on it. */
+.ep .hl-kw {
+	color: #ffa266;
+}
+.ep .hl-str {
+	color: #a5d98f;
+}
+.ep .hl-com {
+	color: #8e9ab0;
+	font-style: italic;
+}
+.ep .hl-num {
+	color: #d2a8ff;
+}
+.ep .hl-type {
+	color: #82c8ff;
+}
+.ep .hl-fn {
+	color: #f0d58c;
+}
+.ep .hl-mac {
+	color: #6fd3c7;
+}
 .copy {
 	font: 500 0.75rem/1.4 var(--sans);
 	background: transparent;

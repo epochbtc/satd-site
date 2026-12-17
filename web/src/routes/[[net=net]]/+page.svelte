@@ -185,8 +185,8 @@
 							...(eventsDirect
 								? [
 										{ id: 'connect-events-url', label: 'Endpoint', text: eventsUrl },
-										{ id: 'connect-events-rust', label: 'Rust', text: rustSnippet(eventsUrl) },
-										{ id: 'connect-events-go', label: 'Go', text: goSnippet(eventsUrl) }
+										{ id: 'connect-events-rust', label: 'Rust', lang: 'rust', text: rustSnippet(eventsUrl) },
+										{ id: 'connect-events-go', label: 'Go', lang: 'go', text: goSnippet(eventsUrl) }
 									]
 								: []),
 							...(eventsViaTor || (eventsDirect && showOverTor)
@@ -197,9 +197,10 @@
 										{
 											id: 'connect-events-rust-tor',
 											label: 'Rust over Tor',
+											lang: 'rust',
 											text: rustSnippet(onionUrl, { tor: true })
 										},
-										{ id: 'connect-events-go-tor', label: 'Go over Tor', text: goSnippet(onionUrl, { tor: true }) }
+										{ id: 'connect-events-go-tor', label: 'Go over Tor', lang: 'go', text: goSnippet(onionUrl, { tor: true }) }
 									]
 								: [])
 						],

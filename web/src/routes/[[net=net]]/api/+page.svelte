@@ -313,10 +313,10 @@
 		<section class="card if-events" id="events" aria-labelledby="events-h">
 			<h2 id="events-h">Event stream <em>for satd’s SDKs, over gRPC, for a token</em></h2>
 			<div class="if-direct">
-				<Endpoint label="Rust" text={rustSnippet(eventsUrl)} />
+				<Endpoint label="Rust" lang="rust" text={rustSnippet(eventsUrl)} />
 			</div>
 			<div class="if-via-tor">
-				<Endpoint label="Rust over Tor" text={rustSnippet(onionUrl, { tor: true })} />
+				<Endpoint label="Rust over Tor" lang="rust" text={rustSnippet(onionUrl, { tor: true })} />
 			</div>
 			{#if showOverTor}
 				<div class="if-direct">
@@ -366,10 +366,10 @@
 				</li>
 			</ul>
 			<div class="if-direct">
-				<Endpoint label="Go" text={goSnippet(eventsUrl)} />
+				<Endpoint label="Go" lang="go" text={goSnippet(eventsUrl)} />
 			</div>
 			<div class="if-via-tor">
-				<Endpoint label="Go over Tor" text={goSnippet(onionUrl, { tor: true })} />
+				<Endpoint label="Go over Tor" lang="go" text={goSnippet(onionUrl, { tor: true })} />
 			</div>
 		</section>
 

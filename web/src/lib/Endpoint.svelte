@@ -5,9 +5,12 @@
 	 * is on the page either way, to select by hand.
 	 */
 	import { onMount } from 'svelte';
+	import { tokenize } from './highlight.js';
 
-	/** @type {{ label: string, text: string, wrap?: boolean, id?: string }} */
-	let { label, text, wrap = false, id = undefined } = $props();
+	/** @type {{ label: string, text: string, wrap?: boolean, id?: string, lang?: string }} */
+	let { label, text, wrap = false, id = undefined, lang = undefined } = $props();
+	// Colours for code in a language the highlighter knows; the text is the same.
+	const tokens = $derived(lang === 'rust' || lang === 'go' ? tokenize(text, lang) : null);
 
 	let mounted = $state(false);
 	let copied = $state(false);
@@ -48,5 +51,9 @@
 			>
 		{/if}
 	</div>
-	<pre class:wrapped={wrap} bind:this={pre}>{text}</pre>
+	<pre class:wrapped={wrap} bind:this={pre}
+		>{#if tokens}{#each tokens as t, i (i)}{#if t.kind === 'plain'}{t.text}{:else}<span class="hl-{t.kind}"
+						>{t.text}</span
+					>{/if}{/each}{:else}{text}{/if}</pre
+	>
 </div>
