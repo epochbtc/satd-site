@@ -136,7 +136,10 @@
 					is not counted.
 				</li>
 				<li class="if-contact">
-					Or write to whoever runs this site: {slot('contact', site.contact ?? undefined)}.
+					Or
+					<a href={slot('contact', site.contact ?? undefined)} rel="external noopener noreferrer"
+						>contact whoever runs this site</a
+					>.
 				</li>
 				<li>
 					Your own satd node counts the same way with <code>-crawl=1</code>:

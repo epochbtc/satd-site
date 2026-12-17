@@ -85,8 +85,8 @@ pub struct SiteConfig {
     /// A name for whoever runs the site.
     #[serde(default)]
     pub operator: Option<String>,
-    /// How node operators can reach them: an address or a URL, shown as
-    /// text, never as a link.
+    /// Where node operators can reach them: an `https://` URL, which the
+    /// about and survey method pages link to.
     #[serde(default)]
     pub contact: Option<String>,
     /// The addresses the node's crawl dials from, published on the
@@ -298,6 +298,19 @@ pub fn valid_onion_address(address: &str) -> bool {
 
 /// The longest `operator` or `contact` accepted.
 pub const SITE_TEXT_MAX: usize = 200;
+
+/// A contact the pages can put in an `href`: `https://`, a host after it,
+/// and nothing a browser would read as the end of the URL. The gateway
+/// escapes it as well, so this keeps the link meaningful, not safe.
+fn contact_is_link(c: &str) -> bool {
+    c.strip_prefix("https://").is_some_and(|rest| {
+        !rest.is_empty()
+            && !rest.starts_with('/')
+            && !rest
+                .chars()
+                .any(|ch| ch.is_whitespace() || matches!(ch, '"' | '\'' | '<' | '>'))
+    })
+}
 
 /// The most `crawler_addresses`: one each of IPv4 and IPv6 for a direct
 /// crawl and a proxy's, with room to spare.
@@ -1328,6 +1341,13 @@ impl Config {
                 ));
             }
         }
+        if let Some(c) = &self.site.contact
+            && !contact_is_link(c)
+        {
+            return invalid(
+                "site.contact: give an https:// URL with no spaces; the pages link to it".into(),
+            );
+        }
         let addresses = &self.site.crawler_addresses;
         if addresses.len() > CRAWLER_ADDRESSES_MAX {
             return invalid(format!(
@@ -1676,15 +1696,23 @@ mod tests {
     fn site_text_must_be_one_short_line() {
         let net = "[[network]]\nname=\"main\"\nrpc_url=\"http://a\"\n";
         let ok = parse(&format!(
-            "[site]\noperator = \"A. Operator\"\ncontact = \"ops@example.org\"\n{net}"
+            "[site]\noperator = \"A. Operator\"\ncontact = \"https://example.org/ops\"\n{net}"
         ))
         .unwrap();
         assert_eq!(ok.site.operator.as_deref(), Some("A. Operator"));
+        assert_eq!(ok.site.contact.as_deref(), Some("https://example.org/ops"));
         for bad in [
             "operator = \"\"".to_owned(),
             "operator = \"  \"".to_owned(),
             "contact = \"a\\nb\"".to_owned(),
-            format!("contact = \"{}\"", "x".repeat(SITE_TEXT_MAX + 1)),
+            format!("contact = \"https://{}\"", "x".repeat(SITE_TEXT_MAX)),
+            "contact = \"ops@example.org\"".to_owned(),
+            "contact = \"@ops on X\"".to_owned(),
+            "contact = \"http://example.org\"".to_owned(),
+            "contact = \"javascript:alert(1)\"".to_owned(),
+            "contact = \"https://\"".to_owned(),
+            "contact = \"https:///x\"".to_owned(),
+            "contact = \"https://example.org/a b\"".to_owned(),
         ] {
             let e = parse(&format!("[site]\n{bad}\n{net}")).unwrap_err();
             assert!(e.to_string().contains("site."), "{bad}: {e}");
