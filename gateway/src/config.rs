@@ -299,17 +299,21 @@ pub fn valid_onion_address(address: &str) -> bool {
 /// The longest `operator` or `contact` accepted.
 pub const SITE_TEXT_MAX: usize = 200;
 
-/// A contact the pages can put in an `href`: `https://`, a host after it,
-/// and nothing a browser would read as the end of the URL. The gateway
-/// escapes it as well, so this keeps the link meaningful, not safe.
+/// A contact the pages can put in an `href`: `https://` with a host right
+/// after it, and nothing a browser would read as the end of the URL. The
+/// gateway escapes it as well, so this keeps the link meaningful, not safe.
+/// The text is linked as written, so it must also parse with a host as is:
+/// `https://#x` or `https://?x` would leave the link with none.
 fn contact_is_link(c: &str) -> bool {
-    c.strip_prefix("https://").is_some_and(|rest| {
-        !rest.is_empty()
-            && !rest.starts_with('/')
-            && !rest
-                .chars()
-                .any(|ch| ch.is_whitespace() || matches!(ch, '"' | '\'' | '<' | '>'))
-    })
+    let Some(rest) = c.strip_prefix("https://") else {
+        return false;
+    };
+    !rest.starts_with(['/', '\\', '?', '#'])
+        && !rest
+            .chars()
+            .any(|ch| ch.is_whitespace() || matches!(ch, '"' | '\'' | '<' | '>' | '\\'))
+        && reqwest::Url::parse(c)
+            .is_ok_and(|u| u.scheme() == "https" && u.host_str().is_some_and(|h| !h.is_empty()))
 }
 
 /// The most `crawler_addresses`: one each of IPv4 and IPv6 for a direct
@@ -1713,6 +1717,11 @@ mod tests {
             "contact = \"https://\"".to_owned(),
             "contact = \"https:///x\"".to_owned(),
             "contact = \"https://example.org/a b\"".to_owned(),
+            "contact = \"https://#ops\"".to_owned(),
+            "contact = \"https://?x\"".to_owned(),
+            "contact = \"https://\\\\x\"".to_owned(),
+            "contact = \"https://x\\\\y\"".to_owned(),
+            "contact = \"https://:443/x\"".to_owned(),
         ] {
             let e = parse(&format!("[site]\n{bad}\n{net}")).unwrap_err();
             assert!(e.to_string().contains("site."), "{bad}: {e}");
