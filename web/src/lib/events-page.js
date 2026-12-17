@@ -49,6 +49,9 @@ export function onionHost(url) {
  * @property {boolean} [tor]  `url` is the onion's, reached through Tor
  */
 
+/** Why the Tor snippets send the token without TLS. */
+const TOR_NO_TLS = 'Tor encrypts the link and the onion address authenticates the server, so no TLS.';
+
 /**
  * Connect with the Rust SDK and read blocks. Over Tor the SDK dials the
  * onion through Tor's SOCKS port (`socks5_proxy`, satd-events-client 0.8.1),
@@ -67,7 +70,7 @@ export function rustSnippet(url, { token = TOKEN_PLACEHOLDER, tor = false } = {}
 		'use satd_events_client::{StreamClient, SubscribeOptions};',
 		'',
 		`let mut client = StreamClient::builder("${url}")`,
-		...(tor ? [`    .socks5_proxy("${TOR_SOCKS}")`] : []),
+		...(tor ? [`    .socks5_proxy("${TOR_SOCKS}")`, `    // ${TOR_NO_TLS}`] : []),
 		auth,
 		'    .connect()',
 		'    .await?;',
@@ -95,6 +98,7 @@ export function goSnippet(url, { token = TOKEN_PLACEHOLDER, tor = false } = {}) 
 				'}',
 				'cd := d.(proxy.ContextDialer)',
 				`client, err := satdevents.Dial(ctx, "passthrough:///${onionHost(url)}:80",`,
+				`\t// ${TOR_NO_TLS}`,
 				`\tsatdevents.WithInsecureBearerToken("${token}"),`,
 				'\tsatdevents.WithGRPCDialOption(grpc.WithContextDialer(',
 				'\t\tfunc(ctx context.Context, addr string) (net.Conn, error) {',
