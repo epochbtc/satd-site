@@ -16,10 +16,10 @@ listen = "127.0.0.1:8080"
 # taken to come from its own address, whatever header it sends.
 trusted_proxies = ["127.0.0.1", "::1"]
 
-# Shown on the about page as plain text. Both optional.
+# Shown on the about page; operator as plain text, contact as a link. Both optional.
 [site]
 # operator = "Your name or group"
-# contact = "an address or URL where node operators can reach you"
+# contact = "https://example.org/contact"   # an https:// URL where node operators can reach you; the about page links to it
 # The addresses the node's crawl dials from (its own, -crawlbind's, or with
 # -crawlproxy the proxy host's), shown on the survey's method page so other
 # operators can tell the crawler in their logs. The node does not report them.
