@@ -142,9 +142,12 @@ pub struct Breakdown {
 /// The node list's `ua` filter for the nodes a listed user agent counts:
 /// the name itself, which in slashes matches a whole user agent
 /// ([`crate::nodes::Filters`]). A name cut at [`UA_MAX_CHARS`] loses its
-/// ellipsis and matches as part of one.
+/// ellipsis, and a slash it was cut after, and matches as part of one.
 pub fn user_agent_query(name: &str) -> String {
-    let q = name.strip_suffix('…').unwrap_or(name);
+    let q = match name.strip_suffix('…') {
+        Some(cut) => cut.strip_suffix('/').unwrap_or(cut),
+        None => name,
+    };
     form_urlencoded::Serializer::new(String::new())
         .append_pair("ua", q)
         .finish()

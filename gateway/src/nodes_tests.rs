@@ -366,4 +366,13 @@ fn the_link_for_a_user_agent_cut_short_finds_its_nodes() {
     assert!(html.contains(&q));
     let f = Filters::parse(&q);
     assert!(ua_matches(f.ua.as_deref().unwrap(), &raw));
+
+    // Cut just after a slash: the link is still a part, not a whole name.
+    let raw = format!("/{}/{}/", "a".repeat(77), "b".repeat(20));
+    let name = user_agent_name(&raw);
+    assert!(name.ends_with("/…"), "{name}");
+    let q = user_agent_query(&name);
+    let f = Filters::parse(&q);
+    assert!(!f.ua.as_deref().unwrap().ends_with('/'));
+    assert!(ua_matches(f.ua.as_deref().unwrap(), &raw));
 }

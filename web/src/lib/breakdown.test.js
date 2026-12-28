@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { agentRestRows, breakdownSlots, familyName } from './breakdown.js';
+import { agentRestRows, breakdownSlots, familyName, userAgentQuery } from './breakdown.js';
 
 // The gateway is tested against the same cases (gateway/src/page.rs).
 const cases = JSON.parse(readFileSync(new URL('./breakdown-vectors.json', import.meta.url), 'utf8'));
@@ -55,4 +55,11 @@ test('the rest rows link each user agent to its nodes, escaped', () => {
 			'<li class="more">2 more, each on fewer nodes</li>'
 	);
 	assert.equal(agentRestRows('main', null), '');
+});
+
+test('a link for a name cut short is a part, never a whole name', () => {
+	// The gateway does the same (`user_agent_query`, gateway/src/breakdown.rs).
+	assert.equal(userAgentQuery('/Satoshi:29.3.0/'), 'ua=%2FSatoshi%3A29.3.0%2F');
+	assert.equal(userAgentQuery('/abc…'), 'ua=%2Fabc');
+	assert.equal(userAgentQuery('/abc/…'), 'ua=%2Fabc');
 });
