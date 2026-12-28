@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { breakdownSlots, familyName } from './breakdown.js';
+import { agentRestRows, breakdownSlots, familyName } from './breakdown.js';
 
 // The gateway is tested against the same cases (gateway/src/page.rs).
 const cases = JSON.parse(readFileSync(new URL('./breakdown-vectors.json', import.meta.url), 'utf8'));
@@ -9,6 +9,9 @@ const cases = JSON.parse(readFileSync(new URL('./breakdown-vectors.json', import
 for (const c of cases) {
 	test(`the breakdown's words match the shared vectors: ${c.name}`, () => {
 		assert.deepEqual(breakdownSlots(c.breakdown), c.slots);
+	});
+	test(`the user agents in other match the shared vectors: ${c.name}`, () => {
+		assert.equal(agentRestRows('main', c.breakdown), c.rest_rows);
 	});
 }
 
@@ -33,4 +36,23 @@ test('implementation names', () => {
 	assert.equal(familyName('core'), 'Bitcoin Core');
 	assert.equal(familyName('other'), 'Other');
 	assert.equal(familyName('btcd'), 'btcd');
+});
+
+test('the rest rows link each user agent to its nodes, escaped', () => {
+	const x = 'x'.repeat(78);
+	const b = /** @type {any} */ ({
+		user_agents_rest: [
+			{ name: `/a&b"<c>'/`, count: 1200 },
+			{ name: `/${x}…`, count: 1 }
+		],
+		user_agents_unlisted: 2
+	});
+	// The same markup as the gateway's test (gateway/src/breakdown_tests.rs).
+	assert.equal(
+		agentRestRows('signet', b),
+		'<li><a href="/signet/network/nodes?ua=%2Fa%26b%22%3Cc%3E%27%2F">/a&amp;b&quot;&lt;c&gt;&#39;/</a> <span class="n">1,200</span></li>' +
+			`<li><a href="/signet/network/nodes?ua=%2F${x}">/${x}…</a> <span class="n">1</span></li>` +
+			'<li class="more">2 more, each on fewer nodes</li>'
+	);
+	assert.equal(agentRestRows('main', null), '');
 });

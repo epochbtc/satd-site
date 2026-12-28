@@ -241,6 +241,9 @@ fn each_column_filters_the_list() {
     assert_eq!(q(""), format!("{A} {B} {ONION}"));
     assert_eq!(q("network=ipv6"), B);
     assert_eq!(q("ua=BTCD"), B);
+    // In slashes, the whole user agent: a prefix of it is no match.
+    assert_eq!(q("ua=%2Fbtcwire%3A0.5.0%2Fbtcd%3A0.24.2%2F"), B);
+    assert_eq!(q("ua=/btcwire:0.5.0/"), "");
     assert_eq!(q("height=tip"), format!("{A} {ONION}"));
     assert_eq!(q("height=behind"), B);
     assert_eq!(q("services=network_limited"), format!("{A} {ONION}"));
@@ -324,4 +327,21 @@ fn rows_go_with_the_export_they_are_from() {
     index.add(&projected(300, &[n(A)]), 300);
     index.retain(&[300]);
     assert_eq!(index.rows.len(), 1);
+}
+
+#[test]
+fn a_user_agent_in_slashes_is_matched_whole() {
+    use crate::nodes::ua_matches;
+    let knots = "/Satoshi:29.3.0/Knots:20260210/";
+    // A Core version the Software page lists is not the Knots built on it.
+    assert!(ua_matches("/Satoshi:29.3.0/", "/Satoshi:29.3.0/"));
+    assert!(!ua_matches("/Satoshi:29.3.0/", knots));
+    assert!(ua_matches("/satoshi:29.3.0/knots:20260210/", knots));
+    // A comment is not part of the name the breakdown lists.
+    assert!(ua_matches("/Satoshi:28.1.0/", "/Satoshi:28.1.0(home)/"));
+    // Without both slashes, a part.
+    assert!(ua_matches("Satoshi:29.3.0/", knots));
+    assert!(ua_matches("/Satoshi:29.3", knots));
+    assert!(ua_matches("/", knots));
+    assert!(!ua_matches("/Satoshi:29.3.0/", ""));
 }

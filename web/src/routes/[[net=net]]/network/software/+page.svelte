@@ -2,7 +2,8 @@
 	import { page } from '$app/state';
 	import { slot } from '#lib/slot.js';
 	import { site, followBreakdown } from '#lib/site.svelte.js';
-	import { breakdownSlots, FAMILY_KEYS, TOP, TOP_MISMATCHES, familyName } from '#lib/breakdown.js';
+	import { agentRestRows, breakdownSlots, FAMILY_KEYS, TOP, TOP_MISMATCHES, familyName } from '#lib/breakdown.js';
+	import { building } from '$app/env';
 	import { networkName } from '#lib/format.js';
 	import ShareTable from '#lib/ShareTable.svelte';
 	import SurveyNav from '#lib/SurveyNav.svelte';
@@ -11,6 +12,7 @@
 	const name = $derived(networkName(net));
 	const b = $derived(/** @type {Record<string, string | undefined>} */ (breakdownSlots(site.breakdown[net])));
 	const method = $derived(`${net === 'main' ? '' : `/${net}`}/network/method`);
+	const list = $derived(`${net === 'main' ? '' : `/${net}`}/network/nodes`);
 	const cli = $derived(net === 'main' ? 'sat-cli' : `sat-cli -${net}`);
 
 	$effect(() => followBreakdown(net));
@@ -64,8 +66,14 @@
 	);
 	const mismatchesOther = $derived([{ ...row('bd_mm_other'), label: 'Other pairs' }]);
 	const agents = $derived(
-		Array.from({ length: TOP }, (_, i) => ({ ...row(`bd_ua_${i + 1}`), label: t(`bd_ua_${i + 1}_name`) }))
+		Array.from({ length: TOP }, (_, i) => ({
+			...row(`bd_ua_${i + 1}`),
+			label: t(`bd_ua_${i + 1}_name`),
+			href: `${list}?${t(`bd_ua_${i + 1}_q`)}`
+		}))
 	);
+	/** The user agents in "Other user agents", each a link to its nodes. */
+	const rest = $derived(building ? undefined : agentRestRows(net, site.breakdown[net]));
 	const agentsRest = $derived([
 		{
 			...row('bd_ua_other'),
@@ -153,6 +161,14 @@
 				hideZero
 				ranked
 			/>
+			<details class="rest">
+				<summary>The user agents under Other user agents</summary>
+				<ul>{@html slot('bd_ua_rest', rest)}</ul>
+			</details>
+			<p class="context">
+				Each user agent links to its nodes. In the node list, a user agent in slashes
+				(<code>/Satoshi:29.1.0/</code>) matches the whole of it; without them, any part.
+			</p>
 		</section>
 	</div>
 
@@ -172,6 +188,28 @@
 	}
 	.pair {
 		margin-top: 0;
+	}
+	.rest:has(ul:empty) {
+		display: none;
+	}
+	.rest ul {
+		columns: 18rem;
+		column-gap: 2rem;
+		padding-left: 0;
+		list-style: none;
+	}
+	.rest :global(li) {
+		break-inside: avoid;
+		display: flex;
+		justify-content: space-between;
+		gap: 1rem;
+		padding: 0.15rem 0;
+	}
+	.rest :global(a) {
+		overflow-wrap: anywhere;
+	}
+	.rest :global(.n) {
+		font-variant-numeric: tabular-nums;
 	}
 	[data-bd='none'] .if-ready,
 	[data-bd='ready'] .if-none {
