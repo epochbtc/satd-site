@@ -380,4 +380,11 @@ fn the_link_for_a_user_agent_cut_short_finds_its_nodes() {
     let f = Filters::parse(&q);
     assert!(!f.ua.as_deref().unwrap().ends_with('/'));
     assert!(ua_matches(f.ua.as_deref().unwrap(), &raw));
+
+    // Cut just after two slashes.
+    let raw = format!("/{}//{}/", "a".repeat(76), "b".repeat(20));
+    let name = user_agent_name(&raw);
+    assert!(name.ends_with("//…"), "{name}");
+    let f = Filters::parse(&user_agent_query(&name));
+    assert!(ua_matches(f.ua.as_deref().unwrap(), &raw));
 }

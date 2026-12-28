@@ -62,4 +62,5 @@ test('a link for a name cut short is a part, never a whole name', () => {
 	assert.equal(userAgentQuery('/Satoshi:29.3.0/'), 'ua=%2FSatoshi%3A29.3.0%2F');
 	assert.equal(userAgentQuery('/abc…'), 'ua=%2Fabc');
 	assert.equal(userAgentQuery('/abc/…'), 'ua=%2Fabc');
+	assert.equal(userAgentQuery('/abc//…'), 'ua=%2Fabc');
 });

@@ -140,12 +140,12 @@ export function breakdownSlots(b) {
 /**
  * The node list's `ua` filter for the nodes a listed user agent counts:
  * the name itself, which in slashes matches a whole user agent. A name cut
- * short loses its ellipsis, and a slash it was cut after, and matches as
+ * short loses its ellipsis, and any slashes it was cut after, and matches as
  * part of one.
  * @param {string} name
  */
 export function userAgentQuery(name) {
-	const ua = name.endsWith('…') ? name.slice(0, -1).replace(/\/$/, '') : name;
+	const ua = name.endsWith('…') ? name.slice(0, -1).replace(/\/+$/, '') : name;
 	return new URLSearchParams({ ua }).toString();
 }
 
