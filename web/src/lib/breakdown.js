@@ -23,6 +23,8 @@ import { count, datetime, percent, bar } from './format.js';
  * @property {number} mismatches_other
  * @property {Named[]} user_agents
  * @property {number} user_agents_other
+ * @property {Named[]} user_agents_rest  the user agents in `user_agents_other`, most first
+ * @property {number} user_agents_unlisted  those past the ones listed
  * @property {number} user_agents_none
  * @property {number} user_agent_min_count
  * @property {{ ipv4: TransportCounts, ipv6: TransportCounts, onion: TransportCounts }} transport
@@ -107,6 +109,7 @@ export function breakdownSlots(b) {
 	b.user_agents.slice(0, TOP).forEach((u, i) => {
 		share(`bd_ua_${i + 1}`, u.count);
 		out[`bd_ua_${i + 1}_name`] = u.name;
+		out[`bd_ua_${i + 1}_q`] = userAgentQuery(u.name);
 	});
 	share('bd_ua_other', b.user_agents_other);
 	share('bd_ua_none', b.user_agents_none);
@@ -131,5 +134,45 @@ export function breakdownSlots(b) {
 	const reported = (n) => (n == null ? 'not reported' : count(n));
 	out.bd_learned_i2p = reported(b.learned_i2p);
 	out.bd_learned_cjdns = reported(b.learned_cjdns);
+	return out;
+}
+
+/**
+ * The node list's `ua` filter for the nodes a listed user agent counts:
+ * the name itself, which in slashes matches a whole user agent. A name cut
+ * short loses its ellipsis, and any slashes it was cut after, and matches as
+ * part of one.
+ * @param {string} name
+ */
+export function userAgentQuery(name) {
+	const ua = name.endsWith('…') ? name.slice(0, -1).replace(/\/+$/, '') : name;
+	return new URLSearchParams({ ua }).toString();
+}
+
+/** @type {Record<string, string>} */
+const ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+
+/** @param {string} s */
+function esc(s) {
+	return s.replace(/[&<>"']/g, (c) => ESCAPES[c]);
+}
+
+/**
+ * The rows of the Software page's list of the user agents in `other`, each
+ * a link to the nodes it counts, as the gateway writes them
+ * (`rest_rows` in gateway/src/breakdown.rs).
+ * @param {string} network
+ * @param {Breakdown | null | undefined} b
+ */
+export function agentRestRows(network, b) {
+	if (!b) return '';
+	const list = `${network === 'main' ? '' : `/${network}`}/network/nodes`;
+	let out = '';
+	for (const n of b.user_agents_rest ?? []) {
+		out += `<li><a href="${esc(`${list}?${userAgentQuery(n.name)}`)}">${esc(n.name)}</a> <span class="n">${count(n.count)}</span></li>`;
+	}
+	if (b.user_agents_unlisted > 0) {
+		out += `<li class="more">${count(b.user_agents_unlisted)} more, each on fewer nodes</li>`;
+	}
 	return out;
 }

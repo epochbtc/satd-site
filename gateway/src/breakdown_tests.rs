@@ -281,3 +281,83 @@ fn a_node_nothing_matched_and_that_names_nothing_is_unknown() {
     assert_eq!(b.closed_early, 0);
     assert_eq!(b.total, 2);
 }
+
+fn agent(s: &str) -> Value {
+    node(
+        Some(s),
+        None,
+        "ipv4",
+        "v1_only",
+        Some("core"),
+        "core/high",
+        Some("high"),
+        Some("core"),
+        false,
+    )
+}
+
+#[test]
+fn the_user_agents_in_other_are_listed_most_first_up_to_the_cap() {
+    // 16 user agents on 2 nodes each, past the top 15, and one on 1 node,
+    // below the minimum count of 2: both kinds are in `other`.
+    let mut nodes = Vec::new();
+    for i in 0..16 {
+        let name = format!("/Satoshi:{i:02}.0.0/");
+        nodes.push(agent(&name));
+        nodes.push(agent(&name));
+    }
+    nodes.push(agent("/rare:1/"));
+    let b = Breakdown::of(&export(nodes, Some(2)));
+    assert_eq!(b.user_agents.len(), TOP);
+    assert_eq!(b.user_agents_other, 3);
+    let rest: Vec<(&str, u64)> = b
+        .user_agents_rest
+        .iter()
+        .map(|n| (n.name.as_str(), n.count))
+        .collect();
+    assert_eq!(rest, [("/Satoshi:15.0.0/", 2), ("/rare:1/", 1)]);
+    assert_eq!(b.user_agents_unlisted, 0);
+    // The rest's counts add up to `other`.
+    assert_eq!(
+        b.user_agents_rest.iter().map(|n| n.count).sum::<u64>(),
+        b.user_agents_other
+    );
+
+    // Past the cap, the smallest are counted, not listed.
+    let nodes: Vec<Value> = (0..UA_REST_MAX + TOP + 3)
+        .map(|i| agent(&format!("/x:{i:04}/")))
+        .collect();
+    let b = Breakdown::of(&export(nodes, Some(1)));
+    assert_eq!(b.user_agents_rest.len(), UA_REST_MAX);
+    assert_eq!(b.user_agents_unlisted, 3);
+    assert_eq!(b.user_agents_other, (UA_REST_MAX + 3) as u64);
+}
+
+#[test]
+fn the_rest_rows_link_each_user_agent_to_its_nodes_escaped() {
+    let b = Breakdown {
+        user_agents_rest: vec![
+            Named {
+                name: "/a&b\"<c>'/".into(),
+                count: 1200,
+            },
+            Named {
+                name: format!("/{}…", "x".repeat(UA_MAX_CHARS - 2)),
+                count: 1,
+            },
+        ],
+        user_agents_unlisted: 2,
+        ..Breakdown::default()
+    };
+    let html = rest_rows("signet", &b);
+    assert_eq!(
+        html,
+        format!(
+            "<li><a href=\"/signet/network/nodes?ua=%2Fa%26b%22%3Cc%3E%27%2F\">/a&amp;b&quot;&lt;c&gt;&#39;/</a> <span class=\"n\">1,200</span></li>\
+             <li><a href=\"/signet/network/nodes?ua=%2F{x}\">/{x}…</a> <span class=\"n\">1</span></li>\
+             <li class=\"more\">2 more, each on fewer nodes</li>",
+            x = "x".repeat(UA_MAX_CHARS - 2)
+        )
+    );
+    assert_eq!(rest_rows("main", &Breakdown::default()), "");
+}

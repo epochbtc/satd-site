@@ -229,6 +229,7 @@ fn all_slots() -> &'static [&'static str] {
             .chain(crate::nap::SLOTS)
             .chain(crate::nap::KEY_SLOTS)
             .chain(crate::nap::MARKUP)
+            .chain([crate::breakdown::UA_REST_ROWS])
             .chain(
                 breakdown_slots()
                     .into_iter()
@@ -297,6 +298,7 @@ fn breakdown_slots() -> Vec<String> {
     }
     for i in 1..=TOP {
         out.push(format!("bd_ua_{i}_name"));
+        out.push(format!("bd_ua_{i}_q"));
         out.push(format!("bd_as_{i}_name"));
     }
     for n in NETWORKS {
@@ -405,7 +407,9 @@ impl Template {
                 }
                 // Markup the explorer writes, every value in it escaped.
                 Part::Slot(name)
-                    if explorer::MARKUP.contains(name) || crate::nap::MARKUP.contains(name) =>
+                    if explorer::MARKUP.contains(name)
+                        || crate::nap::MARKUP.contains(name)
+                        || *name == crate::breakdown::UA_REST_ROWS =>
                 {
                     out.push_str(values.markup.get(name).map_or("", String::as_str));
                 }
@@ -819,6 +823,12 @@ impl Values {
         if let Some(view) = &embedded.node {
             markup.insert(explorer::NODE_HISTORY, explorer::node_history(view));
         }
+        if let Some(b) = &embedded.breakdown {
+            markup.insert(
+                crate::breakdown::UA_REST_ROWS,
+                crate::breakdown::rest_rows(embedded.network, b),
+            );
+        }
         markup.insert(
             crate::nap::NAP_KEY_ROWS,
             crate::nap::values(
@@ -971,6 +981,10 @@ fn breakdown_values(b: &Breakdown, set: &mut impl FnMut(&'static str, String)) {
         let name = format!("bd_ua_{}", i + 1);
         share(&mut put, &name, u.count);
         put(&format!("{name}_name"), u.name.clone());
+        put(
+            &format!("{name}_q"),
+            crate::breakdown::user_agent_query(&u.name),
+        );
     }
     share(&mut put, "bd_ua_other", b.user_agents_other);
     share(&mut put, "bd_ua_none", b.user_agents_none);
@@ -1735,6 +1749,11 @@ mod tests {
                 serde_json::to_value(&breakdown).unwrap(),
                 case["breakdown"],
                 "{name}"
+            );
+            assert_eq!(
+                crate::breakdown::rest_rows("main", &breakdown),
+                case["rest_rows"].as_str().unwrap(),
+                "{name}: rest_rows"
             );
             let mut e = embedded(&site, None);
             e.breakdown = Some(breakdown);

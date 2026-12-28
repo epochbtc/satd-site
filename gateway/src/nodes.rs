@@ -363,7 +363,9 @@ fn next_index(times: &[u64], t: u64) -> usize {
 pub struct Filters {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub network: Option<String>,
-    /// Case-insensitive part of the user agent.
+    /// Case-insensitive part of the user agent; in slashes
+    /// (`/Satoshi:29.1.0/`), the whole of it, as the breakdown names it
+    /// (`crate::breakdown::user_agent_name`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ua: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -397,6 +399,21 @@ fn asn_filter(value: &str) -> Option<String> {
     let digits = upper.strip_prefix("AS").unwrap_or(&upper);
     (!digits.is_empty() && digits.len() <= 10 && digits.bytes().all(|b| b.is_ascii_digit()))
         .then(|| format!("AS{}", digits.trim_start_matches('0').max("0")))
+}
+
+/// Whether a node's user agent passes the `ua` filter: a filter in
+/// slashes is the whole name or the whole user agent, any other a part of the user agent or of
+/// its name (the breakdown's link for a name cut short is such a part),
+/// case ignored either way.
+pub fn ua_matches(filter: &str, have: &str) -> bool {
+    let want = filter.to_lowercase();
+    let have = have.to_lowercase();
+    let name = crate::breakdown::user_agent_name(&have);
+    if want.len() > 1 && want.starts_with('/') && want.ends_with('/') {
+        name == want || have == want
+    } else {
+        have.contains(&want) || name.contains(&want)
+    }
 }
 
 impl Filters {
@@ -481,8 +498,8 @@ impl Filters {
             return false;
         }
         if let Some(ua) = &self.ua {
-            let have = r.user_agent.as_deref().unwrap_or("").to_lowercase();
-            if !have.contains(&ua.to_lowercase()) {
+            let have = r.user_agent.as_deref().unwrap_or("");
+            if !ua_matches(ua, have) {
                 return false;
             }
         }

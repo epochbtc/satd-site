@@ -262,6 +262,21 @@
 				}
 			],
 			"user_agents_other": 3,
+			"user_agents_rest": [
+				{
+					"name": "/Satoshi:25.0.0/",
+					"count": 1
+				},
+				{
+					"name": "/Satoshi:99.0.0/",
+					"count": 1
+				},
+				{
+					"name": "/btcd:0.24.2/",
+					"count": 1
+				}
+			],
+			"user_agents_unlisted": 0,
 			"user_agents_none": 1,
 			"user_agent_min_count": 2,
 			"transport": {
@@ -450,6 +465,7 @@
 			"bd_ua_1_pct": "33.3%",
 			"bd_ua_1_bar": "33.3%",
 			"bd_ua_1_name": "/Satoshi:28.1.0/",
+			"bd_ua_1_q": "ua=%2FSatoshi%3A28.1.0%2F",
 			"bd_ua_other": "3",
 			"bd_ua_other_pct": "50.0%",
 			"bd_ua_other_bar": "50.0%",
@@ -511,7 +527,8 @@
 			"bd_tx_v2_advertised_onion_pct": "100.0%",
 			"bd_learned_i2p": "5",
 			"bd_learned_cjdns": "0"
-		}
+		},
+		"rest_rows": "<li><a href=\"/network/nodes?ua=%2FSatoshi%3A25.0.0%2F\">/Satoshi:25.0.0/</a> <span class=\"n\">1</span></li><li><a href=\"/network/nodes?ua=%2FSatoshi%3A99.0.0%2F\">/Satoshi:99.0.0/</a> <span class=\"n\">1</span></li><li><a href=\"/network/nodes?ua=%2Fbtcd%3A0.24.2%2F\">/btcd:0.24.2/</a> <span class=\"n\">1</span></li>"
 	},
 	{
 		"name": "closed early and unknown",
@@ -653,6 +670,8 @@
 				}
 			],
 			"user_agents_other": 0,
+			"user_agents_rest": [],
+			"user_agents_unlisted": 0,
 			"user_agents_none": 1,
 			"user_agent_min_count": 1,
 			"transport": {
@@ -830,6 +849,7 @@
 			"bd_ua_1_pct": "50.0%",
 			"bd_ua_1_bar": "50.0%",
 			"bd_ua_1_name": "/Satoshi:28.1.0/",
+			"bd_ua_1_q": "ua=%2FSatoshi%3A28.1.0%2F",
 			"bd_ua_other": "0",
 			"bd_ua_other_pct": "0%",
 			"bd_ua_other_bar": "0%",
@@ -883,6 +903,7 @@
 			"bd_tx_v2_advertised_onion_pct": "0%",
 			"bd_learned_i2p": "not reported",
 			"bd_learned_cjdns": "not reported"
-		}
+		},
+		"rest_rows": ""
 	}
 ]
