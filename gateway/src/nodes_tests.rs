@@ -345,3 +345,25 @@ fn a_user_agent_in_slashes_is_matched_whole() {
     assert!(ua_matches("/", knots));
     assert!(!ua_matches("/Satoshi:29.3.0/", ""));
 }
+
+#[test]
+fn the_link_for_a_user_agent_cut_short_finds_its_nodes() {
+    use crate::breakdown::{Breakdown, Named, user_agent_name, user_agent_query};
+    use crate::nodes::ua_matches;
+    // A comment early in a long user agent: the name drops it, then is cut.
+    let raw = format!("/Satoshi:29.0.0(home)/{}/", "y".repeat(120));
+    let name = user_agent_name(&raw);
+    assert!(name.ends_with('…'));
+    let b = Breakdown {
+        user_agents_rest: vec![Named {
+            name: name.clone(),
+            count: 1,
+        }],
+        ..Breakdown::default()
+    };
+    let html = crate::breakdown::rest_rows("main", &b);
+    let q = user_agent_query(&name);
+    assert!(html.contains(&q));
+    let f = Filters::parse(&q);
+    assert!(ua_matches(f.ua.as_deref().unwrap(), &raw));
+}

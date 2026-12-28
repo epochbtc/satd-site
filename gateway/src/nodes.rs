@@ -402,14 +402,16 @@ fn asn_filter(value: &str) -> Option<String> {
 }
 
 /// Whether a node's user agent passes the `ua` filter: a filter in
-/// slashes is the whole name, any other a part of the user agent, case
-/// ignored either way.
+/// slashes is the whole name, any other a part of the user agent or of
+/// its name (the breakdown's link for a name cut short is such a part),
+/// case ignored either way.
 pub fn ua_matches(filter: &str, have: &str) -> bool {
     let want = filter.to_lowercase();
+    let name = crate::breakdown::user_agent_name(have).to_lowercase();
     if want.len() > 1 && want.starts_with('/') && want.ends_with('/') {
-        crate::breakdown::user_agent_name(have).to_lowercase() == want
+        name == want
     } else {
-        have.to_lowercase().contains(&want)
+        have.to_lowercase().contains(&want) || name.contains(&want)
     }
 }
 
