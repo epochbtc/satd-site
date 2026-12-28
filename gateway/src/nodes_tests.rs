@@ -339,6 +339,11 @@ fn a_user_agent_in_slashes_is_matched_whole() {
     assert!(ua_matches("/satoshi:29.3.0/knots:20260210/", knots));
     // A comment is not part of the name the breakdown lists.
     assert!(ua_matches("/Satoshi:28.1.0/", "/Satoshi:28.1.0(home)/"));
+    // So is the user agent as the node sent it.
+    assert!(ua_matches(
+        "/Satoshi:28.1.0(home)/",
+        "/Satoshi:28.1.0(home)/"
+    ));
     // Without both slashes, a part.
     assert!(ua_matches("Satoshi:29.3.0/", knots));
     assert!(ua_matches("/Satoshi:29.3", knots));
